@@ -26,11 +26,11 @@ if (
     sys.modules["lab_uw.data_io"] = data_io_package
     sys.modules["lab_uw.data_io.data_io"] = data_io_module
 
-from lab_uw.forward_modeling import (
+from lab_uw.inversion.objective import (
     fit_trace_scale,
     relative_waveform_objective,
-    select_cross_talk_candidate,
 )
+from lab_uw.forward_modeling import select_cross_talk_candidate
 
 
 class RelativeWaveformObjectiveTests(unittest.TestCase):
@@ -43,11 +43,22 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
             data,
             scale * synthetic,
             interval,
+            spectral_gamma=0.0,
         )
         correlation = np.dot(data, synthetic) / (
             np.linalg.norm(data) * np.linalg.norm(synthetic)
         )
         self.assertAlmostEqual(result["total"], 1.0 - correlation**2, places=12)
+        for gamma in (1.0, 2.5):
+            with self.subTest(gamma=gamma):
+                weighted = relative_waveform_objective(
+                    data, scale * synthetic, interval, spectral_gamma=gamma,
+                )
+                self.assertAlmostEqual(
+                    weighted["total"],
+                    result["total"] + gamma * weighted["spectral_shape_misfit"],
+                    places=12,
+                )
 
     def test_fixed_scale_preserves_amplitude_change(self):
         reference = np.sin(np.linspace(0.0, 3.0 * np.pi, 80))
@@ -84,10 +95,12 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
             spectral_gamma=1.8,
         )
         ratio = result["amplitude_ratio"]
-        decomposed = result["amplitude_misfit"] + 2.0 * ratio * (
-            1.8 * result["spectral_shape_misfit"]
+        relative_l2 = result["amplitude_misfit"] + 2.0 * ratio * (
+            result["spectral_shape_misfit"]
             + result["phase_misfit"]
         )
+        self.assertAlmostEqual(result["relative_l2"], relative_l2, places=12)
+        decomposed = relative_l2 + 1.8 * result["spectral_shape_misfit"]
         self.assertAlmostEqual(result["total"], decomposed, places=12)
 
     def test_returned_gradient_matches_finite_difference(self):
@@ -96,37 +109,45 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
         predicted = rng.normal(size=64)
         direction = rng.normal(size=64)
         interval = np.arange(5, 58)
-        common = dict(
-            interval=interval,
-            spectral_gamma=1.7,
-            taper_fraction=0.2,
-        )
+        for gamma in (0.0, 1.7):
+            for taper in (0.0, 0.2):
+                with self.subTest(gamma=gamma, taper=taper):
+                    common = dict(
+                        interval=interval,
+                        spectral_gamma=gamma,
+                        taper_fraction=taper,
+                    )
+                    result = relative_waveform_objective(
+                        data, predicted, return_gradient=True, **common,
+                    )
+                    step = 1.0e-6
+                    plus = relative_waveform_objective(
+                        data, predicted + step * direction, **common,
+                    )["total"]
+                    minus = relative_waveform_objective(
+                        data, predicted - step * direction, **common,
+                    )["total"]
+                    finite_difference = 0.5 * (plus - minus) / (2.0 * step)
+                    adjoint_directional = float(
+                        np.dot(result["gradient_predicted"], direction)
+                    )
+                    self.assertAlmostEqual(
+                        adjoint_directional, finite_difference, delta=2.0e-7,
+                    )
+
+    def test_gamma_zero_matches_analytic_relative_squared_l2(self):
+        data = np.array([0.2, -0.7, 1.4, 0.8, -0.3, -0.9])
+        predicted = np.array([0.5, -0.2, 1.0, 0.1, -0.6, -0.4])
+        interval = np.arange(1, 5)
         result = relative_waveform_objective(
-            data,
-            predicted,
-            return_gradient=True,
-            **common,
+            data, predicted, interval, spectral_gamma=0.0, return_gradient=True,
         )
-        step = 1.0e-6
-        plus = relative_waveform_objective(
-            data,
-            predicted + step * direction,
-            **common,
-        )["total"]
-        minus = relative_waveform_objective(
-            data,
-            predicted - step * direction,
-            **common,
-        )["total"]
-        finite_difference = 0.5 * (plus - minus) / (2.0 * step)
-        adjoint_directional = float(
-            np.dot(result["gradient_predicted"], direction)
-        )
-        self.assertAlmostEqual(
-            adjoint_directional,
-            finite_difference,
-            delta=2.0e-7,
-        )
+        energy = float(np.dot(data[interval], data[interval]))
+        residual = predicted[interval] - data[interval]
+        self.assertAlmostEqual(result["total"], np.dot(residual, residual) / energy)
+        expected_gradient = np.zeros_like(predicted)
+        expected_gradient[interval] = residual / energy
+        np.testing.assert_allclose(result["gradient_predicted"], expected_gradient, atol=1e-15)
 
 
 class CrossTalkCandidateTests(unittest.TestCase):

@@ -127,7 +127,7 @@ def temporal_trace(bank, index, observed_time, stf_time, stf_waveform, lengths, 
 
 def forward_with_bank(model, args):
     from .simulation_setup import Grid1D, VelocityModel1D_DDS, Source1D, Receiver1D
-    from .forward_modeling import fit_trace_scale, relative_waveform_objective
+    from .inversion.objective import fit_trace_scale, relative_waveform_objective
     args = dict(args)
     args['source_amplitude'] = float((args.get('source_receiver_config') or {}).get('source_amplitude', 1.))
     if not np.isfinite(args['source_amplitude']): raise ValueError('Invalid source amplitude')

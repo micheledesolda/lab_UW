@@ -1,0 +1,427 @@
+"""Waveform objectives and amplitude scales, independent of propagation and I/O."""
+
+from typing import Any, Dict
+
+import numpy as np
+from scipy.signal.windows import tukey
+
+
+def _waveform_interval_indices(interval, size: int) -> np.ndarray:
+    """Return validated integer indices for a waveform interval."""
+
+    if isinstance(interval, slice):
+        indices = np.arange(size, dtype=int)[interval]
+    else:
+        values = np.asarray(interval)
+        if values.dtype == np.bool_:
+            mask = values.reshape(-1)
+            if mask.size != size:
+                raise ValueError("a boolean interval must match the waveform length")
+            indices = np.flatnonzero(mask)
+        else:
+            indices = values.astype(int, copy=False).reshape(-1)
+    if indices.size == 0:
+        raise ValueError("waveform interval is empty")
+    if np.any(indices < 0) or np.any(indices >= size):
+        raise IndexError("waveform interval contains out-of-range indices")
+    return indices
+
+
+def relative_waveform_objective(
+    observed_waveform: np.ndarray,
+    predicted_waveform: np.ndarray,
+    interval,
+    *,
+    spectral_gamma: float = 1.0,
+    taper_fraction: float = 0.0,
+    return_gradient: bool = False,
+    eps: float = 1.0e-15,
+) -> Dict[str, Any]:
+    r"""Relative squared-L2 misfit plus independent spectral-shape penalty.
+
+    For the windowed and optionally tapered signals ``d`` and ``p``:
+
+    .. math::
+
+        J_\gamma = \frac{\|d-p\|_2^2}{\|d\|_2^2}
+        + \gamma D_f^2,
+
+    where ``D_f^2 = 1 - sum(|FFT(d)| |FFT(p)|) / (||d|| ||p||)``
+    is the squared Hellinger distance between normalised spectral energies.
+
+    gamma=0: relative squared L2 objective.
+    gamma=1: relative squared L2 plus spectral-shape distance.
+
+    The returned gradient is that of 0.5 * J_gamma with respect to
+    the full predicted trace, as required by the adjoint inversion.
+    """
+
+    observed = np.asarray(observed_waveform, dtype=float).reshape(-1)
+    predicted = np.asarray(predicted_waveform, dtype=float).reshape(-1)
+
+    if observed.size != predicted.size:
+        raise ValueError("observed and predicted waveforms must have equal size")
+
+    gamma = float(spectral_gamma)
+    taper = float(taper_fraction)
+
+    if not np.isfinite(gamma) or gamma < 0.0:
+        raise ValueError("spectral_gamma must be finite and non-negative")
+
+    if not np.isfinite(taper) or not 0.0 <= taper <= 1.0:
+        raise ValueError("taper_fraction must lie in [0, 1]")
+
+    indices = _waveform_interval_indices(interval, observed.size)
+
+    weights = (
+        tukey(indices.size, alpha=taper)
+        if taper > 0.0
+        else np.ones(indices.size)
+    )
+
+    data = weights * observed[indices]
+    prediction = weights * predicted[indices]
+
+    data_norm = float(np.linalg.norm(data))
+    prediction_norm = float(np.linalg.norm(prediction))
+
+    if data_norm <= eps:
+        total = float(np.dot(prediction, prediction))
+
+        result = {
+            "total": total,
+            "relative_l2": total,
+            "amplitude_misfit": total,
+            "spectral_shape_misfit": 0.0 if prediction_norm <= eps else 1.0,
+            "phase_misfit": 0.0,
+            "amplitude_ratio": 0.0 if prediction_norm <= eps else np.inf,
+            "correlation": 0.0,
+            "spectral_gamma": gamma,
+        }
+
+        if return_gradient:
+            gradient = np.zeros_like(predicted)
+            gradient[indices] = weights * prediction
+            result["gradient_predicted"] = gradient
+
+        return result
+
+    residual = prediction - data
+
+    relative_l2 = float(
+        np.dot(residual, residual) / (data_norm * data_norm)
+    )
+
+    amplitude_ratio = prediction_norm / data_norm
+
+    if prediction_norm <= eps:
+        spectral_distance_squared = 1.0
+        correlation = 0.0
+        phase_misfit = 0.0
+        spectral_gradient_window = np.zeros_like(prediction)
+
+    else:
+        data_fft = np.fft.fft(data, norm="ortho")
+        prediction_fft = np.fft.fft(prediction, norm="ortho")
+
+        data_spectral_shape = np.abs(data_fft) / data_norm
+        prediction_spectral_shape = np.abs(prediction_fft) / prediction_norm
+
+        spectral_affinity = float(
+            np.dot(data_spectral_shape, prediction_spectral_shape)
+        )
+
+        spectral_affinity = float(
+            np.clip(spectral_affinity, 0.0, 1.0)
+        )
+
+        spectral_distance_squared = 1.0 - spectral_affinity
+
+        correlation = float(
+            np.dot(data, prediction) / (data_norm * prediction_norm)
+        )
+
+        correlation = float(np.clip(correlation, -1.0, 1.0))
+
+        phase_misfit = max(
+            0.0,
+            1.0 - correlation - spectral_distance_squared,
+        )
+
+        if return_gradient and gamma > 0.0:
+            unit_phase = np.zeros_like(prediction_fft, dtype=complex)
+
+            nonzero = np.abs(prediction_fft) > eps
+
+            unit_phase[nonzero] = (
+                prediction_fft[nonzero]
+                / np.abs(prediction_fft[nonzero])
+            )
+
+            affinity_gradient = np.fft.ifft(
+                data_spectral_shape * unit_phase,
+                norm="ortho",
+            ).real
+
+            spectral_gradient_window = (
+                spectral_affinity * prediction / prediction_norm
+                - affinity_gradient
+            ) / prediction_norm
+
+        else:
+            spectral_gradient_window = np.zeros_like(prediction)
+
+    amplitude_misfit = (1.0 - amplitude_ratio) ** 2
+
+    # NEW OBJECTIVE: relative L2 + independent spectral penalty
+    total = relative_l2 + gamma * spectral_distance_squared
+
+    result: Dict[str, Any] = {
+        "total": float(total),
+        "relative_l2": relative_l2,
+        "amplitude_misfit": float(amplitude_misfit),
+        "spectral_shape_misfit": float(spectral_distance_squared),
+        "phase_misfit": float(phase_misfit),
+        "amplitude_ratio": float(amplitude_ratio),
+        "correlation": float(correlation),
+        "spectral_gamma": gamma,
+    }
+
+    if return_gradient:
+        # Gradient of 0.5 * J_gamma
+        gradient_window = residual / (data_norm * data_norm)
+
+        gradient_window += (
+            0.5 * gamma * spectral_gradient_window
+        )
+
+        gradient = np.zeros_like(predicted)
+        gradient[indices] = weights * gradient_window
+
+        result["gradient_predicted"] = gradient
+
+    return result
+
+
+def fit_trace_scale(
+    observed_waveform: np.ndarray,
+    synthetic_waveform: np.ndarray,
+    misfit_interval,
+    eps: float = 1e-12,
+    nonnegative: bool = True,
+) -> float:
+    if isinstance(misfit_interval, slice):
+        d = observed_waveform[misfit_interval]
+        s = synthetic_waveform[misfit_interval]
+    else:
+        interval = np.asarray(misfit_interval)
+        if interval.dtype == np.bool_:
+            mask = interval.reshape(-1)
+            if mask.size != np.asarray(observed_waveform).size:
+                raise ValueError(
+                    "a boolean misfit_interval must match the waveform length"
+                )
+            d = observed_waveform[mask]
+            s = synthetic_waveform[mask]
+        else:
+            idx = interval.astype(int, copy=False).reshape(-1)
+            d = observed_waveform[idx]
+            s = synthetic_waveform[idx]
+
+    scale = float(np.dot(d, s) / (np.dot(s, s) + eps))
+    return max(0.0, scale) if nonnegative else scale
+
+
+def fit_spectral_amplitude_scale(
+    observed_waveform: np.ndarray,
+    synthetic_waveform: np.ndarray,
+    observed_time: np.ndarray,
+    misfit_interval,
+    *,
+    fmin: float | None = None,
+    fmax: float | None = None,
+    eps: float = 1e-12,
+) -> tuple[float, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Least-squares optimal scalar a for the amplitude spectrum:
+        min_a || |D(f)| - a |S(f)| ||_2^2
+
+    Returns
+    -------
+    scale : float
+        Optimal spectral amplitude scale.
+    freqs : ndarray
+        Frequencies kept in the selected band.
+    amp_obs : ndarray
+        Observed amplitude spectrum on that band.
+    amp_syn : ndarray
+        Synthetic amplitude spectrum on that band.
+    """
+    if isinstance(misfit_interval, slice):
+        d = observed_waveform[misfit_interval]
+        s = synthetic_waveform[misfit_interval]
+        t = observed_time[misfit_interval]
+    else:
+        idx = np.asarray(misfit_interval, dtype=int)
+        d = observed_waveform[idx]
+        s = synthetic_waveform[idx]
+        t = observed_time[idx]
+
+    if d.size < 2:
+        raise ValueError("Misfit interval too short for spectral analysis.")
+
+    dt = float(np.mean(np.diff(t)))
+    freqs = np.fft.rfftfreq(d.size, d=dt)
+
+    D = np.fft.rfft(d)
+    S = np.fft.rfft(s)
+
+    amp_obs = np.abs(D)
+    amp_syn = np.abs(S)
+
+    band = np.ones_like(freqs, dtype=bool)
+    if fmin is not None:
+        band &= freqs >= fmin
+    if fmax is not None:
+        band &= freqs <= fmax
+
+    freqs = freqs[band]
+    amp_obs = amp_obs[band]
+    amp_syn = amp_syn[band]
+
+    scale = np.dot(amp_obs, amp_syn) / (np.dot(amp_syn, amp_syn) + eps)
+
+    return scale, freqs, amp_obs, amp_syn
+
+
+def compute_log_spectral_amplitude_misfit(
+    observed_waveform: np.ndarray,
+    synthetic_waveform: np.ndarray,
+    observed_time: np.ndarray,
+    misfit_interval,
+    *,
+    fmin: float | None = None,
+    fmax: float | None = None,
+    fit_scale: bool = False,
+    eps: float = 1e-12,
+) -> float:
+    """
+    Band-limited log-spectral-amplitude misfit.
+
+    If fit_scale=True, first computes the optimal scalar a such that
+        |D(f)| ≈ a |S(f)|
+    in least-squares sense, then compares log-amplitudes.
+
+    Misfit:
+        sum_f [ log(|D(f)|+eps) - log(a|S(f)|+eps) ]^2
+    """
+    if fit_scale:
+        scale, freqs, amp_obs, amp_syn = fit_spectral_amplitude_scale(
+            observed_waveform=observed_waveform,
+            synthetic_waveform=synthetic_waveform,
+            observed_time=observed_time,
+            misfit_interval=misfit_interval,
+            fmin=fmin,
+            fmax=fmax,
+            eps=eps,
+        )
+    else:
+        if isinstance(misfit_interval, slice):
+            d = observed_waveform[misfit_interval]
+            s = synthetic_waveform[misfit_interval]
+            t = observed_time[misfit_interval]
+        else:
+            idx = np.asarray(misfit_interval, dtype=int)
+            d = observed_waveform[idx]
+            s = synthetic_waveform[idx]
+            t = observed_time[idx]
+
+        if d.size < 2:
+            raise ValueError("Misfit interval too short for spectral analysis.")
+
+        dt = float(np.mean(np.diff(t)))
+        freqs = np.fft.rfftfreq(d.size, d=dt)
+
+        D = np.fft.rfft(d)
+        S = np.fft.rfft(s)
+
+        amp_obs = np.abs(D)
+        amp_syn = np.abs(S)
+
+        band = np.ones_like(freqs, dtype=bool)
+        if fmin is not None:
+            band &= freqs >= fmin
+        if fmax is not None:
+            band &= freqs <= fmax
+
+        amp_obs = amp_obs[band]
+        amp_syn = amp_syn[band]
+        scale = 1.0
+
+    log_obs = np.log(amp_obs + eps)
+    log_syn = np.log(scale * amp_syn + eps)
+
+    return float(np.sum((log_obs - log_syn) ** 2))
+
+
+def compute_combined_initial_model_misfit(
+    observed_waveform: np.ndarray,
+    synthetic_waveform: np.ndarray,
+    observed_time: np.ndarray,
+    misfit_interval,
+    *,
+    alpha_time: float = 1.0,
+    beta_spec: float = 0.1,
+    time_fit_scale: bool = True,
+    spec_fit_scale: bool = False,
+    fmin: float | None = None,
+    fmax: float | None = None,
+    eps: float = 1e-12,
+) -> tuple[float, float, float, float]:
+    """
+    Combined misfit for global / initial homogeneous-model search.
+
+    Returns
+    -------
+    total_misfit : float
+    time_misfit  : float
+    spec_misfit  : float
+    time_scale   : float
+    """
+    syn_for_time = synthetic_waveform.copy()
+
+    if time_fit_scale:
+        time_scale = fit_trace_scale(
+            observed_waveform=observed_waveform,
+            synthetic_waveform=syn_for_time,
+            misfit_interval=misfit_interval,
+            eps=eps,
+        )
+        syn_for_time *= time_scale
+    else:
+        time_scale = 1.0
+
+    if isinstance(misfit_interval, slice):
+        time_misfit = float(np.linalg.norm(
+            observed_waveform[misfit_interval] - syn_for_time[misfit_interval]
+        ))
+    else:
+        idx = np.asarray(misfit_interval, dtype=int)
+        time_misfit = float(np.linalg.norm(
+            observed_waveform[idx] - syn_for_time[idx]
+        ))
+
+    spec_misfit = compute_log_spectral_amplitude_misfit(
+        observed_waveform=observed_waveform,
+        synthetic_waveform=synthetic_waveform,
+        observed_time=observed_time,
+        misfit_interval=misfit_interval,
+        fmin=fmin,
+        fmax=fmax,
+        fit_scale=spec_fit_scale,
+        eps=eps,
+    )
+
+    total_misfit = alpha_time * time_misfit + beta_spec * spec_misfit
+
+    return total_misfit, time_misfit, spec_misfit, time_scale

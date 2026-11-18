@@ -31,6 +31,7 @@ from lab_uw.simulation_setup import *
 from lab_uw.forward_modeling import *
 from lab_uw.plotting import Plotter
 from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.inversion_windows import direct_misfit_interval, sample_interval_mask
 from lab_uw.impedance_search import material_candidates
 from lab_uw.gouge_thickness import (

@@ -34,8 +34,8 @@ from lab_uw.forward_modeling import (
     UltrasonicModeler,
     _filename_decimal,
     _local_inversion_plot_paths,
-    fit_trace_scale,
 )
+from lab_uw.inversion.objective import fit_trace_scale
 
 
 class _STF:

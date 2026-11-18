@@ -48,7 +48,7 @@ def scan_axes(params):
 
 
 def score_gains(observed, prediction, interval, gains, *, gamma=1., taper=0.):
-    from .forward_modeling import relative_waveform_objective
+    from .inversion.objective import relative_waveform_objective
     result = [relative_waveform_objective(observed, float(a)*prediction, interval,
               spectral_gamma=gamma, taper_fraction=taper) for a in gains]
     return {key: np.asarray([r[key] for r in result], dtype=float) for key in

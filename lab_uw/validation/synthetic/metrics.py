@@ -7,7 +7,7 @@ from typing import Any, Mapping
 import numpy as np
 from scipy.integrate import trapezoid
 
-from lab_uw.forward_modeling import relative_waveform_objective
+from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.spectral_diagnostics import compare_spectral_shapes
 
 
