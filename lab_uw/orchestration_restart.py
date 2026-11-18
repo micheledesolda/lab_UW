@@ -292,7 +292,7 @@ def continue_saved_waveform(functions, *, paired, observed_waveform_data,
     with destination.open("wb") as stream:
         pickle.dump(deepcopy(global_row), stream, protocol=pickle.HIGHEST_PROTOCOL)
         pickle.dump(result_row, stream, protocol=pickle.HIGHEST_PROTOCOL)
-    from .forward_modeling import _plot_local_misfit_history
+    from .visualization.inversion import _plot_local_misfit_history
     _plot_local_misfit_history(history, output / "cumulative_misfit_vs_iterations.png", spectral_gamma=gamma)
     summary = {**result_row["local_restart"], "rec_n": int(saved["rec_n"]), "final_misfit": float(simulation.misfit),
                "total_iterations": max((int(row["iteration"]) for row in history), default=0),

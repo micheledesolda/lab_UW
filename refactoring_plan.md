@@ -705,6 +705,19 @@ Definito nella sezione 8 il primo avvio di Codex locale in sola lettura, con con
 
 R001, R002 e R003 sono chiusi. L’ultima revisione locale integrata attestata è `105bcf2caeb6e7845fa1387390ac8aa1bb0d2bdb`, branch `refactor/continuous-development`. Avvio e sandbox verificati nella sessione Codex locale del 18 novembre 2026, con lettura dello stato Git e scrittura dei soli documenti nel workspace autorizzato. Creato `AGENTS.md` nella radice. Verificato che la rinomina dello script di calibrazione conserva il contenuto della versione tracciata. Preservate le modifiche del principale, la rinomina e lo storico del piano locale. Nessun test o inversione eseguiti. R004 resta da assegnare. Consolidamento dei dati/configurazione, ritiro dei vecchi algoritmi e ulteriori separazioni del forward richiedono schede dedicate.
 
+### R004 — estrazione degli helper grafici dell’inversione
+
+- **Stato e base:** avviato con Codex locale su `refactor/continuous-development`, commit documentale `0c50801` sopra R003.
+- **Perimetro:** trasferire `_local_inversion_plot_paths`, `_filename_decimal` e `_plot_local_misfit_history` da `lab_uw/forward_modeling.py` a `lab_uw/visualization/inversion.py`. Creare il sottopacchetto minimo e mantenere gli alias nel modulo di origine.
+- **Usi e destinazione:** il forward DDS e l’inversione locale usano il formato decimale nelle etichette delle figure. L’inversione locale costruisce i percorsi per onda e modelli e traccia la storia dell’obiettivo. Il restart traccia la storia cumulativa già calcolata. Sono responsabilità di `visualization/inversion.py`, coerenti con la sezione 3.
+- **Contratti:** preservare firme, nomi e percorsi, dati rappresentati, gestione della storia vuota e comportamento grafico. Conservare calcolo scientifico, inversioni e checkpoint.
+- **Controlli previsti:** import e identità degli alias, chiamanti interni, nomi e percorsi, figure con backend non interattivo per storia vuota, un solo punto e più iterazioni. Revisione del diff prima dell’integrazione.
+- **Modifiche consegnate:** le tre definizioni risiedono nel nuovo sottopacchetto `lab_uw.visualization`. I chiamanti in `forward_modeling.py` e `orchestration_restart.py` usano la nuova destinazione e i tre nomi originali in `forward_modeling.py` restano alias delle stesse funzioni.
+- **Verifiche:** ricerca delle definizioni e dei chiamanti, import dei tre moduli e confronto di identità e firme degli alias. Con Poetry e Agg, superati i due test esistenti su percorsi e formattazione decimale. Il confronto con gli helper del commit di partenza ha confermato tre casi di percorso e dodici formati decimali. A `gamma=0` e `gamma=0.25`, sei PNG identici byte per byte per storie con un punto, con tentativi accettati e rifiutati e con storia cumulativa. Nei due casi vuoti non sono stati creati file. Verificata la chiusura delle figure.
+- **Limiti:** nessuna inversione di produzione, ripresa completa da checkpoint o prova con backend interattivo.
+- **Esito della revisione:** nessun problema rilevato. La revisione è stata statica, senza ripetizione indipendente dei test.
+- **Stato finale:** R004 chiuso con il commit `Extract local inversion plotting helpers`.
+
 ## 14. Leggibilità, convenzioni Python e preparazione al rilascio — 18 novembre 2026
 
 ### Obiettivo vincolante

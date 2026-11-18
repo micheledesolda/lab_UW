@@ -53,59 +53,12 @@ from lab_uw.spectral_diagnostics import (
     plot_spectral_comparison,
 )
 
+from lab_uw.visualization import inversion as inversion_plots
 
-def _local_inversion_plot_paths(
-    output_directory: pathlib.Path,
-    label: str,
-    name_prefix: Optional[str] = None,
-) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    """Return local-result stems inside the record-specific directory."""
-    output_directory = pathlib.Path(output_directory)
-    prefix = output_directory.name if name_prefix is None else str(name_prefix)
-    result_stem = output_directory / f"{prefix}{label}"
-    return (
-        result_stem,
-        output_directory / f"{result_stem.name}_velocity_model",
-        output_directory / f"{result_stem.name}_damping_model",
-    )
-
-
-def _filename_decimal(value: float, places: int = 4) -> str:
-    """Format a decimal without a dot that pathlib can mistake for a suffix."""
-    return f"{float(value):.{int(places)}f}".replace(".", ",")
-
-
-def _plot_local_misfit_history(history, output_path, *, spectral_gamma: float) -> None:
-    """Plot evaluated trials and the actually accepted best objective."""
-    if not history:
-        return
-    iterations = np.asarray([row["iteration"] for row in history], dtype=int)
-    best = np.asarray([row["best_misfit"] for row in history], dtype=float)
-    trials = np.asarray([row["trial_misfit"] for row in history], dtype=float)
-    accepted = np.asarray([row["accepted"] for row in history], dtype=bool)
-    evaluated = iterations > 0
-    fig, axis = plt.subplots(figsize=(8, 5), constrained_layout=True)
-    axis.plot(iterations, trials, color="0.65", linewidth=1, label="Trial objective")
-    axis.step(iterations, best, where="post", linewidth=2, label="Best accepted objective")
-    for mask, color, marker, label in (
-        (evaluated & accepted, "tab:green", "o", "Accepted trial"),
-        (evaluated & ~accepted, "tab:red", "x", "Rejected trial"),
-    ):
-        if np.any(mask):
-            axis.scatter(iterations[mask], trials[mask], color=color, marker=marker, label=label, zorder=3)
-    axis.scatter(iterations[0], best[0], color="black", marker="s", label="Initial model", zorder=4)
-    axis.set_xlabel("Iteration")
-    axis.set_ylabel(r"Complete misfit $J_\gamma$")
-    axis.set_title(f"Local inversion: gamma={spectral_gamma:g}, J: {best[0]:.5g} -> {best[-1]:.5g}")
-    axis.grid(alpha=0.25)
-    axis.legend()
-    if iterations.size == 1:
-        axis.set_xlim(-0.5, 0.5)
-    output_path = pathlib.Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)
-
+# Preserve imports from the original module.
+_filename_decimal = inversion_plots._filename_decimal
+_local_inversion_plot_paths = inversion_plots._local_inversion_plot_paths
+_plot_local_misfit_history = inversion_plots._plot_local_misfit_history
 
 
 def select_cross_talk_candidate(
@@ -708,7 +661,7 @@ class UltrasonicModeler:
                 damping_label    = str(round(gouge_damping_1,5)).replace(".",",")
                 velocity_label_1 = str(round(1e4*gouge_velocity_1)).replace(".",",")
                 velocity_label_2 = str(round(1e4*gouge_velocity_2)).replace(".",",")
-                misfit_label = _filename_decimal(misfit, 4)
+                misfit_label = inversion_plots._filename_decimal(misfit, 4)
                 thickness_1_mm = 10.0 * float(assembly_dict["gouge_thickness_1"])
                 thickness_2_mm = 10.0 * float(assembly_dict["gouge_thickness_2"])
                 if np.isclose(gouge_velocity_1, gouge_velocity_2):
@@ -1998,7 +1951,7 @@ class UltrasonicModeler:
             )
             update_model_kinematics(self, native_trace=native_best_trace)
             velocity_label = filename_label(self)
-            misfit_label = _filename_decimal(best_misfit, 4)
+            misfit_label = inversion_plots._filename_decimal(best_misfit, 4)
             label = (
                 f"_{velocity_label}_damping_{damping_label}"
                 f"_FWI_misfit_{misfit_label}"
@@ -2015,7 +1968,7 @@ class UltrasonicModeler:
                 waveform_output_path,
                 velocity_model_output_path,
                 damping_model_output_path,
-            ) = _local_inversion_plot_paths(
+            ) = inversion_plots._local_inversion_plot_paths(
                 record_output_directory,
                 label,
                 name_prefix=plot_name_prefix,
@@ -2043,7 +1996,7 @@ class UltrasonicModeler:
                 quantity="damping",
             )
 
-            _plot_local_misfit_history(
+            inversion_plots._plot_local_misfit_history(
                 self.local_inversion_history,
                 record_output_directory / f"{waveform_output_path.name}_misfit_vs_iterations.png",
                 spectral_gamma=self.spectral_gamma,
