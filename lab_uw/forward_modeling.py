@@ -49,6 +49,7 @@ from lab_uw.fd1d import (
 )
 from lab_uw.inversion_windows import sample_interval_mask
 from lab_uw.modeling import geometry
+from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.modeling.legacy_adjoint import (
     compute_halfgrid_coefficients as compute_halfgrid_coefficients,
     apply_halfgrid_operator as apply_halfgrid_operator,
@@ -575,54 +576,25 @@ class UltrasonicModeler:
         # plt.plot(source_handler.spatial_function)
         # plt.show()
 
-        # FORWARD MODEL: SECOND-ORDER FINITE DIFFERENCES
-        if self.store_wavefield:
-            wavefield_forward = finite_difference_1d_kelvin_voigt(
-                num_x=num_x,
-                delta_x=dx,
-                num_t=num_t,
-                delta_t=dt,
-                source_spatial_function=source_handler.spatial_function,
-                source_time_function=source_handler.time_function,
-                velocity_model=velocity_model,
-                damping_model=damping_model,
-                density_model=density_model,
-                boundary_condition=self.boundary_condition,
-                boundary_impedance=self.boundary_impedance,
-                source_injection=self.source_injection,
-            )
-
-            # EXTRACT THE DECLARED PHYSICAL OBSERVABLE AT THE RECEIVER
-            simulated_waveform = sample_receiver(
-                wavefield_forward,
-                receiver_handler.spatial_function,
-                quantity=self.receiver_quantity,
-                delta_t=dt,
-                delta_x=dx,
-                velocity_model=velocity_model,
-                damping_model=damping_model,
-                density_model=density_model,
-            )
-        else:
-            wavefield_forward = None
-            simulated_waveform = finite_difference_1d_receiver_trace(
-                num_x=num_x,
-                delta_x=dx,
-                num_t=num_t,
-                delta_t=dt,
-                source_spatial_function=source_handler.spatial_function,
-                source_time_function=source_handler.time_function,
-                receiver_spatial_function=receiver_handler.spatial_function,
-                receiver_quantity=self.receiver_quantity,
-                velocity_model=velocity_model,
-                damping_model=damping_model,
-                density_model=density_model,
-                boundary_condition=self.boundary_condition,
-                boundary_impedance=self.boundary_impedance,
-                source_injection=self.source_injection,
-            )
-        # INTERPOLATE ONTO OBSERVED TIME AXIS
-        synthetic_waveform = np.interp(observed_time, simulation_time, simulated_waveform)
+        synthetic_waveform, wavefield_forward = propagate_receiver_trace(
+            num_x=num_x,
+            dx=dx,
+            num_t=num_t,
+            dt=dt,
+            simulation_time=simulation_time,
+            observed_time=observed_time,
+            source_spatial_function=source_handler.spatial_function,
+            source_time_function=source_handler.time_function,
+            receiver_spatial_function=receiver_handler.spatial_function,
+            velocity_model=velocity_model,
+            damping_model=damping_model,
+            density_model=density_model,
+            boundary_condition=self.boundary_condition,
+            boundary_impedance=self.boundary_impedance,
+            source_injection=self.source_injection,
+            receiver_quantity=self.receiver_quantity,
+            store_wavefield=self.store_wavefield,
+        )
         raw_synthetic_waveform = synthetic_waveform.copy()
 
         # # NORMALIZE IF REQUESTED
