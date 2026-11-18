@@ -136,4 +136,4 @@ cython_debug/
 .zip
 
 # this backhup from chatgpt code
-.bak
+*.bak
