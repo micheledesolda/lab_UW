@@ -5225,10 +5225,10 @@ if __name__ == "__main__":
         "spectral_diagnostics_enabled": True,
         "parallel_cpu_reserve": 1,
         "global_search_workers": 10,
-        # Local records are split into three interlaced continuation chains:
-        # record k starts from the accepted model at k-3 in its chain.  A
-        # worker lives for at most three records, then a fresh process resumes
-        # from the compact accepted-model checkpoint of the preceding chunk.
+        # For interlaced continuation, local_anchor_stride defines the chains;
+        # each record reuses the accepted model from its preceding chain record.
+        # local_records_per_worker independently limits each process chunk;
+        # a fresh process resumes from the preceding compact checkpoint.
         "local_inversion_workers": 1,
         "local_anchor_stride": 1,
         "local_records_per_worker": 1,
@@ -5236,10 +5236,9 @@ if __name__ == "__main__":
         # pickles without explicit checkpoints are reconstructed from their
         # saved profiles; new rows contain an exact compact continuation state.
         "resume_from_pickle": True,
-        # Local continuation: rho(x) remains fixed at the global-search value;
-        # only c(x) and Kelvin-Voigt damping are updated in the gouge/groove
-        # region.  Small initial steps are appropriate around the refined
-        # global minimum.
+        # Local continuation updates c(x) and Kelvin-Voigt damping in the
+        # gouge/groove region. Density starts from the carried/global model
+        # and is updated only when local_optimizer.invert_density is enabled.
         "run_local_inversion"      : True,
         # Local direct window: "stf" uses the exact STF time-axis duration;
         # otherwise give a positive duration in microseconds.
@@ -5310,8 +5309,8 @@ if __name__ == "__main__":
             "output_subdirectory": "adaptive_noise",
         },
         # Global and local candidates each fit one amplitude scalar.
-        # gamma=1 is the relative L2 objective, required by local profiling;
-        # larger values explicitly upweight spectral-energy shape.
+        # gamma=0 gives relative squared L2 without an added spectral penalty;
+        # positive gamma adds gamma * D_f^2 to that objective.
         "local_spectral_gamma": 0.0,
         # All three global grids use the same complete J_gamma objective.
         # Omit these keys to inherit the corresponding local settings.
