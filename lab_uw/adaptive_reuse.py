@@ -9,7 +9,7 @@ import numpy as np
 
 
 def reuse_without_forward(simulation, assembly_dict, params):
-    from .forward_modeling import shrink_grid_if_gouge_shrinks
+    from .modeling.geometry import shrink_grid_if_gouge_shrinks
     from .material_optimizer import settings
     from .material_parameters import parameterization
 
