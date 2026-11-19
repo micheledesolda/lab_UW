@@ -21,14 +21,13 @@ import traceback
 import numpy as np
 import pandas as pd
 from multiprocessing import Pool, cpu_count, get_context
-from typing import Dict, Any, Tuple, Union
+from typing import Dict, Any, Tuple, Union, Optional
 from itertools import product
 import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, MechanicalDataHandler
 from lab_uw.directory_manager import DirectoryManager
 from lab_uw.simulation_setup import *
-from lab_uw.forward_modeling import *
 from lab_uw.plotting import Plotter
 from lab_uw.forward_modeling import UltrasonicModeler
 from lab_uw.inversion.objective import relative_waveform_objective
@@ -5118,9 +5117,9 @@ if __name__ == "__main__":
     
     # Basic experiment info
     machine_name    = "big_biax"
-    experiment_name = "084"
+    experiment_name = "r0072suw03anhdol_6035"
     wave_type       = "_s"    # that "_" is ugly, but needed
-    outfolder_name  = "test_2026-11_16"
+    outfolder_name  = "test_2026-11_19"
     # outfolder_name += f"_amp={source_amplitude}"
     # ORCHESTRATION_PS_MECHANICAL_SELECTION_V1
     # Modifica wave_type sopra; le impostazioni indipendenti sono raccolte qui.
@@ -5281,7 +5280,7 @@ if __name__ == "__main__":
             "independent_lower_bound_fraction": 0.25,
             "gate_enabled": True,
             "gate_metric": "relative_l2",    # consistent with noise calibration
-            "signal_window_source": "local", # local / global
+            "signal_window_source": "global", # local / global
             "signal_window_us": None,         # explicit bounds override source
             "minimum_signal_samples": 3,
             "minimum_signal_energy": 1e-30,
@@ -5402,8 +5401,8 @@ if __name__ == "__main__":
     # ADAPTIVE_NOISE_PRESELECTION_V1_CONFIG
     # Usa le impostazioni adaptive_inversion gia' definite sopra.
     params["adaptive_noise_preselection"] = {
-        "enabled": True,
-        "export_only": True,  # esporta onde e meccanica selezionate, poi termina
+        "enabled": False,
+        "export_only": False,  # esporta onde e meccanica selezionate, poi termina
     }
 
     # Load the Source Time Function (HDF5)
@@ -5491,7 +5490,12 @@ if __name__ == "__main__":
         # STEEL_REFERENCE_AMPLITUDE_V1
         if stf_handler.metadata.get('source_calibration') is not None:
             uw_data_handler = (
-                UltrasonicDataHandler.read_tsv(infile_path).remove_mean().downsample_waveforms(preprocessing_waveform_count(params)).bandpass(freqmin=params['frequency_min'], freqmax=params['frequency_cutoff'], order=int(stf_handler.metadata['source_calibration'].get('filter_order') or 4)).truncate_time(params['maxtime2simulate']).zero_before(assembly_dict['steel_only_time_wave'] / 5)
+                UltrasonicDataHandler.read_tsv(infile_path)
+                .remove_mean()
+                .downsample_waveforms(preprocessing_waveform_count(params))
+                .bandpass(freqmin=params['frequency_min'], freqmax=params['frequency_cutoff'], order=int(stf_handler.metadata['source_calibration'].get('filter_order') or 4))
+                .truncate_time(params['maxtime2simulate'])
+                .zero_before(assembly_dict['steel_only_time_wave'] / 5)
             )
         else:
             uw_data_handler = (
