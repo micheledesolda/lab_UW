@@ -295,6 +295,7 @@ class UltrasonicModeler:
 
         elif self.geometry_type.lower() == "block":
             # Single-block geometry
+            side2_params = None
             pzt_layer_width      = assembly_dict["pzt_layer_width"]     
             pla_layer_width      = assembly_dict["pla_layer_width"] 
             maximum_damping      = 0.
@@ -327,97 +328,22 @@ class UltrasonicModeler:
         dt              = sim_time_handler.dt
         num_t           = sim_time_handler.num_t
 
-        # -------------------------------------------------------
-        # GEOMETRY-SPECIFIC: BUILD MODEL
-        # -------------------------------------------------------
-        if self.geometry_type.lower() == "dds":
-            try:
-                gouge_velocity_1 = assembly_dict["gouge_velocity_1"]
-                gouge_velocity_2 = assembly_dict["gouge_velocity_2"]
-                gouge_damping_1  = assembly_dict["gouge_damping_1"]
-                gouge_damping_2  = assembly_dict["gouge_damping_2"]
-            except KeyError:
-                raise ValueError("`gouge_velocity_1` and `gouge_velocity_2` are required for DDS geometry.")
-            
-            central_params   = assembly_dict["central_params"]
-            side1_params     = assembly_dict["side1_params"] 
-            h_groove_central = central_params["h_grooves"]
-            h_groove_side    = side1_params["h_grooves"]
-
-            block_velocity = {
-                "side1": side1_params["velocity" + self.wave_type],
-                "central": central_params["velocity" + self.wave_type],
-                "side2": side2_params["velocity" + self.wave_type],
-            }
-            density_enabled = bool(assembly_dict.get("density_model_enabled", False))
-            if density_enabled:
-                block_density = {
-                    "side1": float(assembly_dict["side1_density"]),
-                    "central": float(assembly_dict["central_density"]),
-                    "side2": float(assembly_dict["side2_density"]),
-                }
-                gouge_density = (
-                    float(assembly_dict["gouge_density_1"]),
-                    float(assembly_dict["gouge_density_2"]),
-                )
-            else:
-                # rho=1 reproduces the former density-normalised operator.
-                block_density = {"side1": 1.0, "central": 1.0, "side2": 1.0}
-                gouge_density = (1.0, 1.0)
-
-            if self.embedding_mode == "effective_surface":
-                # These values are constructor placeholders only; the
-                # corresponding regions do not exist in the effective domain.
-                pzt_velocity = block_velocity["side1"]
-                pla_velocity = block_velocity["side1"]
-            else:
-                pzt_velocity = side1_params["pzt_velocity" + self.wave_type]
-                pla_velocity = side1_params["pla_velocity" + self.wave_type]
-
-            velocity_model_handler = VelocityModel1D_DDS(
-                x=spatial_axis,  
-                sample_dimensions=self.sample_dimensions,
-                x_transmitter=self.transmitter_position,
-                x_receiver=self.receiver_position,
-                pzt_layer_width=pzt_layer_width,
-                pla_layer_width=pla_layer_width,
-                h_groove_side=h_groove_side,
-                h_groove_central=h_groove_central,
-                block_velocity=block_velocity,
-                gouge_velocity=(gouge_velocity_1, gouge_velocity_2),
-                gouge_damping=(gouge_damping_1, gouge_damping_2),
-                pzt_velocity=pzt_velocity,
-                pla_velocity=pla_velocity,
-                include_transducer_layers=(self.embedding_mode == "legacy_stack"),
-                block_density=block_density,
-                gouge_density=gouge_density,
-                pzt_density=float(assembly_dict.get("pzt_density", 1.0)),
-                pla_density=float(assembly_dict.get("pla_density", 1.0)),
-            )
-
-        elif self.geometry_type.lower() == "block":
-            steel_velocity = assembly_dict["velocity" + self.wave_type]
-            pzt_velocity   = assembly_dict["pzt_velocity" + self.wave_type]
-            pla_velocity   = assembly_dict["pla_velocity" + self.wave_type]
-            gouge_velocity_1 = 0.
-            gouge_velocity_2 = 0.
-            gouge_damping_1  = 0.
-            gouge_damping_2  = 0.
-
-            velocity_model_handler = VelocityModel1D_SingleBlock(
-                x=spatial_axis,
-                sample_dimensions=self.sample_dimensions,
-                x_transmitter=self.transmitter_position,
-                x_receiver=self.receiver_position,
-                pzt_layer_width=pzt_layer_width,
-                pla_layer_width=pla_layer_width,
-                block_velocity=steel_velocity,
-                pzt_velocity=pzt_velocity,
-                pla_velocity=pla_velocity,
-                block_density=float(assembly_dict.get("density", 1.0)),
-                pzt_density=float(assembly_dict.get("pzt_density", 1.0)),
-                pla_density=float(assembly_dict.get("pla_density", 1.0)),
-            )
+        material = geometry.build_material_model(
+            geometry_type=self.geometry_type,
+            embedding_mode=self.embedding_mode,
+            assembly_dict=assembly_dict,
+            wave_type=self.wave_type,
+            spatial_axis=spatial_axis,
+            sample_dimensions=self.sample_dimensions,
+            transmitter_position=self.transmitter_position,
+            receiver_position=self.receiver_position,
+            pzt_layer_width=pzt_layer_width,
+            pla_layer_width=pla_layer_width,
+            side2_params=side2_params,
+        )
+        velocity_model_handler = material.handler
+        gouge_velocity_1, gouge_velocity_2 = material.gouge_velocity
+        gouge_damping_1, _ = material.gouge_damping
 
         velocity_model = velocity_model_handler.velocity_array
         damping_model = velocity_model_handler.damping_array
