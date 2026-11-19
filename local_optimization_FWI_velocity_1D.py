@@ -27,7 +27,6 @@ import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, MechanicalDataHandler
 from lab_uw.directory_manager import DirectoryManager
-from lab_uw.simulation_setup import *
 from lab_uw.plotting import Plotter
 from lab_uw.forward_modeling import UltrasonicModeler
 from lab_uw.inversion.objective import relative_waveform_objective
@@ -39,7 +38,7 @@ from lab_uw.gouge_thickness import (
 )
 from lab_uw.joint_kinematic import build_joint_constant_time_candidates
 from lab_uw.velocity_contrast import build_constant_time_contrast_candidates
-from lab_uw.utils import *
+from lab_uw.utils import evaluate_snr
 
 from lab_uw.orchestration_selection import (
     preprocessing_waveform_count, select_mechanical_records, validate_polarization,
