@@ -67,11 +67,13 @@ def merge_iteration_history(previous, current):
     return old, offset
 
 
-def _model_trace(simulation, functions):
+def _model_trace(simulation):
     """Recompute a trace with the same FD operator, source and receiver."""
+    from . import fd1d, forward_modeling
+
     model = simulation.velocity_model_handler
     clock = simulation.sim_time_handler
-    field = functions["pseudospectral_1D_damped"](
+    field = forward_modeling.pseudospectral_1D_damped(
         num_x=simulation.grid_handler.total_grid_points,
         delta_x=simulation.grid_handler.dx, num_t=clock.num_t, delta_t=clock.dt,
         source_spatial_function=simulation.source_handler.spatial_function,
@@ -82,7 +84,7 @@ def _model_trace(simulation, functions):
         boundary_impedance=simulation.boundary_impedance,
         source_injection=simulation.source_injection,
     )
-    trace = functions["sample_receiver"](
+    trace = fd1d.sample_receiver(
         field, simulation.receiver_handler.spatial_function,
         quantity=simulation.receiver_quantity, delta_t=clock.dt,
         delta_x=simulation.grid_handler.dx, velocity_model=model.velocity_array,
@@ -220,16 +222,18 @@ def continue_saved_waveform(functions, *, paired, observed_waveform_data,
         raise ValueError("Taper diverso dalla run originale.")
     simulation.reference_trace_scale = float(saved["reference_trace_scale"])
     simulation.trace_scale = simulation.reference_trace_scale
-    starting_trace = _model_trace(simulation, functions)
+    starting_trace = _model_trace(simulation)
     stored_trace = state.get("simulation_attributes", {}).get("synthetic_waveform")
     if stored_trace is not None and not np.allclose(starting_trace, stored_trace, rtol=1e-7, atol=1e-9):
         raise ValueError("Il forward ricostruito non riproduce il sintetico salvato. "
                          "Ripristina STF, preprocessing e parametri di discretizzazione della run originale.")
-    objective = functions["relative_waveform_objective"](
+    from .inversion import objective
+
+    initial_objective = objective.relative_waveform_objective(
         simulation.observed_waveform, starting_trace, simulation.misfit_interval,
         spectral_gamma=gamma, taper_fraction=taper,
     )
-    initial_J = float(objective["total"])
+    initial_J = float(initial_objective["total"])
     if not np.isclose(initial_J, float(saved["misfit"]), rtol=1e-6, atol=1e-9):
         raise ValueError(f"Misfit iniziale {initial_J:.12g} diverso da quello salvato {float(saved['misfit']):.12g}. "
                          "Controlla finestra di misfit, STF e impostazioni originali; nessuna iterazione avviata.")
