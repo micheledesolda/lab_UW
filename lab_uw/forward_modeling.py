@@ -2,7 +2,7 @@
 import pathlib
 import sys
 import matplotlib.pyplot as plt
-from math import floor, ceil
+from math import floor
 import numpy as np
 from numpy import linalg as LA
 from typing import Union, Tuple, Optional, Dict, Any, Sequence
@@ -50,7 +50,7 @@ from lab_uw.fd1d import (
     sample_receiver,
 )
 from lab_uw.inversion_windows import sample_interval_mask
-from lab_uw.modeling import geometry
+from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.modeling.legacy_adjoint import (
     compute_halfgrid_coefficients as compute_halfgrid_coefficients,
@@ -361,32 +361,22 @@ class UltrasonicModeler:
         self.transmitter_position_relative = float(
             source_receiver_config.get("source_position_cm", default_source_position)
         )
-        default_radius = 4 if self.embedding_mode == "effective_surface" else ceil(
-            radius_factor_transmitter * (pzt_layer_width / 2) / dx
-        )
-        radius_transmitter = int(source_receiver_config.get(
-            "source_radius_cells",
-            source_receiver_config.get("interpolation_radius_cells", default_radius),
-        ))
-        extension_transmitter = float(source_receiver_config.get(
-            "source_extension_cm",
-            0.0 if self.embedding_mode == "effective_surface"
-            else spreading_factor_transmitter * pzt_layer_width,
-        ))
-
-        source_handler = Source1D(
-            stf_time=stf_handler.metadata["time_ax_waveform"],
-            stf_waveform=stf_handler.waveform_data * source_amplitude,
+        source_handler = operators.build_source(
+            stf_handler=stf_handler,
+            source_amplitude=source_amplitude,
+            simulation_time=simulation_time,
+            dt=dt,
+            spatial_axis=spatial_axis,
+            dx=dx,
             position=self.transmitter_position_relative,
-            radius=radius_transmitter,
-            extension=extension_transmitter,
             pzt_layer_width=pzt_layer_width,
+            embedding_mode=self.embedding_mode,
+            config=source_receiver_config,
+            radius_factor=radius_factor_transmitter,
+            spreading_factor=spreading_factor_transmitter,
             normalization=source_normalization,
             boundary_mode=spatial_boundary_mode,
         )
-        
-        source_handler.interpolate_time_function(dt=dt, simulation_time=simulation_time)
-        source_handler.create_spatial_function(spatial_axis=spatial_axis, dx=dx)
 
         # BUILD RECEIVER
         if self.embedding_mode == "effective_surface":
@@ -401,31 +391,18 @@ class UltrasonicModeler:
         self.receiver_position_relative = float(
             source_receiver_config.get("receiver_position_cm", default_receiver_position)
         )
-        default_receiver_radius = (
-            4 if self.embedding_mode == "effective_surface"
-            else ceil(radius_factor_receiver * (pzt_layer_width / 2) / dx)
-        )
-        radius_receiver = int(source_receiver_config.get(
-            "receiver_radius_cells",
-            source_receiver_config.get(
-                "interpolation_radius_cells", default_receiver_radius
-            ),
-        ))
-        extension_receiver = float(source_receiver_config.get(
-            "receiver_extension_cm",
-            0.0 if self.embedding_mode == "effective_surface"
-            else spreading_factor_receiver * pzt_layer_width,
-        ))
-
-        receiver_handler = Receiver1D(
+        receiver_handler = operators.build_receiver(
+            spatial_axis=spatial_axis,
+            dx=dx,
             position=self.receiver_position_relative,
-            radius=radius_receiver,
-            extension=extension_receiver,
             pzt_layer_width=pzt_layer_width,
+            embedding_mode=self.embedding_mode,
+            config=source_receiver_config,
+            radius_factor=radius_factor_receiver,
+            spreading_factor=spreading_factor_receiver,
             normalization=receiver_normalization,
             boundary_mode=spatial_boundary_mode,
         )
-        receiver_handler.create_spatial_function(spatial_axis=spatial_axis, dx=dx)
 
         # plt.plot(receiver_handler.spatial_function)
         # plt.plot(source_handler.spatial_function)
