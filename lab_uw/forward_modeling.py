@@ -11,6 +11,7 @@ from scipy.signal.windows import tukey
 
 from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
+    _compute_waveform_misfit,
     _waveform_interval_indices,
     relative_waveform_objective,
     fit_trace_scale,
@@ -734,72 +735,27 @@ class UltrasonicModeler:
             equal_segment_weight: bool = False,
             eps: float = 1e-12
     ) -> float:
+        """Return the relative squared L2 and spectral-shape objective total.
+
+        The input traces must be one-dimensional and the same length.
+        The window may be a slice, a boolean mask or an array of indices.
+        By default, evaluate all selected samples in one call, preserving
+        the order and repetitions of the selected indices. With
+        ``equal_segment_weight=True``, sort and deduplicate the indices,
+        split them into contiguous segments and average their totals.
+
+        The objective uses ``spectral_gamma=1.0`` and forwards ``eps`` to
+        the waveform evaluator. Supply traces on the desired amplitude scale.
         """
-        Squared relative-L2 misfit on the selected waveform interval.
-
-        The returned quantity is ``||d-s||² / ||d||²``.  Unlike the former
-        unnormalised norm, it is dimensionless and can be compared between
-        records with different amplitudes.  When the synthetic trace has first
-        been least-squares scaled, this is the normalised shape objective
-        ``1-rho²``; with a fixed experiment-wide scale it retains amplitude
-        evolution as part of the objective.
-
-        Parameters
-        ----------
-        observed_waveform, synthetic_waveform : 1‑D ndarray
-        misfit_interval : slice | 1‑D ndarray of indices
-            Either a simple slice (contiguous window) or the array of indices returned
-            by `compute_misfit_interval`, which may contain several disjoint segments.
-        equal_segment_weight : bool, optional
-            *False* (default) – the classic behaviour: every individual **sample**
-            inside `misfit_interval` is equally weighted.
-            *True*  – every **segment** (direct arrival, reflection, …) is given the
-            same total weight, so a low‑amplitude reflection can influence the
-            inversion as much as the stronger direct wave.
-        eps : float, optional
-            Small constant to protect against divisions by zero.
-        """
-        # ------------------------------------------------------------------ helpers
-        def _split_into_segments(idxs: np.ndarray) -> list[np.ndarray]:
-            """Split an index array into a list of contiguous blocks."""
-            idxs = np.sort(np.unique(idxs))
-            gaps = np.where(np.diff(idxs) > 1)[0]
-            return np.split(idxs, gaps + 1)
-
-        # ------------------------------------------------------------------ guards
-        if synthetic_waveform.ndim != 1 or observed_waveform.ndim != 1:
-            raise ValueError("Waveforms must be 1‑D arrays")
-        if synthetic_waveform.size != observed_waveform.size:
-            raise ValueError("Synthetic and observed waveforms must have same length")
-        idx = _waveform_interval_indices(
+        return _compute_waveform_misfit(
+            observed_waveform,
+            synthetic_waveform,
             misfit_interval,
-            observed_waveform.size,
+            equal_segment_weight=equal_segment_weight,
+            eps=eps,
+            get_interval_indices=lambda: _waveform_interval_indices,
+            get_waveform_objective=lambda: relative_waveform_objective,
         )
-
-        if equal_segment_weight:
-            values = []
-            for segment in _split_into_segments(idx):
-                values.append(
-                    relative_waveform_objective(
-                        observed_waveform,
-                        synthetic_waveform,
-                        segment,
-                        spectral_gamma=1.0,
-                        eps=eps,
-                    )["total"]
-                )
-            return float(np.mean(values))
-
-        return float(
-            relative_waveform_objective(
-                observed_waveform,
-                synthetic_waveform,
-                idx,
-                spectral_gamma=1.0,
-                eps=eps,
-            )["total"]
-        )
-      
 
     def compute_amplitude_and_phase_spectrum(self, 
                                     observed_time     : np.ndarray,

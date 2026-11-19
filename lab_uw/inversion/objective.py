@@ -203,6 +203,61 @@ def relative_waveform_objective(
     return result
 
 
+def _compute_waveform_misfit(
+    observed_waveform: np.ndarray,
+    synthetic_waveform: np.ndarray,
+    misfit_interval: slice | np.ndarray,
+    *,
+    equal_segment_weight: bool,
+    eps: float,
+    get_interval_indices,
+    get_waveform_objective,
+) -> float:
+    """Evaluate relative squared L2 plus the spectral-shape penalty.
+
+    Equal segment weighting averages the full objective of each contiguous
+    block. Resolve the application bindings at each original call site.
+    """
+    def _split_into_segments(idxs: np.ndarray) -> list[np.ndarray]:
+        """Split an index array into a list of contiguous blocks."""
+        idxs = np.sort(np.unique(idxs))
+        gaps = np.where(np.diff(idxs) > 1)[0]
+        return np.split(idxs, gaps + 1)
+
+    if synthetic_waveform.ndim != 1 or observed_waveform.ndim != 1:
+        raise ValueError("Waveforms must be 1‑D arrays")
+    if synthetic_waveform.size != observed_waveform.size:
+        raise ValueError("Synthetic and observed waveforms must have same length")
+    idx = get_interval_indices()(
+        misfit_interval,
+        observed_waveform.size,
+    )
+
+    if equal_segment_weight:
+        values = []
+        for segment in _split_into_segments(idx):
+            values.append(
+                get_waveform_objective()(
+                    observed_waveform,
+                    synthetic_waveform,
+                    segment,
+                    spectral_gamma=1.0,
+                    eps=eps,
+                )["total"]
+            )
+        return float(np.mean(values))
+
+    return float(
+        get_waveform_objective()(
+            observed_waveform,
+            synthetic_waveform,
+            idx,
+            spectral_gamma=1.0,
+            eps=eps,
+        )["total"]
+    )
+
+
 def fit_trace_scale(
     observed_waveform: np.ndarray,
     synthetic_waveform: np.ndarray,
