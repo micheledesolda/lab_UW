@@ -7,7 +7,7 @@ import json
 import time as clock
 import numpy as np
 from scipy.fft import next_fast_len
-from .teeth_bank import P2MatrixBank, materials, METALS, ETA
+from .teeth_bank import ETA, METALS, P2MatrixBank
 
 def validate_configuration(params):
     continuous=bool(params.get('teeth_continuous_enabled',False))

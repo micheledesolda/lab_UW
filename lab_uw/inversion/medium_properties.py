@@ -1,7 +1,9 @@
 """Local waveform inversion of medium properties."""
 
+import pathlib
 from typing import Any, Dict, Optional
 
+import matplotlib.pyplot as plt
 import numpy as np
 
 
@@ -112,9 +114,6 @@ def run_medium_properties_inversion(
     get_geometry,
     get_interpolation_adjoint,
     get_inversion_plots,
-    get_np,
-    get_pathlib,
-    get_plt,
     get_receiver_adjoint,
     get_relative_waveform_objective,
     get_residual_to_simulation_time,
@@ -235,7 +234,7 @@ def run_medium_properties_inversion(
 
         self.velocity_model_handler.velocity_array = new_v
         self.velocity_model_handler.damping_array = new_a
-        self.velocity_model_handler.density_array = get_np().delete(
+        self.velocity_model_handler.density_array = np.delete(
             density_before_shrink, removed_idx
         )
         self.velocity_model_handler.idx_dict = new_idx_dict
@@ -302,7 +301,7 @@ def run_medium_properties_inversion(
     # 2) REGIONS TO UPDATE
     # ------------------------------------------------------------------
     if self.geometry_type == "dds":
-        regions_to_update = get_np().concatenate([
+        regions_to_update = np.concatenate([
             idx_dict["groove_sb1"],
             idx_dict["gouge_1"],
             idx_dict["groove_cb1"],
@@ -311,7 +310,7 @@ def run_medium_properties_inversion(
             idx_dict["groove_sb2"],
         ])
     elif self.geometry_type == "block":
-        regions_to_update = get_np().concatenate([
+        regions_to_update = np.concatenate([
             idx_dict["pzt_1"],
             idx_dict["steel_block"][:len(idx_dict["pzt_1"])],
             idx_dict["steel_block"][-len(idx_dict["pzt_1"]):],
@@ -369,7 +368,7 @@ def run_medium_properties_inversion(
         damping_model=initial_damping_model,
         density_model=best_density_model,
     )
-    initial_synthetic_waveform = get_np().interp(
+    initial_synthetic_waveform = np.interp(
         observed_time,
         simulation_time,
         initial_simulated_waveform
@@ -394,7 +393,7 @@ def run_medium_properties_inversion(
                 "self.reference_trace_scale"
             )
         best_trace_scale = float(fixed_trace_scale)
-        if not get_np().isfinite(best_trace_scale) or best_trace_scale <= 0.0:
+        if not np.isfinite(best_trace_scale) or best_trace_scale <= 0.0:
             raise ValueError("fixed_trace_scale must be positive and finite")
     else:
         best_trace_scale = 1.0
@@ -404,7 +403,7 @@ def run_medium_properties_inversion(
     self.adaptive_initial_consistency = None
     reference_obs = getattr(self, 'adaptive_reference_observed', None)
     if reference_obs is not None:
-        reference_obs = get_np().asarray(reference_obs, dtype=float)
+        reference_obs = np.asarray(reference_obs, dtype=float)
         if reference_obs.shape == observed_waveform.shape:
             if amplitude_scale_mode == 'profiled':
                 reference_scale = fit_local_scale(
@@ -421,11 +420,13 @@ def run_medium_properties_inversion(
             reference_samples = reference_obs[misfit_interval]
             current_samples = observed_waveform[misfit_interval]
             relative_data_change = float(
-                get_np().dot(current_samples - reference_samples,
-                             current_samples - reference_samples)
+                np.dot(
+                    current_samples - reference_samples,
+                    current_samples - reference_samples,
+                )
                 / max(
-                    get_np().dot(reference_samples, reference_samples),
-                    get_np().finfo(float).tiny,
+                    np.dot(reference_samples, reference_samples),
+                    np.finfo(float).tiny,
                 )
             )
             self.adaptive_initial_consistency = {
@@ -477,7 +478,6 @@ def run_medium_properties_inversion(
     best_wavefield_forward = initial_wavefield_forward
     best_synthetic_waveform = initial_synthetic_waveform.copy()
     best_misfit = initial_misfit
-    previous_misfit = initial_misfit
     local_iteration_history = [{
         "iteration": 0,
         "trial_misfit": initial_misfit,
@@ -500,7 +500,7 @@ def run_medium_properties_inversion(
     # ------------------------------------------------------------------
     # PRECOMPUTE MASK
     # ------------------------------------------------------------------
-    mask = get_np().zeros_like(observed_waveform, dtype=bool)
+    mask = np.zeros_like(observed_waveform, dtype=bool)
     mask[misfit_interval] = True
 
     updating = True
@@ -514,8 +514,8 @@ def run_medium_properties_inversion(
     # NODEWISE VELOCITY BOUNDS
     # Groove regions are capped by the adjacent host-block velocity
     # ----------------------------------------------------------
-    v_lower = get_np().full(num_x, -get_np().inf, dtype=float)
-    v_upper = get_np().full(num_x, get_np().inf, dtype=float)
+    v_lower = np.full(num_x, -np.inf, dtype=float)
+    v_upper = np.full(num_x, np.inf, dtype=float)
 
     if self.geometry_type == "dds":
         side1_params = self.assembly_dict["side1_params"]
@@ -531,12 +531,12 @@ def run_medium_properties_inversion(
             max(
                 1e-12,
                 float(material_policy['velocity_lower_bound_fraction'])
-                * get_np().min(initial_velocity_model[regions_to_update]),
+                * np.min(initial_velocity_model[regions_to_update]),
             )
             if active_material
             else max(
                 1e-12,
-                0.25 * get_np().min(initial_velocity_model[regions_to_update]),
+                0.25 * np.min(initial_velocity_model[regions_to_update]),
             )
         )
         # ADAPTIVE_INDEPENDENT_FIXED_BOUNDS_V1
@@ -544,7 +544,7 @@ def run_medium_properties_inversion(
             self, "independent_velocity_lower_bound_cm_us", None)
         if fixed_lower is not None:
             vmin_update = float(fixed_lower)
-            if not get_np().isfinite(vmin_update) or vmin_update <= 0:
+            if not np.isfinite(vmin_update) or vmin_update <= 0:
                 raise ValueError(
                     "Independent velocity lower bound must be "
                     "positive and finite."
@@ -568,12 +568,12 @@ def run_medium_properties_inversion(
             max(
                 1e-12,
                 float(material_policy['velocity_lower_bound_fraction'])
-                * get_np().min(initial_velocity_model[regions_to_update]),
+                * np.min(initial_velocity_model[regions_to_update]),
             )
             if active_material
             else max(
                 1e-12,
-                0.25 * get_np().min(initial_velocity_model[regions_to_update]),
+                0.25 * np.min(initial_velocity_model[regions_to_update]),
             )
         )
         # ADAPTIVE_INDEPENDENT_FIXED_BOUNDS_V1
@@ -581,18 +581,18 @@ def run_medium_properties_inversion(
             self, "independent_velocity_lower_bound_cm_us", None)
         if fixed_lower is not None:
             vmin_update = float(fixed_lower)
-            if not get_np().isfinite(vmin_update) or vmin_update <= 0:
+            if not np.isfinite(vmin_update) or vmin_update <= 0:
                 raise ValueError(
                     "Independent velocity lower bound must be "
                     "positive and finite."
                 )
-        vmax_update = get_np().max(initial_velocity_model[regions_to_update])
+        vmax_update = np.max(initial_velocity_model[regions_to_update])
 
         v_lower[regions_to_update] = vmin_update
         v_upper[regions_to_update] = vmax_update
 
     def _scaled_candidate_objective(simulated_waveform):
-        synthetic_waveform = get_np().interp(
+        synthetic_waveform = np.interp(
             observed_time,
             simulation_time,
             simulated_waveform,
@@ -688,19 +688,19 @@ def run_medium_properties_inversion(
     # implementation. Changing the BFGS step cannot resolve it.
     material_policy = getattr(self, 'optimization_policy', None)
     if material_policy is not None and material_policy['enabled']:
-        check_waveform, check_scale, check_obj = (
+        check_waveform, _, check_obj = (
             _evaluate_receiver_only_candidate(
                 best_velocity_model, best_damping_model, best_density_model
             )
         )
-        get_np().testing.assert_allclose(
+        np.testing.assert_allclose(
             check_waveform, best_synthetic_waveform,
             rtol=material_policy['forward_consistency_rtol'],
             atol=material_policy['forward_consistency_atol'],
             err_msg='Full-field/receiver-only forward mismatch '
                     'at initial model',
         )
-        get_np().testing.assert_allclose(
+        np.testing.assert_allclose(
             check_obj['total'], best_misfit,
             rtol=material_policy['forward_consistency_rtol'],
             atol=material_policy['forward_consistency_atol'],
@@ -878,11 +878,11 @@ def run_medium_properties_inversion(
                 )
 
             if activate_velocity:
-                max_vel_grad = get_np().abs(
+                max_vel_grad = np.abs(
                     gradient_vel[regions_to_update]).max()
 
             if activate_damping:
-                max_damp_grad = get_np().abs(
+                max_damp_grad = np.abs(
                     gradient_damp[regions_to_update]).max()
 
             # The adjoint field is not used by the line-search update.
@@ -927,7 +927,7 @@ def run_medium_properties_inversion(
                     updated_density_model,
                 )
                 full_misfit = float(updated_objective["total"])
-                if not get_np().isclose(
+                if not np.isclose(
                     full_misfit, updated_misfit, rtol=1e-9, atol=1e-12
                 ):
                     raise RuntimeError(
@@ -946,7 +946,7 @@ def run_medium_properties_inversion(
                     direction * step_size_vel * gradient_vel[regions_to_update]
                 )
 
-                velocity_proposal[regions_to_update] = get_np().clip(
+                velocity_proposal[regions_to_update] = np.clip(
                     velocity_proposal[regions_to_update],
                     v_lower[regions_to_update],
                     v_upper[regions_to_update],
@@ -960,7 +960,7 @@ def run_medium_properties_inversion(
                     gradient_damp[regions_to_update]
                 )
 
-                damping_proposal[regions_to_update] = get_np().clip(
+                damping_proposal[regions_to_update] = np.clip(
                     damping_proposal[regions_to_update],
                     0.0,
                     None,
@@ -1069,7 +1069,7 @@ def run_medium_properties_inversion(
                         damping_only_misfit,
                         joint_misfit,
                     )
-                    if value is not None and get_np().isfinite(value)
+                    if value is not None and np.isfinite(value)
                 ]
                 updated_misfit = (
                     min(finite_trial_misfits)
@@ -1095,7 +1095,7 @@ def run_medium_properties_inversion(
                     receiver_only_misfit = float(
                         receiver_only_result[2]["total"]
                     )
-                    if not get_np().isclose(
+                    if not np.isclose(
                         updated_misfit,
                         receiver_only_misfit,
                         rtol=1e-9,
@@ -1117,11 +1117,11 @@ def run_medium_properties_inversion(
         # ------------------------------------------------------------------
         if trial_was_accepted:
             if material_optimizer is not None:
-                dc_max = float(get_np().max(get_np().abs(
+                dc_max = float(np.max(np.abs(
                     updated_velocity_model[regions_to_update]
                     - best_velocity_model[regions_to_update]
                 )))
-                da_max = float(get_np().max(get_np().abs(
+                da_max = float(np.max(np.abs(
                     updated_damping_model[regions_to_update]
                     - best_damping_model[regions_to_update]
                 )))
@@ -1277,15 +1277,15 @@ def run_medium_properties_inversion(
         self.velocity_model_handler.velocity_array = best_velocity_model
         self.velocity_model_handler.damping_array = best_damping_model
 
-        gouge_indices = get_np().concatenate([
+        gouge_indices = np.concatenate([
             idx_dict["gouge_1"],
             idx_dict["gouge_2"],
         ])
 
-        self.average_gouge_damping = get_np().mean(
+        self.average_gouge_damping = np.mean(
             self.velocity_model_handler.damping_array[gouge_indices]
         )
-        self.average_gouge_velocity = get_np().mean(
+        self.average_gouge_velocity = np.mean(
             self.velocity_model_handler.velocity_array[gouge_indices]
         )
 
@@ -1311,7 +1311,7 @@ def run_medium_properties_inversion(
         label = f"FWI_{best_misfit:.4f}_waveform"
 
     if enable_plotting and plot_output_path:
-        record_output_directory = get_pathlib().Path(plot_output_path)
+        record_output_directory = pathlib.Path(plot_output_path)
         record_output_directory.mkdir(parents=True, exist_ok=True)
         (
             waveform_output_path,
@@ -1353,7 +1353,7 @@ def run_medium_properties_inversion(
         if invert_density:
             density_plot(self, record_output_directory /
                          f"{waveform_output_path.name}_density_model.png")
-        get_plt().close('all')
+        plt.close('all')
 
     if not retain_wavefield:
         # The modeler already has the trace, objective and accepted

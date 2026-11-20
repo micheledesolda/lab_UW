@@ -1,41 +1,16 @@
-import importlib.util
-import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 
 import numpy as np
 
 
-# The distributed update is an overlay for the user's complete package.  Supply
-# tiny import stubs only when this test is run against the overlay by itself.
-if importlib.util.find_spec("lab_uw.plotting") is None:
-    plotting = types.ModuleType("lab_uw.plotting")
-
-    class Plotter:
-        pass
-
-    plotting.Plotter = Plotter
-    sys.modules["lab_uw.plotting"] = plotting
-
-if importlib.util.find_spec("lab_uw.data_io") is None:
-    data_io_package = types.ModuleType("lab_uw.data_io")
-    data_io_module = types.ModuleType("lab_uw.data_io.data_io")
-
-    class UltrasonicDataHandler:
-        pass
-
-    data_io_module.UltrasonicDataHandler = UltrasonicDataHandler
-    sys.modules["lab_uw.data_io"] = data_io_package
-    sys.modules["lab_uw.data_io.data_io"] = data_io_module
-
-from lab_uw.forward_modeling import (
-    UltrasonicModeler,
+from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.inversion.objective import fit_trace_scale
+from lab_uw.visualization.inversion import (
     _filename_decimal,
     _local_inversion_plot_paths,
 )
-from lab_uw.inversion.objective import fit_trace_scale
 
 
 class _STF:

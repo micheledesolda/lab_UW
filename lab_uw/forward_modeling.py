@@ -1,15 +1,10 @@
 # lab_uw/forward_modeling.py
 import pathlib
-import sys
-from math import floor
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
 
-import matplotlib.pyplot as plt
 import numpy as np
-from numpy import linalg as LA
-from scipy.sparse import csr_matrix
-from scipy.signal.windows import tukey
 
+from lab_uw.data_io.data_io import UltrasonicDataHandler
 from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
@@ -31,18 +26,6 @@ from lab_uw.simulation_setup import (
     SimulationTime,
 )
 from lab_uw.plotting import Plotter
-try:
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
-except ModuleNotFoundError as exc:
-    # The update archive can be exercised by the self-contained analytic
-    # synthetic validator before it is overlaid on the complete project.  The
-    # production project always supplies this class; forward modeling itself
-    # only requires an object exposing ``waveform_data`` and ``metadata``.
-    if exc.name not in {"lab_uw.data_io", "lab_uw.data_io.data_io"}:
-        raise
-
-    class UltrasonicDataHandler:  # pragma: no cover - overlay-only fallback
-        pass
 from lab_uw.fd1d import (
     discrete_model_gradient_1d_kelvin_voigt,
     finite_difference_1d_kelvin_voigt,
@@ -350,14 +333,6 @@ class UltrasonicModeler:
                 outfile_path=plot_output_path,
             )
 
-            model_output_name = plot_output_path.name + "_velocity_model"
-            model_output_path = plot_output_path.parent / model_output_name
-            # self.velocity_model_handler.plot(model=self.velocity_model_handler.velocity_array, outfile_path=model_output_path)
-
-            # model_output_name = plot_output_path.name + "_damping_model"
-            # model_output_path = plot_output_path.parent / model_output_name
-            # self.velocity_model_handler.plot(model=self.velocity_model_handler.damping_array, outfile_path=model_output_path)
-
         # if make_movie:
         #     self.plotter.make_movie_from_simulation(
         #         outfile_path=movie_output_path,
@@ -587,10 +562,6 @@ class UltrasonicModeler:
             normalization=receiver_normalization,
             boundary_mode=spatial_boundary_mode,
         )
-
-        # plt.plot(receiver_handler.spatial_function)
-        # plt.plot(source_handler.spatial_function)
-        # plt.show()
 
         return _FDPreparation(
             grid_handler=grid_handler,
@@ -879,9 +850,6 @@ class UltrasonicModeler:
             get_geometry=lambda: geometry,
             get_interpolation_adjoint=lambda: interpolation_adjoint,
             get_inversion_plots=lambda: inversion_plots,
-            get_np=lambda: np,
-            get_pathlib=lambda: pathlib,
-            get_plt=lambda: plt,
             get_receiver_adjoint=lambda: receiver_adjoint,
             get_relative_waveform_objective=lambda: relative_waveform_objective,
             get_residual_to_simulation_time=lambda: residual_to_simulation_time,

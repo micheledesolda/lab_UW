@@ -100,7 +100,6 @@ def run_local_source_receiver_inversion(
     delta_t = model.sim_time_handler.dt
     num_t = model.sim_time_handler.num_t
     simulation_time = model.sim_time_handler.simulation_time
-    spatial_axis = model.grid_handler.spatial_axis
 
     initial_source_time_function = model.source_handler.time_function.copy()
     initial_source_spatial_function = (
@@ -197,8 +196,6 @@ def run_local_source_receiver_inversion(
     best_wavefield_forward = initial_wavefield_forward.copy()
     best_synthetic_waveform = initial_synthetic_waveform.copy()
     best_misfit = initial_misfit
-
-    previous_misfit = initial_misfit
 
     dw_max = dw_max_start
     ds_max = ds_max_start
@@ -429,8 +426,6 @@ def run_local_source_receiver_inversion(
             print("Stopping: active step sizes below thresholds.")
             break
 
-        previous_misfit = updated_misfit
-
     # ------------------------------------------------------------------
     # WRITE BACK BEST RESULT
     # ------------------------------------------------------------------
@@ -580,7 +575,6 @@ def run_local_stf_inversion(
     # STORE "BEST" STATE
     # ------------------------------------------------------------------
     best_source_time_function = initial_source_time_function.copy()
-    best_wavefield_forward = initial_wavefield_forward.copy()
     best_synthetic_waveform = initial_synthetic_waveform.copy()
     best_misfit = initial_misfit
 
@@ -727,7 +721,6 @@ def run_local_stf_inversion(
             )
 
             best_source_time_function = updated_source_time_function
-            best_wavefield_forward = wavefield_forward_updated
             best_synthetic_waveform = updated_synthetic_waveform
             best_misfit = updated_misfit
 

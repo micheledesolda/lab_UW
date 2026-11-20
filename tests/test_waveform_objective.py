@@ -1,36 +1,12 @@
 import unittest
-import importlib.util
-import sys
-import types
 
 import numpy as np
 
-
-if (
-    "lab_uw.plotting" not in sys.modules
-    and importlib.util.find_spec("lab_uw.plotting") is None
-):
-    plotting = types.ModuleType("lab_uw.plotting")
-    plotting.Plotter = type("Plotter", (), {})
-    sys.modules["lab_uw.plotting"] = plotting
-
-if (
-    "lab_uw.data_io" not in sys.modules
-    and importlib.util.find_spec("lab_uw.data_io") is None
-):
-    data_io_package = types.ModuleType("lab_uw.data_io")
-    data_io_module = types.ModuleType("lab_uw.data_io.data_io")
-    data_io_module.UltrasonicDataHandler = type(
-        "UltrasonicDataHandler", (), {}
-    )
-    sys.modules["lab_uw.data_io"] = data_io_package
-    sys.modules["lab_uw.data_io.data_io"] = data_io_module
-
+from lab_uw.inversion.medium_properties import select_cross_talk_candidate
 from lab_uw.inversion.objective import (
     fit_trace_scale,
     relative_waveform_objective,
 )
-from lab_uw.forward_modeling import select_cross_talk_candidate
 
 
 class RelativeWaveformObjectiveTests(unittest.TestCase):
