@@ -88,7 +88,10 @@ def prepare(sim, policy):
 
 def fit_density_trace_scale(observed_waveform, synthetic_waveform, misfit_interval, *, taper_fraction=0.):
     """Fit the scalar against the SAME weighted L2 used by the adjoint."""
-    from .inversion.objective import fit_trace_scale, _waveform_interval_indices
+    from .inversion.objective import (
+        _waveform_interval_indices,
+        fit_trace_scale,
+    )
     if not taper_fraction:
         return fit_trace_scale(observed_waveform, synthetic_waveform, misfit_interval)
     from scipy.signal.windows import tukey

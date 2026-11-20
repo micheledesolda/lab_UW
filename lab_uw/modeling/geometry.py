@@ -4,11 +4,15 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
-
-from lab_uw.simulation_setup import VelocityModel1D_DDS, VelocityModel1D_SingleBlock
+from lab_uw.simulation_setup import (
+    VelocityModel1D_DDS,
+    VelocityModel1D_SingleBlock,
+)
 
 
 class _MaterialModel(NamedTuple):
+    """Pair a mutable material handler with its gouge metadata."""
+
     handler: VelocityModel1D_DDS | VelocityModel1D_SingleBlock
     gouge_velocity: tuple[float, float]
     gouge_damping: tuple[float, float]
@@ -28,32 +32,37 @@ def build_material_model(
     pla_layer_width: float,
     side2_params: Optional[Dict[str, Any]],
 ) -> _MaterialModel:
-    """Build the material handler and return the gouge values used by the forward.
+    """Build a material handler and return its gouge metadata.
 
     For DDS, use the side-2 parameters acquired during grid preparation.
-    Read side 1 and the central block from the assembly at material construction.
+    Read side 1 and the central block from the assembly at material
+    construction.
     A single block reports zero gouge velocity and damping metadata.
     """
     if geometry_type.lower() == "dds":
         try:
             gouge_velocity_1 = assembly_dict["gouge_velocity_1"]
             gouge_velocity_2 = assembly_dict["gouge_velocity_2"]
-            gouge_damping_1  = assembly_dict["gouge_damping_1"]
-            gouge_damping_2  = assembly_dict["gouge_damping_2"]
+            gouge_damping_1 = assembly_dict["gouge_damping_1"]
+            gouge_damping_2 = assembly_dict["gouge_damping_2"]
         except KeyError:
-            raise ValueError("`gouge_velocity_1` and `gouge_velocity_2` are required for DDS geometry.")
+            raise ValueError(
+                "`gouge_velocity_1` and `gouge_velocity_2` are required "
+                "for DDS geometry."
+            )
 
-        central_params   = assembly_dict["central_params"]
-        side1_params     = assembly_dict["side1_params"]
+        central_params = assembly_dict["central_params"]
+        side1_params = assembly_dict["side1_params"]
         h_groove_central = central_params["h_grooves"]
-        h_groove_side    = side1_params["h_grooves"]
+        h_groove_side = side1_params["h_grooves"]
 
         block_velocity = {
             "side1": side1_params["velocity" + wave_type],
             "central": central_params["velocity" + wave_type],
             "side2": side2_params["velocity" + wave_type],
         }
-        density_enabled = bool(assembly_dict.get("density_model_enabled", False))
+        density_enabled = bool(assembly_dict.get(
+            "density_model_enabled", False))
         if density_enabled:
             block_density = {
                 "side1": float(assembly_dict["side1_density"]),
@@ -71,7 +80,8 @@ def build_material_model(
 
         if embedding_mode == "effective_surface":
             # These values are constructor placeholders only; the
-            # corresponding regions do not exist in the effective domain.
+            # corresponding regions do not exist in the effective
+            # domain.
             pzt_velocity = block_velocity["side1"]
             pla_velocity = block_velocity["side1"]
         else:
@@ -101,12 +111,12 @@ def build_material_model(
 
     elif geometry_type.lower() == "block":
         steel_velocity = assembly_dict["velocity" + wave_type]
-        pzt_velocity   = assembly_dict["pzt_velocity" + wave_type]
-        pla_velocity   = assembly_dict["pla_velocity" + wave_type]
+        pzt_velocity = assembly_dict["pzt_velocity" + wave_type]
+        pla_velocity = assembly_dict["pla_velocity" + wave_type]
         gouge_velocity_1 = 0.
         gouge_velocity_2 = 0.
-        gouge_damping_1  = 0.
-        gouge_damping_2  = 0.
+        gouge_damping_1 = 0.
+        gouge_damping_2 = 0.
 
         velocity_model_handler = VelocityModel1D_SingleBlock(
             x=spatial_axis,
@@ -144,7 +154,8 @@ def shrink_grid_if_gouge_shrinks(
     receiver_spatial_function: np.ndarray,
     snap_thickness_to_grid: bool = True,
 ) -> Tuple[
-    Dict[str, Any],              # updated assembly_dict (sample_dimensions may be snapped)
+    # updated assembly_dict (sample_dimensions may be snapped)
+    Dict[str, Any],
     Dict[str, np.ndarray],       # updated idx_dict
     np.ndarray,                  # new spatial_axis
     np.ndarray,                  # new velocity_model
@@ -154,19 +165,25 @@ def shrink_grid_if_gouge_shrinks(
     np.ndarray,                  # removed_indices (old-grid indices removed)
 ]:
     """
-    Shrink the 1D grid ONLY if gouge thickness decreased, keeping dx constant.
+    Shrink the 1D grid ONLY if gouge thickness decreased, keeping dx
+    constant.
 
     Mechanism:
       - new N_gouge_i = round(thickness_i / dx)
       - if new < old:
-          * remove (old-new) points from gouge_1 at its RIGHT end (adjacent to central block)
-          * remove (old-new) points from gouge_2 at its LEFT end (adjacent to central block)
+          * remove (old-new) points from gouge_1 at its RIGHT end
+            (adjacent to central block)
+          * remove (old-new) points from gouge_2 at its LEFT end
+            (adjacent to central block)
 
-    Then delete those indices from all arrays and update idx_dict accordingly.
+    Then delete those indices from all arrays and update idx_dict
+    accordingly.
 
     IMPORTANT:
-      - This preserves dx and dt assumptions; you must ensure your time axis uses fixed dt elsewhere.
-      - After shrinking, you should run ONE forward solve to refresh wavefield/synthetic before the inversion loop.
+      - This preserves dx and dt assumptions; you must ensure your time
+        axis uses fixed dt elsewhere.
+      - After shrinking, you should run ONE forward solve to refresh
+        wavefield/synthetic before the inversion loop.
     """
 
     # --------------------------- guards ---------------------------
@@ -175,15 +192,20 @@ def shrink_grid_if_gouge_shrinks(
 
     n_old = spatial_axis.size
     if velocity_model.size != n_old:
-        raise ValueError("velocity_model length must match spatial_axis length.")
+        raise ValueError(
+            "velocity_model length must match spatial_axis length.")
     if damping_model is not None and damping_model.size != n_old:
-        raise ValueError("damping_model length must match spatial_axis length.")
+        raise ValueError(
+            "damping_model length must match spatial_axis length.")
     if source_spatial_function.size != n_old:
-        raise ValueError("source_spatial_function length must match spatial_axis length.")
+        raise ValueError(
+            "source_spatial_function length must match spatial_axis length.")
     if receiver_spatial_function.size != n_old:
-        raise ValueError("receiver_spatial_function length must match spatial_axis length.")
+        raise ValueError(
+            "receiver_spatial_function length must match spatial_axis length.")
 
-    sd = list(assembly_dict["sample_dimensions"])  # [side1, gouge1, central, gouge2, side2]
+    # [side1, gouge1, central, gouge2, side2]
+    sd = list(assembly_dict["sample_dimensions"])
     h1 = float(sd[1])
     h2 = float(sd[3])
 
@@ -219,13 +241,14 @@ def shrink_grid_if_gouge_shrinks(
             np.array([], dtype=int)
         )
 
-    # Optionally snap thickness to exact grid multiple (recommended for consistency)
+    # Optionally snap thickness to exact grid multiple (recommended for
+    # consistency)
     if snap_thickness_to_grid:
         sd[1] = n1_new * dx
         sd[3] = n2_new * dx
         assembly_dict["sample_dimensions"] = sd
 
-    # ---------------------- choose indices to remove ----------------------
+    # Choose the indices to remove.
     remove_idx = []
 
     # gouge_1: remove at RIGHT end (near central block boundary)
@@ -249,17 +272,18 @@ def shrink_grid_if_gouge_shrinks(
             removed
         )
 
-    # ---------------------- delete indices from arrays ----------------------
+    # Delete those indices from the arrays.
     n_new = n_old - removed.size
     x0 = spatial_axis[0]
     spatial_axis_new = x0 + np.arange(n_new) * dx
 
-    velocity_new     = np.delete(velocity_model, removed)
-    damping_new      = None if damping_model is None else np.delete(damping_model, removed)
-    src_sp_new       = np.delete(source_spatial_function, removed)
-    rcv_sp_new       = np.delete(receiver_spatial_function, removed)
+    velocity_new = np.delete(velocity_model, removed)
+    damping_new = None if damping_model is None else np.delete(
+        damping_model, removed)
+    src_sp_new = np.delete(source_spatial_function, removed)
+    rcv_sp_new = np.delete(receiver_spatial_function, removed)
 
-    # ---------------------- rebuild idx_dict via mapping ----------------------
+    # Map the remaining indices to the shortened grid.
     # Create a mapping old_index -> new_index using a mask
     keep_mask = np.ones(n_old, dtype=bool)
     keep_mask[removed] = False

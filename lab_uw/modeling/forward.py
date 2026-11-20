@@ -1,4 +1,4 @@
-"""Propagate a prepared one-dimensional FD problem and sample its receiver."""
+"""Propagate a prepared FD model and sample its receiver."""
 
 from collections.abc import Sequence
 
@@ -34,8 +34,13 @@ def propagate_receiver_trace(
     receiver_quantity: ReceiverQuantity,
     store_wavefield: bool,
 ) -> tuple[np.ndarray, np.ndarray | None]:
-    """Return the unscaled trace on the observed axis and the optional field."""
-    # FORWARD MODEL: SECOND-ORDER FINITE DIFFERENCES
+    """Propagate and interpolate the unscaled receiver trace.
+
+    Use a grid step in cm and a time step in microseconds. The optional
+    wavefield has shape ``(num_t, num_x)`` and is omitted in
+    receiver-only
+    mode. Both modes return a trace sampled on ``observed_time``.
+    """
     if store_wavefield:
         wavefield_forward = finite_difference_1d_kelvin_voigt(
             num_x=num_x,
@@ -52,7 +57,7 @@ def propagate_receiver_trace(
             source_injection=source_injection,
         )
 
-        # EXTRACT THE DECLARED PHYSICAL OBSERVABLE AT THE RECEIVER
+        # Sample the requested observable from the full field.
         simulated_waveform = sample_receiver(
             wavefield_forward,
             receiver_spatial_function,
@@ -81,6 +86,6 @@ def propagate_receiver_trace(
             boundary_impedance=boundary_impedance,
             source_injection=source_injection,
         )
-    # INTERPOLATE ONTO OBSERVED TIME AXIS
-    synthetic_waveform = np.interp(observed_time, simulation_time, simulated_waveform)
+    synthetic_waveform = np.interp(
+        observed_time, simulation_time, simulated_waveform)
     return synthetic_waveform, wavefield_forward

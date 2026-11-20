@@ -1,4 +1,4 @@
-"""Waveform objectives and amplitude scales, independent of propagation and I/O."""
+"""Waveform objectives and amplitude fitting."""
 
 from typing import Any, Dict, NamedTuple
 
@@ -16,7 +16,8 @@ def _waveform_interval_indices(interval, size: int) -> np.ndarray:
         if values.dtype == np.bool_:
             mask = values.reshape(-1)
             if mask.size != size:
-                raise ValueError("a boolean interval must match the waveform length")
+                raise ValueError(
+                    "a boolean interval must match the waveform length")
             indices = np.flatnonzero(mask)
         else:
             indices = values.astype(int, copy=False).reshape(-1)
@@ -37,7 +38,7 @@ def relative_waveform_objective(
     return_gradient: bool = False,
     eps: float = 1.0e-15,
 ) -> Dict[str, Any]:
-    r"""Relative squared-L2 misfit plus independent spectral-shape penalty.
+    r"""Combine relative squared L2 and a spectral-shape penalty.
 
     For the windowed and optionally tapered signals ``d`` and ``p``:
 
@@ -47,7 +48,8 @@ def relative_waveform_objective(
         + \gamma D_f^2,
 
     where ``D_f^2 = 1 - sum(|FFT(d)| |FFT(p)|) / (||d|| ||p||)``
-    is the squared Hellinger distance between normalised spectral energies.
+    is the squared Hellinger distance between normalised spectral
+    energies.
 
     gamma=0: relative squared L2 objective.
     gamma=1: relative squared L2 plus spectral-shape distance.
@@ -60,7 +62,8 @@ def relative_waveform_objective(
     predicted = np.asarray(predicted_waveform, dtype=float).reshape(-1)
 
     if observed.size != predicted.size:
-        raise ValueError("observed and predicted waveforms must have equal size")
+        raise ValueError(
+            "observed and predicted waveforms must have equal size")
 
     gamma = float(spectral_gamma)
     taper = float(taper_fraction)
@@ -206,10 +209,11 @@ def relative_waveform_objective(
 class _ForwardTraceComparison(NamedTuple):
     """Hold the trace comparison and its publication inputs.
 
-    The raw trace is copied before the fit. Scaling may modify the synthetic
-    trace in place. The objective dictionary is shared with the evaluator.
-    The comparison converts its total to float. The scale retains the fit
-    value until the modeler converts it to float during publication.
+    The raw trace is copied before the fit. Scaling may modify the
+    synthetic trace in place. The objective dictionary is shared with
+    the evaluator. The comparison converts its total to float. The scale
+    retains the fit value until the modeler converts it to float during
+    publication.
     """
 
     synthetic_waveform: np.ndarray
@@ -231,7 +235,14 @@ def _compare_forward_trace(
     get_fit_trace_scale,
     get_waveform_objective,
 ) -> _ForwardTraceComparison:
-    """Apply the requested scale in place and evaluate the trace on its misfit window."""
+    """Compare traces on the misfit window after optional amplitude fit.
+
+    Use the normalization window for the fit when supplied and the
+    misfit
+    window otherwise. The returned record keeps the pre-fit copy
+    alongside
+    the possibly mutated synthetic trace.
+    """
     raw_synthetic_waveform = synthetic_waveform.copy()
 
     scale = 1.0
@@ -274,9 +285,11 @@ def _compute_waveform_misfit(
 ) -> float:
     """Evaluate relative squared L2 plus the spectral-shape penalty.
 
-    Equal segment weighting averages the full objective of each contiguous
-    block. Resolve the application bindings at each original call site.
+    Equal segment weighting averages the full objective of each
+    contiguous
+    block. Resolve the evaluator for each objective call.
     """
+
     def _split_into_segments(idxs: np.ndarray) -> list[np.ndarray]:
         """Split an index array into a list of contiguous blocks."""
         idxs = np.sort(np.unique(idxs))
@@ -286,7 +299,8 @@ def _compute_waveform_misfit(
     if synthetic_waveform.ndim != 1 or observed_waveform.ndim != 1:
         raise ValueError("Waveforms must be 1‑D arrays")
     if synthetic_waveform.size != observed_waveform.size:
-        raise ValueError("Synthetic and observed waveforms must have same length")
+        raise ValueError(
+            "Synthetic and observed waveforms must have same length")
     idx = get_interval_indices()(
         misfit_interval,
         observed_waveform.size,
@@ -451,7 +465,8 @@ def compute_log_spectral_amplitude_misfit(
             t = observed_time[idx]
 
         if d.size < 2:
-            raise ValueError("Misfit interval too short for spectral analysis.")
+            raise ValueError(
+                "Misfit interval too short for spectral analysis.")
 
         dt = float(np.mean(np.diff(t)))
         freqs = np.fft.rfftfreq(d.size, d=dt)

@@ -21,7 +21,7 @@ import traceback
 import numpy as np
 import pandas as pd
 from multiprocessing import Pool, cpu_count, get_context
-from typing import Dict, Any, Tuple, Union, Optional
+from typing import Any, Dict, Optional, Tuple, Union
 from itertools import product
 import matplotlib.pyplot as plt
 
@@ -30,7 +30,10 @@ from lab_uw.directory_manager import DirectoryManager
 from lab_uw.plotting import Plotter
 from lab_uw.forward_modeling import UltrasonicModeler
 from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.inversion_windows import direct_misfit_interval, sample_interval_mask
+from lab_uw.inversion_windows import (
+    direct_misfit_interval,
+    sample_interval_mask,
+)
 from lab_uw.impedance_search import material_candidates
 from lab_uw.gouge_thickness import (
     build_constant_total_thickness_candidates,

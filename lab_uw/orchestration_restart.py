@@ -67,31 +67,42 @@ def merge_iteration_history(previous, current):
     return old, offset
 
 
-def _model_trace(simulation):
-    """Recompute a trace with the same FD operator, source and receiver."""
+def _model_trace(simulation) -> np.ndarray:
+    """Recompute a trace with the same FD operator, source and receiver.
+    """
     from . import fd1d, forward_modeling
 
     model = simulation.velocity_model_handler
     clock = simulation.sim_time_handler
     field = forward_modeling.pseudospectral_1D_damped(
         num_x=simulation.grid_handler.total_grid_points,
-        delta_x=simulation.grid_handler.dx, num_t=clock.num_t, delta_t=clock.dt,
+        delta_x=simulation.grid_handler.dx,
+        num_t=clock.num_t,
+        delta_t=clock.dt,
         source_spatial_function=simulation.source_handler.spatial_function,
         source_time_function=simulation.source_handler.time_function,
-        velocity_model=model.velocity_array, damping_model=model.damping_array,
-        density_model=model.density_array, absorbing=simulation.absorbing,
+        velocity_model=model.velocity_array,
+        damping_model=model.damping_array,
+        density_model=model.density_array,
+        absorbing=simulation.absorbing,
         boundary_condition=simulation.boundary_condition,
         boundary_impedance=simulation.boundary_impedance,
         source_injection=simulation.source_injection,
     )
     trace = fd1d.sample_receiver(
-        field, simulation.receiver_handler.spatial_function,
-        quantity=simulation.receiver_quantity, delta_t=clock.dt,
-        delta_x=simulation.grid_handler.dx, velocity_model=model.velocity_array,
-        damping_model=model.damping_array, density_model=model.density_array,
+        field,
+        simulation.receiver_handler.spatial_function,
+        quantity=simulation.receiver_quantity,
+        delta_t=clock.dt,
+        delta_x=simulation.grid_handler.dx,
+        velocity_model=model.velocity_array,
+        damping_model=model.damping_array,
+        density_model=model.density_array,
     )
     del field
-    return np.interp(simulation.observed_time, clock.simulation_time, trace) * float(simulation.reference_trace_scale)
+    return np.interp(
+        simulation.observed_time, clock.simulation_time, trace
+    ) * float(simulation.reference_trace_scale)
 
 
 def _restore_runtime(simulation, state, observed, observed_time):

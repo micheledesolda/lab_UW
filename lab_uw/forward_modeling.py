@@ -1,11 +1,12 @@
 # lab_uw/forward_modeling.py
 import pathlib
 import sys
-import matplotlib.pyplot as plt
 from math import floor
+from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
+
+import matplotlib.pyplot as plt
 import numpy as np
 from numpy import linalg as LA
-from typing import Union, Tuple, Optional, Dict, Any, Sequence, NamedTuple
 from scipy.sparse import csr_matrix
 from scipy.signal.windows import tukey
 
@@ -27,7 +28,7 @@ from lab_uw.simulation_setup import (
     VelocityModel1D_SingleBlock,
     Source1D,
     Receiver1D,
-    SimulationTime
+    SimulationTime,
 )
 from lab_uw.plotting import Plotter
 try:
@@ -62,7 +63,8 @@ from lab_uw.modeling.legacy_adjoint import (
     compute_forward_halfgrid_terms as compute_forward_halfgrid_terms,
     compute_adjoint_halfgrid_terms as compute_adjoint_halfgrid_terms,
     halfgrid_to_nodal_gradient as halfgrid_to_nodal_gradient,
-    compute_discrete_gradients_velocity_damping as compute_discrete_gradients_velocity_damping,
+    compute_discrete_gradients_velocity_damping
+    as compute_discrete_gradients_velocity_damping,
 )
 from lab_uw.spectral_diagnostics import (
     compare_spectral_shapes,
@@ -83,11 +85,12 @@ class _FDPreparation(NamedTuple):
     """Hold the references and values acquired during FD preparation.
 
     Handlers and arrays are shared. Grid dimensions and spacing are read
-    before building the time axis. Time dimensions, spacing, and the time
-    array reference are read before building the material. Gouge values
-    and material array references are read before building the source and
-    receiver. Keep those reads if a later builder replaces an attribute.
-    The tuple is immutable, and its handlers and arrays remain mutable.
+    before building the time axis. Time dimensions, spacing, and the
+    time array reference are read before building the material. Gouge
+    values and material array references are read before building the
+    source and receiver. Keep those reads if a later builder replaces an
+    attribute. The tuple is immutable, and its handlers and arrays
+    remain mutable.
     """
 
     grid_handler: Grid1D
@@ -126,67 +129,64 @@ class UltrasonicModeler:
 
     def forward_simulation(
         self,
-        geometry_type      : str,                        
-        observed_time      : np.ndarray,
-        observed_waveform  : np.ndarray,
-        stf_handler        : UltrasonicDataHandler,
-        frequency_cutoff   : float,
-        minimum_velocity   : float,
-        maximum_velocity   : float,
-        assembly_dict      : Dict[str, Any],
-        misfit_interval    : np.ndarray,
-        absorbing          : bool = False,
-        maximum_damping    : float = None,
-        montecarlo         : Optional[Dict[str, Any]] = None,
+        geometry_type: str,
+        observed_time: np.ndarray,
+        observed_waveform: np.ndarray,
+        stf_handler: UltrasonicDataHandler,
+        frequency_cutoff: float,
+        minimum_velocity: float,
+        maximum_velocity: float,
+        assembly_dict: Dict[str, Any],
+        misfit_interval: np.ndarray,
+        absorbing: bool = False,
+        maximum_damping: float = None,
+        montecarlo: Optional[Dict[str, Any]] = None,
         source_receiver_config: Optional[Dict[str, Any]] = None,
-        embedding_mode     : str = "legacy_stack",
-        boundary_condition : Optional[str] = None,
-        boundary_impedance : Optional[float | Sequence[float]] = None,
-        source_injection   : Optional[str] = None,
-        receiver_quantity  : Optional[str] = None,
+        embedding_mode: str = "legacy_stack",
+        boundary_condition: Optional[str] = None,
+        boundary_impedance: Optional[float | Sequence[float]] = None,
+        source_injection: Optional[str] = None,
+        receiver_quantity: Optional[str] = None,
         points_per_wavelength: Optional[int] = None,
-        store_wavefield     : bool = True,
-        normalize_waveform : bool = True,
+        store_wavefield: bool = True,
+        normalize_waveform: bool = True,
         normalization_interval: Optional[np.ndarray] = None,
-        enable_plotting    : bool = False,
-        make_movie         : bool = False,
-        plot_output_path   : Optional[str] = None,
-        movie_output_path  : Optional[str] = "simulation_movie.mp4",
-        plot_name_prefix   : str = "",
-        spectral_gamma     : float = 1.0,
+        enable_plotting: bool = False,
+        make_movie: bool = False,
+        plot_output_path: Optional[str] = None,
+        movie_output_path: Optional[str] = "simulation_movie.mp4",
+        plot_name_prefix: str = "",
+        spectral_gamma: float = 1.0,
         objective_taper_fraction: float = 0.0,
         teeth_bank_options: Optional[Dict[str, Any]] = None,
         teeth_continuous_options: Optional[Dict[str, Any]] = None,
     ) -> Tuple[
         np.ndarray,  # synthetic_waveform
         Optional[np.ndarray],  # wavefield_forward; None in receiver-only mode
-        Union[VelocityModel1D_DDS, VelocityModel1D_SingleBlock],  # velocity_model_handler
+        # velocity_model_handler
+        Union[VelocityModel1D_DDS, VelocityModel1D_SingleBlock],
         SimulationTime,
         Grid1D,
         Source1D,
         Receiver1D
     ]:
-        """
-        Unifies forward modeling under different 1D geometries ("dds" or "block").
-        The method unpacks geometry-specific parameters, builds the velocity model,
-        runs the finite-difference simulation, and stores/returns the results.
+        """Simulate the receiver trace and publish the forward results.
 
-        ``embedding_mode='legacy_stack'`` reproduces the historical domain,
-        including explicit PLA and PZT layers.  ``'effective_surface'`` is the
-        calibrated effective-STF convention: the domain contains only the DDS
-        mechanical assembly and the source/receiver operators act on its two
-        external steel faces.
+        The geometry is double-direct shear (DDS) or single block.
+        Times are in microseconds, velocity bounds in cm/µs and the
+        cutoff in MHz. The return tuple includes the trace on the
+        observed axis, the optional field and the five model handlers.
 
-        The legacy numerical options reproduce the historical implementation:
-        fixed external nodes, displacement sampling and a source added directly
-        as a discrete displacement increment.  Reference-block validation must
-        pass these options explicitly so that the physical source, receiver and
-        boundary conventions are never implicit.
+        Legacy stack includes explicit PLA and PZT layers. Effective
+        surface uses only the DDS mechanical assembly, with source and
+        receiver operators on the external steel faces. Legacy defaults
+        use fixed external nodes, displacement sampling and discrete
+        displacement increments. Reference-block validation passes
+        those conventions explicitly.
 
-        When ``store_wavefield=False``, the receiver trace is sampled during
-        propagation and the complete ``(num_t, num_x)`` wavefield is never
-        allocated.  This produces the same synthetic trace and misfit, but
-        local inversion and movies still require ``store_wavefield=True``.
+        Receiver-only mode samples during propagation and omits the
+        full ``(num_t, num_x)`` field. Movies and local operations that
+        require the field must use ``store_wavefield=True``.
         """
 
         # STEEL_REFERENCE_AMPLITUDE_V1
@@ -194,9 +194,13 @@ class UltrasonicModeler:
         if bind_forward(self, locals()):
             normalize_waveform = False
 
-
-        if teeth_bank_options is not None and teeth_continuous_options is not None:
-            raise ValueError('Choose bank or continuous teeth options, not both')
+        if (
+            teeth_bank_options is not None
+            and teeth_continuous_options is not None
+        ):
+            raise ValueError(
+                "Choose bank or continuous teeth options, not both"
+            )
         if teeth_continuous_options is not None:
             from lab_uw.teeth_continuous import forward_with_continuous
             return forward_with_continuous(self, locals())
@@ -208,31 +212,38 @@ class UltrasonicModeler:
         self.teeth_bank_options = None
 
         # Explicitly assign each argument to `self`
-        self.geometry_type       = geometry_type
-        self.observed_time       = observed_time
-        self.observed_waveform   = observed_waveform
-        self.stf_handler         = stf_handler
-        self.frequency_cutoff    = frequency_cutoff
-        self.minimum_velocity    = minimum_velocity
-        self.maximum_velocity    = maximum_velocity
-        self.assembly_dict       = assembly_dict
-        self.misfit_interval     = misfit_interval
-        self.absorbing           = absorbing
-        self.maximum_damping     = maximum_damping
-        self.montecarlo          = montecarlo
+        self.geometry_type = geometry_type
+        self.observed_time = observed_time
+        self.observed_waveform = observed_waveform
+        self.stf_handler = stf_handler
+        self.frequency_cutoff = frequency_cutoff
+        self.minimum_velocity = minimum_velocity
+        self.maximum_velocity = maximum_velocity
+        self.assembly_dict = assembly_dict
+        self.misfit_interval = misfit_interval
+        self.absorbing = absorbing
+        self.maximum_damping = maximum_damping
+        self.montecarlo = montecarlo
         self.source_receiver_config = source_receiver_config
         if embedding_mode not in {"legacy_stack", "effective_surface"}:
             raise ValueError(
                 "embedding_mode must be 'legacy_stack' or 'effective_surface'"
             )
-        if embedding_mode == "effective_surface" and geometry_type.lower() != "dds":
-            raise ValueError("effective_surface is currently defined only for DDS geometry")
+        if (
+            embedding_mode == "effective_surface"
+            and geometry_type.lower() != "dds"
+        ):
+            raise ValueError(
+                "effective_surface is currently defined only for DDS geometry"
+            )
         self.embedding_mode = embedding_mode
         if boundary_condition is None:
             if embedding_mode == "effective_surface":
                 boundary_condition = "free"
             else:
-                boundary_condition = "absorbing" if absorbing else "legacy_fixed"
+                boundary_condition = (
+                    "absorbing" if absorbing else "legacy_fixed"
+                )
         if source_injection is None:
             source_injection = (
                 "body_force" if embedding_mode == "effective_surface"
@@ -244,19 +255,21 @@ class UltrasonicModeler:
                 else "displacement"
             )
         if points_per_wavelength is None:
-            points_per_wavelength = 40 if embedding_mode == "effective_surface" else 5
+            points_per_wavelength = (
+                40 if embedding_mode == "effective_surface" else 5
+            )
         self.boundary_condition = boundary_condition
         self.boundary_impedance = boundary_impedance
-        self.source_injection   = source_injection
-        self.receiver_quantity  = receiver_quantity
+        self.source_injection = source_injection
+        self.receiver_quantity = receiver_quantity
         self.points_per_wavelength = int(points_per_wavelength)
-        self.store_wavefield     = bool(store_wavefield)
-        self.normalize_waveform  = normalize_waveform
+        self.store_wavefield = bool(store_wavefield)
+        self.normalize_waveform = normalize_waveform
         self.normalization_interval = normalization_interval
-        self.enable_plotting     = enable_plotting
-        self.make_movie          = make_movie
-        self.plot_output_path    = plot_output_path
-        self.movie_output_path   = movie_output_path
+        self.enable_plotting = enable_plotting
+        self.make_movie = make_movie
+        self.plot_output_path = plot_output_path
+        self.movie_output_path = movie_output_path
         if make_movie and not self.store_wavefield:
             raise ValueError("make_movie requires store_wavefield=True")
 
@@ -304,19 +317,19 @@ class UltrasonicModeler:
             get_fit_trace_scale=lambda: fit_trace_scale,
             get_waveform_objective=lambda: relative_waveform_objective,
         )
-        self.synthetic_waveform     = compared.synthetic_waveform
+        self.synthetic_waveform = compared.synthetic_waveform
         self.raw_synthetic_waveform = compared.raw_synthetic_waveform
-        self.trace_scale            = float(compared.scale)
-        self.objective_components   = compared.objective
+        self.trace_scale = float(compared.scale)
+        self.objective_components = compared.objective
         self.spectral_gamma = float(spectral_gamma)
         self.objective_taper_fraction = float(objective_taper_fraction)
-        self.wavefield_forward      = wavefield_forward
+        self.wavefield_forward = wavefield_forward
         self.velocity_model_handler = prepared.velocity_model_handler
-        self.sim_time_handler       = prepared.sim_time_handler
-        self.grid_handler           = prepared.grid_handler
-        self.source_handler         = prepared.source_handler
-        self.receiver_handler       = prepared.receiver_handler
-        self.misfit                 = compared.misfit
+        self.sim_time_handler = prepared.sim_time_handler
+        self.grid_handler = prepared.grid_handler
+        self.source_handler = prepared.source_handler
+        self.receiver_handler = prepared.receiver_handler
+        self.misfit = compared.misfit
 
         if enable_plotting:
             plot_output_path = inversion_plots._forward_plot_output_path(
@@ -381,27 +394,43 @@ class UltrasonicModeler:
         embedding_mode,
         source_injection,
     ) -> _FDPreparation:
-        """Prepare the numerical inputs after binding the forward configuration."""
-        # LEGACY MONTE CARLO OR DEFAULT PARAMS
+        """Build the grid, time axis, material and transducer operators.
+
+        Lengths are in cm and times in microseconds. Assembly fields and
+        transducer positions are written to the modeler as preparation
+        progresses. The returned handlers and arrays are shared.
+        """
+        # Resolve the transducer perturbations and source multiplier.
         if montecarlo:
-            spreading_factor_transmitter = montecarlo.get("spreading_factor_transmitter", 0.1)
-            spreading_factor_receiver    = montecarlo.get("spreading_factor_receiver", 0.1)
-            position2edge_transmitter    = montecarlo.get("position2edge_transmitter", 0.0)
-            position2edge_receiver       = montecarlo.get("position2edge_receiver", 0.0)
-            radius_factor_transmitter    = montecarlo.get("radius_factor_transmitter", 1.0)
-            radius_factor_receiver       = montecarlo.get("radius_factor_receiver", 1.0)
-            multiplier_STF               = montecarlo.get("multiplier_STF", 1.0)
+            spreading_factor_transmitter = montecarlo.get(
+                "spreading_factor_transmitter", 0.1)
+            spreading_factor_receiver = montecarlo.get(
+                "spreading_factor_receiver", 0.1)
+            position2edge_transmitter = montecarlo.get(
+                "position2edge_transmitter", 0.0)
+            position2edge_receiver = montecarlo.get(
+                "position2edge_receiver", 0.0
+            )
+            radius_factor_transmitter = montecarlo.get(
+                "radius_factor_transmitter", 1.0)
+            radius_factor_receiver = montecarlo.get(
+                "radius_factor_receiver", 1.0
+            )
+            multiplier_STF = montecarlo.get("multiplier_STF", 1.0)
 
         else:
             spreading_factor_transmitter = 0.1
-            spreading_factor_receiver    = 0.1
-            position2edge_transmitter    = 0. # -0.5
-            position2edge_receiver       = 0. # -0.5
-            radius_factor_transmitter    = 1
-            radius_factor_receiver       = 1
-            multiplier_STF               = 1
+            spreading_factor_receiver = 0.1
+            position2edge_transmitter = 0.  # -0.5
+            position2edge_receiver = 0.  # -0.5
+            radius_factor_transmitter = 1
+            radius_factor_receiver = 1
+            multiplier_STF = 1
 
-        source_receiver_config = {} if source_receiver_config is None else dict(source_receiver_config)
+        source_receiver_config = (
+            {} if source_receiver_config is None
+            else dict(source_receiver_config)
+        )
         if embedding_mode == "effective_surface":
             default_source_normalization = (
                 "integral" if source_injection == "body_force" else "sum"
@@ -424,20 +453,21 @@ class UltrasonicModeler:
         spatial_boundary_mode = source_receiver_config.get(
             "spatial_boundary_mode", default_boundary_mode
         )
-        source_amplitude = float(source_receiver_config.get("source_amplitude", multiplier_STF))
+        source_amplitude = float(source_receiver_config.get(
+            "source_amplitude", multiplier_STF))
 
-        # ASSEMBLY DICT MUST HAVE AT LEAST:
-        self.wave_type            = assembly_dict["wave_type"]
-        self.sample_dimensions    = assembly_dict["sample_dimensions"]
+        # Bind the assembly fields needed by the builders.
+        self.wave_type = assembly_dict["wave_type"]
+        self.sample_dimensions = assembly_dict["sample_dimensions"]
         self.transmitter_position = assembly_dict.get("transmitter_position", 0.0)
-        self.receiver_position    = assembly_dict.get("receiver_position", 0.0)
+        self.receiver_position = assembly_dict.get("receiver_position", 0.0)
 
         # For either "dds" or "block", we retrieve pzt and pla widths:
         if self.geometry_type.lower() == "dds":
             # Double-Direct-Shear geometry
-            side1_params      = assembly_dict["side1_params"] 
-            side2_params      = assembly_dict["side2_params"] 
-            central_params    = assembly_dict["central_params"]
+            side1_params = assembly_dict["side1_params"]
+            side2_params = assembly_dict["side2_params"]
+            central_params = assembly_dict["central_params"]
             if self.embedding_mode == "effective_surface":
                 pzt_layer_width = 0.0
                 pla_layer_width = 0.0
@@ -448,14 +478,14 @@ class UltrasonicModeler:
         elif self.geometry_type.lower() == "block":
             # Single-block geometry
             side2_params = None
-            pzt_layer_width      = assembly_dict["pzt_layer_width"]     
-            pla_layer_width      = assembly_dict["pla_layer_width"] 
-            maximum_damping      = 0.
+            pzt_layer_width = assembly_dict["pzt_layer_width"]
+            pla_layer_width = assembly_dict["pla_layer_width"]
+            maximum_damping = 0.
 
         else:
             raise ValueError(f"Unknown geometry_type: {self.geometry_type}.")
 
-        # CREATE THE 1D GRID
+        # Include explicit transducer layers in the legacy grid.
         total_length = float(np.sum(self.sample_dimensions))
         if self.embedding_mode == "legacy_stack":
             total_length += 2 * pla_layer_width + 2 * pzt_layer_width
@@ -466,19 +496,19 @@ class UltrasonicModeler:
             ppt=self.points_per_wavelength
         )
         spatial_axis = grid_handler.spatial_axis
-        dx           = grid_handler.dx
-        num_x        = grid_handler.total_grid_points
+        dx = grid_handler.dx
+        num_x = grid_handler.total_grid_points
 
-        # DEFINE TIME AXIS
+        # Select the time step from the grid and material bounds.
         sim_time_handler = SimulationTime(
-            observed_time = observed_time,
+            observed_time=observed_time,
             dx=dx,
-            max_velocity  = maximum_velocity,
-            max_alpha     = maximum_damping
+            max_velocity=maximum_velocity,
+            max_alpha=maximum_damping
         )
         simulation_time = sim_time_handler.simulation_time
-        dt              = sim_time_handler.dt
-        num_t           = sim_time_handler.num_t
+        dt = sim_time_handler.dt
+        num_t = sim_time_handler.num_t
 
         material = geometry.build_material_model(
             geometry_type=self.geometry_type,
@@ -501,7 +531,7 @@ class UltrasonicModeler:
         damping_model = velocity_model_handler.damping_array
         density_model = velocity_model_handler.density_array
 
-        # BUILD SOURCE
+        # Resolve the source position before constructing its operator.
         if self.embedding_mode == "effective_surface":
             default_source_position = 0.0
         else:
@@ -511,7 +541,8 @@ class UltrasonicModeler:
                 + pla_layer_width
             )
         self.transmitter_position_relative = float(
-            source_receiver_config.get("source_position_cm", default_source_position)
+            source_receiver_config.get(
+                "source_position_cm", default_source_position)
         )
         source_handler = operators.build_source(
             stf_handler=stf_handler,
@@ -530,7 +561,7 @@ class UltrasonicModeler:
             boundary_mode=spatial_boundary_mode,
         )
 
-        # BUILD RECEIVER
+        # Resolve the receiver position before building its weights.
         if self.embedding_mode == "effective_surface":
             default_receiver_position = total_length
         else:
@@ -541,7 +572,8 @@ class UltrasonicModeler:
                 - pla_layer_width
             )
         self.receiver_position_relative = float(
-            source_receiver_config.get("receiver_position_cm", default_receiver_position)
+            source_receiver_config.get(
+                "receiver_position_cm", default_receiver_position)
         )
         receiver_handler = operators.build_receiver(
             spatial_axis=spatial_axis,
@@ -670,26 +702,28 @@ class UltrasonicModeler:
         }
         return dict(self.spectral_diagnostics)
 
-
-    def compute_misfit(self,
-            observed_waveform : np.ndarray,
-            synthetic_waveform: np.ndarray,
-            misfit_interval   : slice | np.ndarray,
-            *,
-            equal_segment_weight: bool = False,
-            eps: float = 1e-12
+    def compute_misfit(
+        self,
+        observed_waveform: np.ndarray,
+        synthetic_waveform: np.ndarray,
+        misfit_interval: slice | np.ndarray,
+        *,
+        equal_segment_weight: bool = False,
+        eps: float = 1e-12,
     ) -> float:
         """Return the relative squared L2 and spectral-shape objective total.
 
         The input traces must be one-dimensional and the same length.
-        The window may be a slice, a boolean mask or an array of indices.
-        By default, evaluate all selected samples in one call, preserving
-        the order and repetitions of the selected indices. With
-        ``equal_segment_weight=True``, sort and deduplicate the indices,
-        split them into contiguous segments and average their totals.
+        The window may be a slice, a boolean mask or an array of
+        indices. By default, evaluate all selected samples in one call,
+        preserving the order and repetitions of the selected indices.
+        With ``equal_segment_weight=True``, sort and deduplicate the
+        indices, split them into contiguous segments and average their
+        totals.
 
-        The objective uses ``spectral_gamma=1.0`` and forwards ``eps`` to
-        the waveform evaluator. Supply traces on the desired amplitude scale.
+        The objective uses ``spectral_gamma=1.0`` and forwards ``eps``
+        to the waveform evaluator. Supply traces on the desired
+        amplitude scale.
         """
         return _compute_waveform_misfit(
             observed_waveform,
@@ -792,23 +826,26 @@ class UltrasonicModeler:
         plot_name_prefix: Optional[str] = None,
     ) -> None:
         """
-        Local waveform inversion for nodal velocity and damping in the selected update region,
-        using a discrete adjoint matched to the Kelvin–Voigt finite-difference stencil.
+        Local waveform inversion for nodal velocity and damping in the
+        selected update region, using a discrete adjoint matched to the
+        Kelvin–Voigt finite-difference stencil.
 
         In the current workflow source and receiver functions are fixed.
-        ``amplitude_scale_mode='fixed'`` preserves one reference calibration
-        across the waveform sequence; ``'profiled'`` retains the former
-        per-model shape-only behaviour.  Set ``retain_wavefield=False`` when
-        only the accepted model and synthetic trace are needed: the complete
-        final wavefield is then released before returning.  This does not
-        change the inversion result and is appropriate for sequential or
-        parallel waveform processing without movie generation.
+        ``amplitude_scale_mode='fixed'`` preserves one reference
+        calibration across the waveform sequence; ``'profiled'`` retains
+        the former per-model shape-only behaviour.  Set
+        ``retain_wavefield=False`` when only the accepted model and
+        synthetic trace are needed: the complete final wavefield is then
+        released before returning.  This does not change the inversion
+        result and is appropriate for sequential or parallel waveform
+        processing without movie generation.
 
-        ``update_strategy='joint'`` preserves the historical simultaneous
-        velocity/damping update.  ``'alternating'`` changes one parameter
-        block per iteration and accepts it independently.  ``'cross_talk'``
-        evaluates velocity-only, damping-only and joint trials, stores their
-        mixed interaction, and accepts only the best improving candidate.
+        ``update_strategy='joint'`` preserves the historical
+        simultaneous velocity/damping update.  ``'alternating'`` changes
+        one parameter block per iteration and accepts it independently.
+        ``'cross_talk'`` evaluates velocity-only, damping-only and joint
+        trials, stores their mixed interaction, and accepts only the
+        best improving candidate.
         """
 
         return medium_properties.run_medium_properties_inversion(
@@ -879,7 +916,10 @@ class UltrasonicModeler:
         """
 
         if self.synthetic_waveform is None:
-            raise RuntimeError("No forward-simulation results. Call `forward_simulation()` first.")
+            raise RuntimeError(
+                "No forward-simulation results. "
+                "Call `forward_simulation()` first."
+            )
         self._require_legacy_adjoint_configuration()
 
         return instrument_response.run_local_source_receiver_inversion(
@@ -920,12 +960,15 @@ class UltrasonicModeler:
         """
         Local waveform inversion for the source time function only.
 
-        Velocity, damping, source spatial function and receiver spatial function
-        are kept fixed.
+        Velocity, damping, source spatial function and receiver spatial
+        function are kept fixed.
         """
 
         if self.synthetic_waveform is None:
-            raise RuntimeError("No forward-simulation results. Call `forward_simulation()` first.")
+            raise RuntimeError(
+                "No forward-simulation results. "
+                "Call `forward_simulation()` first."
+            )
         self._require_legacy_adjoint_configuration()
 
         return instrument_response.run_local_stf_inversion(

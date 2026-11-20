@@ -1,8 +1,9 @@
-"""Legacy calibration algorithms for a model with prepared instrument operators.
+"""Calibrate a model with prepared instrument operators.
 
-The caller validates the forward configuration and supplies late lookups for
-the propagator and misfit evaluator. The model remains the mutable context for
-handler updates, plotting and publication of the best result.
+The caller validates the forward configuration and supplies late lookups
+for the propagator and misfit evaluator. The model remains the mutable
+context for handler updates, plotting and publication of the best
+result.
 """
 
 from collections.abc import Callable
@@ -21,8 +22,9 @@ from lab_uw.modeling.legacy_adjoint import (
 
 
 def _shrink_calibration_grid(model):
-    """Apply the legacy handler writes, preserving partial updates on failure."""
-    # The two calibration workflows historically suppress all shrink errors.
+    """Update handlers in order, retaining partial writes on failure."""
+    # The two calibration workflows historically suppress all shrink
+    # errors.
     try:
         (
             model.assembly_dict,
@@ -78,7 +80,11 @@ def run_local_source_receiver_inversion(
     plot_output_path: Optional[str] = None,
     movie_output_path: Optional[str] = "simulation_movie.mp4",
 ) -> None:
-    """Fit the legacy source time function and spatial transducer weights."""
+    """Fit the STF and spatial transducer weights in the legacy model.
+
+    The STF duration is in microseconds. Update the modeler's handlers,
+    synthetic trace and misfit with the selected calibration.
+    """
     _shrink_calibration_grid(model)
 
     # ------------------------------------------------------------------
@@ -97,8 +103,12 @@ def run_local_source_receiver_inversion(
     spatial_axis = model.grid_handler.spatial_axis
 
     initial_source_time_function = model.source_handler.time_function.copy()
-    initial_source_spatial_function = model.source_handler.spatial_function.copy()
-    initial_receiver_spatial_function = model.receiver_handler.spatial_function.copy()
+    initial_source_spatial_function = (
+        model.source_handler.spatial_function.copy()
+    )
+    initial_receiver_spatial_function = (
+        model.receiver_handler.spatial_function.copy()
+    )
     fixed_velocity_model = model.velocity_model_handler.velocity_array.copy()
     fixed_damping_model = model.velocity_model_handler.damping_array.copy()
 
@@ -106,18 +116,22 @@ def run_local_source_receiver_inversion(
     # 2) SUPPORTS / UPDATE REGIONS FOR SOURCE AND RECEIVER
     # ------------------------------------------------------------------
     # STF active support
-    stf_duration_idx = int(np.searchsorted(simulation_time - simulation_time[0], stf_duration, side="right"))
+    stf_duration_idx = int(np.searchsorted(
+        simulation_time - simulation_time[0], stf_duration, side="right"))
     stf_duration_idx = max(1, min(stf_duration_idx, num_t))
 
     # source support = where source is currently non-zero
-    src_support_idx = np.flatnonzero(np.abs(initial_source_spatial_function) > 0)
+    src_support_idx = np.flatnonzero(
+        np.abs(initial_source_spatial_function) > 0)
     if src_support_idx.size == 0:
         raise ValueError("Initial source spatial function has empty support.")
 
     # receiver support = where receiver is currently non-zero
-    rcv_support_idx = np.flatnonzero(np.abs(initial_receiver_spatial_function) > 0)
+    rcv_support_idx = np.flatnonzero(
+        np.abs(initial_receiver_spatial_function) > 0)
     if rcv_support_idx.size == 0:
-        raise ValueError("Initial receiver spatial function has empty support.")
+        raise ValueError(
+            "Initial receiver spatial function has empty support.")
 
     # masks for updates
     stf_update_mask = np.zeros(num_t, dtype=bool)
@@ -155,7 +169,7 @@ def run_local_source_receiver_inversion(
     )
 
     # Important:
-    # if you invert source/receiver amplitudes, normalization can fight the inversion.
+    # Normalization can interfere with fitting transducer amplitudes.
     # Keep the option, but default should be False.
     if normalize_waveform:
         fixed_trace_scale = fit_trace_scale(
@@ -205,13 +219,17 @@ def run_local_source_receiver_inversion(
     # ------------------------------------------------------------------
     # keep support fixed and prevent wild sign flips if desired
     # Here only simple clipping / renormalization.
-    src_norm0 = np.linalg.norm(initial_source_spatial_function[src_support_idx])
-    rcv_norm0 = np.linalg.norm(initial_receiver_spatial_function[rcv_support_idx])
+    src_norm0 = np.linalg.norm(
+        initial_source_spatial_function[src_support_idx])
+    rcv_norm0 = np.linalg.norm(
+        initial_receiver_spatial_function[rcv_support_idx])
 
     for iteration in range(n_iterations):
         updated_source_time_function = best_source_time_function.copy()
         updated_source_spatial_function = best_source_spatial_function.copy()
-        updated_receiver_spatial_function = best_receiver_spatial_function.copy()
+        updated_receiver_spatial_function = (
+            best_receiver_spatial_function.copy()
+        )
 
         if updating:
             # ----------------------------------------------------------
@@ -312,9 +330,11 @@ def run_local_source_receiver_inversion(
             updated_source_spatial_function[~src_update_mask] = 0.0
 
             # optional L2 renormalization to avoid amplitude blow-up
-            src_norm = np.linalg.norm(updated_source_spatial_function[src_support_idx])
+            src_norm = np.linalg.norm(
+                updated_source_spatial_function[src_support_idx])
             if src_norm > 1e-15:
-                updated_source_spatial_function[src_support_idx] *= (src_norm0 / src_norm)
+                updated_source_spatial_function[src_support_idx] *= (
+                    src_norm0 / src_norm)
 
         # ------------------------------------------------------------------
         # STEP: RECEIVER SPATIAL FUNCTION
@@ -330,9 +350,11 @@ def run_local_source_receiver_inversion(
             updated_receiver_spatial_function[~rcv_update_mask] = 0.0
 
             # optional L2 renormalization
-            rcv_norm = np.linalg.norm(updated_receiver_spatial_function[rcv_support_idx])
+            rcv_norm = np.linalg.norm(
+                updated_receiver_spatial_function[rcv_support_idx])
             if rcv_norm > 1e-15:
-                updated_receiver_spatial_function[rcv_support_idx] *= (rcv_norm0 / rcv_norm)
+                updated_receiver_spatial_function[rcv_support_idx] *= (
+                    rcv_norm0 / rcv_norm)
 
         # ------------------------------------------------------------------
         # FORWARD MODEL WITH UPDATED SOURCE / RECEIVER
@@ -393,11 +415,15 @@ def run_local_source_receiver_inversion(
                 ds_max /= reduce_factor
 
             if misfit_gap < misfit_threshold:
-                print("Stopping: rejected step is too close to current best misfit.")
+                print(
+                    "Stopping: rejected step is too close to "
+                    "current best misfit."
+                )
                 break
 
         stop_stf = (not activate_stf) or (dw_max < dw_threshold)
-        stop_spatial = ((not activate_source_spatial) and (not activate_receiver_spatial)) or (ds_max < ds_threshold)
+        stop_spatial = ((not activate_source_spatial) and (
+            not activate_receiver_spatial)) or (ds_max < ds_threshold)
 
         if stop_stf and stop_spatial:
             print("Stopping: active step sizes below thresholds.")
@@ -440,7 +466,8 @@ def run_local_source_receiver_inversion(
                 stf_updated=best_source_time_function,
                 stf_original=initial_source_time_function,
                 min_time=simulation_time[0],
-                max_time=simulation_time[min(stf_duration_idx, len(simulation_time) - 1)],
+                max_time=simulation_time[min(
+                    stf_duration_idx, len(simulation_time) - 1)],
                 outfile_path=stf_output_path,
             )
 
@@ -466,9 +493,9 @@ def run_local_stf_inversion(
     plot_output_path: Optional[str] = None,
     movie_output_path: Optional[str] = "simulation_movie.mp4",
 ) -> None:
-    """Fit the legacy source time function with fixed spatial operators."""
+    """Fit the legacy source time function with fixed spatial operators.
+    """
     _shrink_calibration_grid(model)
-
 
     # ------------------------------------------------------------------
     # 1) RE-BIND ALL locals AFTER SHRINK
@@ -486,8 +513,12 @@ def run_local_stf_inversion(
 
     fixed_velocity_model = model.velocity_model_handler.velocity_array.copy()
     fixed_damping_model = model.velocity_model_handler.damping_array.copy()
-    fixed_source_spatial_function = model.source_handler.spatial_function.copy()
-    fixed_receiver_spatial_function = model.receiver_handler.spatial_function.copy()
+    fixed_source_spatial_function = (
+        model.source_handler.spatial_function.copy()
+    )
+    fixed_receiver_spatial_function = (
+        model.receiver_handler.spatial_function.copy()
+    )
 
     initial_source_time_function = model.source_handler.time_function.copy()
 
@@ -690,7 +721,10 @@ def run_local_stf_inversion(
         # ------------------------------------------------------------------
         if updated_misfit < best_misfit:
             updating = True
-            print(f"Iter {iteration + 1:03d} | accepted | misfit={updated_misfit:.6e}")
+            print(
+                f"Iter {iteration + 1:03d} | accepted | "
+                f"misfit={updated_misfit:.6e}"
+            )
 
             best_source_time_function = updated_source_time_function
             best_wavefield_forward = wavefield_forward_updated
@@ -704,10 +738,17 @@ def run_local_stf_inversion(
             if activate_stf:
                 dw_max /= reduce_factor
 
-            print(f"Iter {iteration + 1:03d} | rejected | trial={updated_misfit:.6e} | best={best_misfit:.6e} | new dw_max={dw_max:.3e}")
+            print(
+                f"Iter {iteration + 1:03d} | rejected | "
+                f"trial={updated_misfit:.6e} | best={best_misfit:.6e} | "
+                f"new dw_max={dw_max:.3e}"
+            )
 
             if misfit_gap < misfit_threshold:
-                print("Stopping: rejected step is too close to current best misfit.")
+                print(
+                    "Stopping: rejected step is too close to "
+                    "current best misfit."
+                )
                 break
 
         stop_stf = (not activate_stf) or (dw_max < dw_threshold)
@@ -749,7 +790,8 @@ def run_local_stf_inversion(
             stf_updated=best_source_time_function,
             stf_original=initial_source_time_function,
             min_time=simulation_time[0],
-            max_time=simulation_time[min(stf_duration_idx, len(simulation_time) - 1)],
+            max_time=simulation_time[min(
+                stf_duration_idx, len(simulation_time) - 1)],
             outfile_path=stf_output_path,
         )
 

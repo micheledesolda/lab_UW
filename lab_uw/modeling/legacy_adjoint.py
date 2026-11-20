@@ -1,4 +1,5 @@
-"""Historical discrete adjoint and gradients for the fixed-end operator."""
+"""Historical discrete adjoint and gradients for the fixed-end operator.
+"""
 
 import numpy as np
 
@@ -23,9 +24,9 @@ def apply_halfgrid_operator(
     dx: float,
 ) -> np.ndarray:
     """
-    Apply A(z) = D( coeff_half * G z ),
-    where G is the forward difference to half-grid and D is the divergence
-    back to the nodal grid, consistent with the forward solver.
+    Apply A(z) = D( coeff_half * G z ), where G is the forward
+    difference to half-grid and D is the divergence back to the nodal
+    grid, consistent with the forward solver.
     """
     gz = (z[1:] - z[:-1]) / dx
     q = coeff_half * gz
@@ -54,9 +55,11 @@ def build_adjoint_data_gradient(
     receiver_spatial_function: np.ndarray,
 ) -> np.ndarray:
     """
-    Build dJ/du from trace residual and fixed receiver spatial weighting.
+    Build dJ/du from trace residual and fixed receiver spatial
+    weighting.
 
-    If y(t_n) = sum_i u(n,i) * r(i), then dJ/du(n,i) = residual(n) * r(i).
+    If y(t_n) = sum_i u(n,i) * r(i), then dJ/du(n,i) = residual(n) *
+    r(i).
     """
     return residual_sim[:, None] * receiver_spatial_function[None, :]
 
@@ -71,12 +74,13 @@ def discrete_adjoint_1D_kelvin_voigt(
     """
     Discrete adjoint matched to the implemented forward recurrence:
 
-        u^{n+1} = 2u^n - u^{n-1} + dt^2 A_mu u^n + dt A_nu(u^n-u^{n-1}) + source^n
+        u^{n+1} = 2u^n - u^{n-1} + dt^2 A_mu u^n + dt A_nu(u^n-u^{n-1})
+        + source^n
 
     where A_mu(z) = D(mu_half * Gz) and A_nu(z) = D(nu_half * Gz).
 
-    Boundary treatment mirrors the current forward implementation by zeroing
-    the outer nodes when not using absorbing boundaries.
+    Boundary treatment mirrors the current forward implementation by
+    zeroing the outer nodes when not using absorbing boundaries.
     """
     nt, nx = dJdu.shape
     lam = np.zeros((nt, nx), dtype=np.float64)
@@ -88,10 +92,11 @@ def discrete_adjoint_1D_kelvin_voigt(
 
     dt = float(delta_t)
 
-    # Terminal conditions lam[nt-1] = 0 and lam[nt-2] is filled by recurrence if needed.
+    # Terminal conditions lam[nt-1] = 0 and lam[nt-2] is filled by
+    # recurrence if needed.
     for n in range(nt - 2, 0, -1):
-        A_mu_lam_n   = apply_halfgrid_operator(lam[n],   mu_half, delta_x)
-        A_nu_lam_n   = apply_halfgrid_operator(lam[n],   nu_half, delta_x)
+        A_mu_lam_n = apply_halfgrid_operator(lam[n], mu_half, delta_x)
+        A_nu_lam_n = apply_halfgrid_operator(lam[n], nu_half, delta_x)
         A_nu_lam_np1 = apply_halfgrid_operator(lam[n + 1], nu_half, delta_x)
 
         lam[n - 1] = (
@@ -116,9 +121,11 @@ def compute_forward_halfgrid_terms(
     delta_t: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Compute the exact half-grid forward quantities used in the forward stencil:
+    Compute the exact half-grid forward quantities used in the forward
+    stencil:
       ux_half  = (u[i+1]-u[i])/dx
-      uxt_half = ((u^n[i+1]-u^n[i]) - (u^{n-1}[i+1]-u^{n-1}[i])) / (dx*dt)
+      uxt_half = ((u^n[i+1]-u^n[i]) - (u^{n-1}[i+1]-u^{n-1}[i])) /
+      (dx*dt)
     """
     du = wavefield_forward[:, 1:] - wavefield_forward[:, :-1]   # (nt, nx-1)
     ux_half = du / delta_x
@@ -142,8 +149,9 @@ def compute_adjoint_halfgrid_terms(
 
 def halfgrid_to_nodal_gradient(grad_half: np.ndarray) -> np.ndarray:
     """
-    Map a half-grid gradient back to nodal values using the arithmetic-average
-    relation implied by coeff_half = 0.5*(coeff[i] + coeff[i+1]).
+    Map a half-grid gradient back to nodal values using the
+    arithmetic-average relation implied by coeff_half = 0.5*(coeff[i] +
+    coeff[i+1]).
     """
     nx = grad_half.size + 1
     grad_node = np.zeros(nx, dtype=grad_half.dtype)

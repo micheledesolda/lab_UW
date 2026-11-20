@@ -12,7 +12,8 @@ def _local_inversion_plot_paths(
     label: str,
     name_prefix: Optional[str] = None,
 ) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    """Return local-result stems inside the record-specific directory."""
+    """Return local-result stems inside the record-specific directory.
+    """
     output_directory = pathlib.Path(output_directory)
     prefix = output_directory.name if name_prefix is None else str(name_prefix)
     result_stem = output_directory / f"{prefix}{label}"
@@ -24,12 +25,18 @@ def _local_inversion_plot_paths(
 
 
 def _filename_decimal(value: float, places: int = 4) -> str:
-    """Format a decimal without a dot that pathlib can mistake for a suffix."""
+    """Format a decimal with a comma for use in a filename."""
     return f"{float(value):.{int(places)}f}".replace(".", ",")
 
 
-def _plot_local_misfit_history(history, output_path, *, spectral_gamma: float) -> None:
-    """Plot evaluated trials and the actually accepted best objective."""
+def _plot_local_misfit_history(
+    history,
+    output_path,
+    *,
+    spectral_gamma: float,
+) -> None:
+    """Plot evaluated trials and the actually accepted best objective.
+    """
     if not history:
         return
     iterations = np.asarray([row["iteration"] for row in history], dtype=int)
@@ -38,18 +45,25 @@ def _plot_local_misfit_history(history, output_path, *, spectral_gamma: float) -
     accepted = np.asarray([row["accepted"] for row in history], dtype=bool)
     evaluated = iterations > 0
     fig, axis = plt.subplots(figsize=(8, 5), constrained_layout=True)
-    axis.plot(iterations, trials, color="0.65", linewidth=1, label="Trial objective")
-    axis.step(iterations, best, where="post", linewidth=2, label="Best accepted objective")
+    axis.plot(iterations, trials, color="0.65",
+              linewidth=1, label="Trial objective")
+    axis.step(iterations, best, where="post", linewidth=2,
+              label="Best accepted objective")
     for mask, color, marker, label in (
         (evaluated & accepted, "tab:green", "o", "Accepted trial"),
         (evaluated & ~accepted, "tab:red", "x", "Rejected trial"),
     ):
         if np.any(mask):
-            axis.scatter(iterations[mask], trials[mask], color=color, marker=marker, label=label, zorder=3)
-    axis.scatter(iterations[0], best[0], color="black", marker="s", label="Initial model", zorder=4)
+            axis.scatter(iterations[mask], trials[mask],
+                         color=color, marker=marker, label=label, zorder=3)
+    axis.scatter(iterations[0], best[0], color="black",
+                 marker="s", label="Initial model", zorder=4)
     axis.set_xlabel("Iteration")
     axis.set_ylabel(r"Complete misfit $J_\gamma$")
-    axis.set_title(f"Local inversion: gamma={spectral_gamma:g}, J: {best[0]:.5g} -> {best[-1]:.5g}")
+    axis.set_title(
+        f"Local inversion: gamma={spectral_gamma:g}, "
+        f"J: {best[0]:.5g} -> {best[-1]:.5g}"
+    )
     axis.grid(alpha=0.25)
     axis.legend()
     if iterations.size == 1:
@@ -71,11 +85,15 @@ def _forward_plot_output_path(
     plot_output_path,
     plot_name_prefix,
 ):
-    """Build the waveform output path for the forward plot."""
+    """Append a DDS stem to the supplied output directory.
+
+    Convert gouge thickness from cm to mm for the label. For block
+    geometry, return the supplied path object unchanged.
+    """
     if geometry_type == "dds":
-        damping_label = str(round(gouge_damping_1, 5)).replace(".",",")
-        velocity_label_1 = str(round(1e4 * gouge_velocity_1)).replace(".",",")
-        velocity_label_2 = str(round(1e4 * gouge_velocity_2)).replace(".",",")
+        damping_label = str(round(gouge_damping_1, 5)).replace(".", ",")
+        velocity_label_1 = str(round(1e4 * gouge_velocity_1)).replace(".", ",")
+        velocity_label_2 = str(round(1e4 * gouge_velocity_2)).replace(".", ",")
         misfit_label = _filename_decimal(misfit, 4)
         thickness_1_mm = 10.0 * float(assembly_dict["gouge_thickness_1"])
         thickness_2_mm = 10.0 * float(assembly_dict["gouge_thickness_2"])

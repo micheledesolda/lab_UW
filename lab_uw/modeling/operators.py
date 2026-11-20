@@ -1,4 +1,5 @@
-"""Construct the spatial and temporal operators used by the FD forward."""
+"""Construct the spatial and temporal operators used by the FD forward.
+"""
 
 from math import ceil
 from typing import Any, Mapping
@@ -23,7 +24,7 @@ def _spatial_support(
     radius_factor: float,
     spreading_factor: float,
 ) -> tuple[int, float]:
-    """Resolve radius and extension, evaluating defaults before overrides."""
+    """Evaluate default support before applying overrides."""
     default_radius = (
         4 if embedding_mode == "effective_surface"
         else ceil(radius_factor * (pzt_layer_width / 2) / dx)
@@ -57,7 +58,12 @@ def build_source(
     normalization: SpatialNormalization,
     boundary_mode: SpatialBoundaryMode,
 ) -> Source1D:
-    """Initialize the source on the simulation clock and spatial grid."""
+    """Build source weights and interpolate the scaled STF.
+
+    Read STF samples and their microsecond time axis from the handler.
+    Position, spacing and layer width are in cm. Return the initialized
+    source without writing back to the input handler.
+    """
     radius, extension = _spatial_support(
         role="source",
         config=config,
@@ -95,7 +101,11 @@ def build_receiver(
     normalization: SpatialNormalization,
     boundary_mode: SpatialBoundaryMode,
 ) -> Receiver1D:
-    """Initialize the receiver on the spatial grid."""
+    """Build the receiver weights on the simulation grid.
+
+    Position, grid spacing and PZT layer width are in cm. The returned
+    handler stores the weights for sampling the propagated field.
+    """
     radius, extension = _spatial_support(
         role="receiver",
         config=config,

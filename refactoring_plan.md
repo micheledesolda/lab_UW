@@ -879,6 +879,60 @@ R001, R002 e R003 sono chiusi. L’ultima revisione locale integrata attestata �
 - **Bilancio.** Il saldo è di +141 righe Python rispetto a R015. La separazione delle fasi rende espliciti ingressi e risultati. La preparazione passa da 26 a 11 argomenti, la pubblicazione avviene direttamente nel coordinatore e l’helper grafico riceve soltanto gli ingressi per costruire il percorso.
 - **Limiti.** Le verifiche usano fixture sintetiche e osservano la grafica alla delega. Restano fuori matrici P2 reali, dati sperimentali, inversioni di produzione e override esterni non censiti.
 
+### R017 — stile e interfacce di R003–R016
+
+- **Base e perimetro.** Base `698afc96689c0d62f8cf730bf2756852da8df877`. La storia da `ca777e4` individua 22 file Python tra componenti, chiamanti e test. Il restyling riguarda le funzioni riorganizzate del modeler, i moduli estratti in `modeling`, `inversion` e `visualization`, il ricalcolo nel restart e gli import interessati in density e nel principale. I chiamanti e i test già leggibili restano nel censimento. Nel principale l’intervento si ferma agli import.
+- **API e compatibilità.** Gli ingressi pubblici restano `UltrasonicModeler` e i suoi metodi, le funzioni numeriche pubbliche dell’obiettivo e i punti d’ingresso del restart. Il modeler conserva le riesportazioni degli obiettivi, degli helper dell’aggiunto storico, della contrazione, del selettore cross-talk e dei tre helper grafici storici. Le firme pubbliche e i riferimenti usati dal ripristino conservano i rispettivi nomi. Conservati gli import locali, anche per il caricamento differito nel restart.
+- **Collaborazioni interne.** Il modeler usa propagazione, builder di materiale e operatori, calibrazioni strumentali e inversione del mezzo. `_compute_waveform_misfit` supporta il metodo pubblico `compute_misfit`, `_compare_forward_trace` restituisce il record privato `_ForwardTraceComparison` e `_forward_plot_output_path` costruisce il percorso per il forward. I prefissi indicano collaborazioni interne al pacchetto. Il restart e il modeler condividono il grafico della storia. Il chiamante density condivide la risoluzione degli indici dell’obiettivo.
+- **Helper locali.** `_prepare_fd_problem` prepara gli ingressi numerici nel modeler e restituisce `_FDPreparation`, che conserva i riferimenti acquisiti. Gli helper di supporto spaziale, contrazione della calibrazione, segmentazione e ripristino restano nei moduli proprietari. Nessuna rinomina, nuova riesportazione o modifica di `__all__`.
+- **Stile e strumenti.** Sistemati spaziatura, continuazioni, import e paragrafi delle docstring. Esplicitati unità, shape, riferimenti condivisi e mutazioni ai confini scientifici. Criteri di 79 caratteri per il codice e 72 per la prosa. Ruff è proposto nella §14 e non risulta configurato o installato. Per questo intervento si usa il solo controllo diagnostico `pycodestyle` 2.11.1. Il launcher locale richiede il percorso del modulo quando l’interprete di sistema usa un’altra versione Python. La prima passata di formattazione è stata limitata alle funzioni selezionate e verificata sull’AST, poi rifinita a mano.
+- **Diagnostica.** Sui 22 file storici, 2828 segnalazioni prima e 2486 dopo. Nei moduli estratti, 260 prima e 87 dopo, tutte residue per lunghezza del codice (68) o della prosa (19). Restano righe lunghe in espressioni, messaggi diagnostici e blocchi disabilitati. Nel principale gli import dopo l’impostazione dell’ambiente conservano il loro ordine rispetto a Matplotlib e Numba. Le sezioni preesistenti fuori intervento e i test contribuiscono ai conteggi globali. La diagnostica non decide se un nome è pubblico, se un import è una riesportazione o se il suo lookup deve restare differito.
+- **Verifica.** Confrontati i 12 sorgenti modificati con la base a livello di AST, escludendo docstring, riordino degli import e l’annotazione di ritorno privata di `_model_trace`. Verificate sintassi 3.11, identità degli alias e risoluzione delle annotazioni. Una tornata Poetry con Agg ha superato 72 test pertinenti. Le rifiniture successive riguardano commenti e continuazioni ridondanti, verificate nuovamente sull’AST. I 23 scenari forward coincidono con gli snapshot R016. I 14 casi restart e i due casi di lookup coincidono con quelli R011. I replay usano fixture sintetiche e il restart si ferma al confine del solver. Restano fuori dati sperimentali, inversioni di produzione e chiamanti esterni costruiti dinamicamente.
+- **Evidenze.** Diff, diagnostiche, censimento statico, manifest e snapshot in `/tmp/r017.1SCABx`. Il censimento include definizioni, riferimenti per simbolo e file coinvolti nella storia. La verifica è circoscritta ai componenti esaminati.
+
+#### Completamento del candidato
+
+- **Diagnostica finale.** Esaminate tutte le 87 segnalazioni residue dei moduli estratti e risolte con impaginazione, riformulazione delle docstring e concatenazione di letterali a valore identico. Zero segnalazioni nei tre sottopacchetti e nello script di controllo. Nei quattro file preesistenti controllati per riga modificata, risolti tre E501 del modeler. Restano due E402 in perimetro e 1509 segnalazioni sulle altre righe di quei file. Il censimento separato dei 22 file storici passa da 2828 a 2396 segnalazioni.
+- **Eccezioni in perimetro.** `local_optimization_FWI_velocity_1D.py:24` mantiene l’import da `typing` nel blocco esistente dopo l’impostazione di `MPLBACKEND` e `NUMBA_THREADING_LAYER`. Anticipare il solo import standard spezzerebbe il blocco per soddisfare il controllo. Alla riga 33, l’import da `lab_uw.inversion_windows` resta dopo la configurazione e nella sequenza originale degli import del pacchetto. Entrambi gli E402 restano visibili. I moduli estratti non richiedono eccezioni.
+- **Riproducibilità.** `pycodestyle` 2.11.1 è nel gruppo dev di Poetry. Il lock aggiunge soltanto questo pacchetto e il nuovo hash dei metadati. `setup.cfg` fissa 79 e 72. Si applica la selezione predefinita di pycodestyle 2.11.1, con la sua lista standard `E121,E123,E126,E226,E24,E704,W503,W504` e senza nuove esclusioni o soppressioni. Il controllo per righe usa il lato nuovo del diff dalla base R016; l’analisi completa dei file continua a contare separatamente le segnalazioni fuori da quelle righe.
+- **Verifiche del completamento.** Confrontati tutti i 12 sorgenti già modificati con il candidato R017 precedente. L’AST coincide eccetto le docstring, con import e annotazioni confrontati nell’ordine effettivo. Verificate sintassi 3.11 e compilazione. Rispetto a R016, la prima passata aveva anticipato solo gli import standard `math` e `typing` in forward, senza spostare gli import di progetto. In density e medium aveva riordinato nomi definiti nei rispettivi moduli, con gli import rimasti locali e nello stesso punto. Nel principale aveva riordinato i nomi di `typing` senza spostare l’istruzione. L’unica annotazione aggiunta è il ritorno privato di `_model_trace`, differito da `annotations` e risolto a `np.ndarray` con NumPy già importato nel restart. Verificate nuovamente identità degli alias e risoluzione delle annotazioni.
+- **Evidenze e provenienza.** I 72 test sono attestati dalla prima passata R017. Gli output archiviati dei 23 casi forward coincidono con quelli R016. Gli output dei 14 casi restart e dei due casi di lookup coincidono con quelli R011. Il confronto AST del completamento riguarda lo snapshot `/tmp/r017-final/initial` e il candidato applicativo consegnato, con parità dei valori dei messaggi e dell’ordine delle operazioni. In entrambi i manifest dei replay R017, gli hash di `lab_uw/forward_modeling.py` e `lab_uw/inversion/medium_properties.py` differiscono da quelli di `initial`. Lo snapshot esatto usato per quei replay resta non riconciliato. La coincidenza degli output resta documentata senza attribuire le esecuzioni a `initial` o al candidato finale. Restano i limiti delle fixture sintetiche e del restart fino al confine del solver.
+
+#### Correzioni dopo la revisione
+
+- **Controllo per riga.** Il diff usa `--no-color`. Lo script verifica che tutti i percorsi siano file Python disponibili e tracciati prima di avviare l’analisi. Un E902 viene mostrato come errore del controllo e causa uscita 2 a prescindere dalla riga interessata. Il controllo completo con pycodestyle continua a coprire direttamente anche i file nuovi.
+- **Prove mirate.** Sul principale il controllo ordinario e quello con `color.ui=always` producono gli stessi due E402, 842 segnalazioni fuori dalle righe modificate e uscita 1. Percorsi mancanti e non tracciati danno uscita 2, anche insieme a un percorso valido. Una revisione inesistente dà uscita 1. Un file tracciato invariato dà uscita 0. Un E902 simulato nella risposta del linter su una riga fuori perimetro viene mostrato, dà uscita 2 e resta fuori dai conteggi di stile. Pycodestyle 2.11.1 sullo script corretto dà uscita 0.
+- **Perimetro e limiti.** I 12 sorgenti applicativi, la configurazione e le dipendenze coincidono con la consegna revisionata. Nessuna nuova esecuzione numerica. Diff completo e log delle prove in `/tmp/r017-review-fixes`.
+
+#### Esito finale
+
+- **R017 chiuso.** La verifica finale conferma la risoluzione dei quattro rilievi. Rieseguite le prove mirate sullo script con gli stessi esiti registrati sopra. Verificati pycodestyle 2.11.1, coerenza del lock e identità dei 12 sorgenti applicativi, di `setup.cfg`, di `pyproject.toml` e di `poetry.lock` con il candidato revisionato. Restano documentate le due eccezioni E402.
+- **Evidenze precedenti.** I 72 test e i replay numerici non sono stati rieseguiti per la chiusura. La coincidenza degli output archiviati e il confronto AST degli snapshot identificati restano evidenze distinte. Lo snapshot esatto dei replay resta non riconciliato. Si applicano i limiti già registrati.
+
+Dalla radice del progetto, dopo `poetry install` con il gruppo dev:
+
+```bash
+poetry run python -m pycodestyle --version
+poetry run python -m pycodestyle --config=setup.cfg \
+    lab_uw/modeling lab_uw/inversion lab_uw/visualization \
+    tools/check_changed_style.py
+poetry run python tools/check_changed_style.py \
+    698afc96689c0d62f8cf730bf2756852da8df877 \
+    lab_uw/forward_modeling.py lab_uw/density_inversion.py \
+    lab_uw/orchestration_restart.py local_optimization_FWI_velocity_1D.py
+```
+
+Censimento storico separato, in Bash:
+
+```bash
+mapfile -d '' r017_census < <(
+    git diff --name-only -z ca777e4 \
+        698afc96689c0d62f8cf730bf2756852da8df877 -- '*.py'
+)
+poetry run python -m pycodestyle --config=setup.cfg \
+    -qq --count "${r017_census[@]}"
+```
+
 ## 14. Leggibilità, convenzioni Python e preparazione al rilascio — 18 novembre 2026
 
 ### Obiettivo vincolante
