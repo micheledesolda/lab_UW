@@ -1,6 +1,6 @@
 """Waveform objectives and amplitude scales, independent of propagation and I/O."""
 
-from typing import Any, Dict
+from typing import Any, Dict, NamedTuple
 
 import numpy as np
 from scipy.signal.windows import tukey
@@ -201,6 +201,65 @@ def relative_waveform_objective(
         result["gradient_predicted"] = gradient
 
     return result
+
+
+class _ForwardTraceComparison(NamedTuple):
+    """Hold the trace comparison and its publication inputs.
+
+    The raw trace is copied before the fit. Scaling may modify the synthetic
+    trace in place. The objective dictionary is shared with the evaluator.
+    The comparison converts its total to float. The scale retains the fit
+    value until the modeler converts it to float during publication.
+    """
+
+    synthetic_waveform: np.ndarray
+    raw_synthetic_waveform: np.ndarray
+    scale: float
+    objective: Dict[str, Any]
+    misfit: float
+
+
+def _compare_forward_trace(
+    synthetic_waveform,
+    observed_waveform,
+    misfit_interval,
+    *,
+    normalize_waveform,
+    normalization_interval,
+    spectral_gamma,
+    objective_taper_fraction,
+    get_fit_trace_scale,
+    get_waveform_objective,
+) -> _ForwardTraceComparison:
+    """Apply the requested scale in place and evaluate the trace on its misfit window."""
+    raw_synthetic_waveform = synthetic_waveform.copy()
+
+    scale = 1.0
+    if normalize_waveform:
+        scale_interval = (
+            misfit_interval
+            if normalization_interval is None
+            else normalization_interval
+        )
+        scale = get_fit_trace_scale()(
+            observed_waveform=observed_waveform,
+            synthetic_waveform=synthetic_waveform,
+            misfit_interval=scale_interval,
+        )
+        synthetic_waveform *= scale
+
+    objective = get_waveform_objective()(
+        observed_waveform,
+        synthetic_waveform,
+        misfit_interval,
+        spectral_gamma=spectral_gamma,
+        taper_fraction=objective_taper_fraction,
+        eps=1.0e-12,
+    )
+    misfit = float(objective["total"])
+    return _ForwardTraceComparison(
+        synthetic_waveform, raw_synthetic_waveform, scale, objective, misfit,
+    )
 
 
 def _compute_waveform_misfit(

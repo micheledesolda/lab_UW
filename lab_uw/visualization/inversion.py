@@ -58,3 +58,44 @@ def _plot_local_misfit_history(history, output_path, *, spectral_gamma: float) -
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
+
+
+def _forward_plot_output_path(
+    *,
+    geometry_type,
+    assembly_dict,
+    gouge_velocity_1,
+    gouge_velocity_2,
+    gouge_damping_1,
+    misfit,
+    plot_output_path,
+    plot_name_prefix,
+):
+    """Build the waveform output path for the forward plot."""
+    if geometry_type == "dds":
+        damping_label = str(round(gouge_damping_1, 5)).replace(".",",")
+        velocity_label_1 = str(round(1e4 * gouge_velocity_1)).replace(".",",")
+        velocity_label_2 = str(round(1e4 * gouge_velocity_2)).replace(".",",")
+        misfit_label = _filename_decimal(misfit, 4)
+        thickness_1_mm = 10.0 * float(assembly_dict["gouge_thickness_1"])
+        thickness_2_mm = 10.0 * float(assembly_dict["gouge_thickness_2"])
+        if np.isclose(gouge_velocity_1, gouge_velocity_2):
+            velocity_part = f"vel_{velocity_label_1}"
+        else:
+            velocity_part = (
+                f"vel1_{velocity_label_1}_vel2_{velocity_label_2}"
+            )
+        if np.isclose(thickness_1_mm, thickness_2_mm):
+            thickness_part = ""
+        else:
+            h1_label = f"{thickness_1_mm:.3f}".replace(".", ",")
+            h2_label = f"{thickness_2_mm:.3f}".replace(".", ",")
+            thickness_part = f"_h1_{h1_label}mm_h2_{h2_label}mm"
+        label = (
+            f"{velocity_part}{thickness_part}_damping_{damping_label}"
+            f"_misfit_{misfit_label}"
+        )
+        plot_output_name = f"{plot_name_prefix}{label}"
+        plot_output_path = plot_output_path / plot_output_name
+
+    return plot_output_path

@@ -5,12 +5,13 @@ import matplotlib.pyplot as plt
 from math import floor
 import numpy as np
 from numpy import linalg as LA
-from typing import Union, Tuple, Optional, Dict, Any, Sequence
+from typing import Union, Tuple, Optional, Dict, Any, Sequence, NamedTuple
 from scipy.sparse import csr_matrix
 from scipy.signal.windows import tukey
 
 from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
+    _compare_forward_trace,
     _compute_waveform_misfit,
     _waveform_interval_indices,
     relative_waveform_objective,
@@ -76,6 +77,35 @@ _local_inversion_plot_paths = inversion_plots._local_inversion_plot_paths
 _plot_local_misfit_history = inversion_plots._plot_local_misfit_history
 shrink_grid_if_gouge_shrinks = geometry.shrink_grid_if_gouge_shrinks
 select_cross_talk_candidate = medium_properties.select_cross_talk_candidate
+
+
+class _FDPreparation(NamedTuple):
+    """Hold the references and values acquired during FD preparation.
+
+    Handlers and arrays are shared. Grid dimensions and spacing are read
+    before building the time axis. Time dimensions, spacing, and the time
+    array reference are read before building the material. Gouge values
+    and material array references are read before building the source and
+    receiver. Keep those reads if a later builder replaces an attribute.
+    The tuple is immutable, and its handlers and arrays remain mutable.
+    """
+
+    grid_handler: Grid1D
+    sim_time_handler: SimulationTime
+    velocity_model_handler: VelocityModel1D_DDS | VelocityModel1D_SingleBlock
+    source_handler: Source1D
+    receiver_handler: Receiver1D
+    num_x: int
+    num_t: int
+    dx: float
+    dt: float
+    simulation_time: np.ndarray
+    velocity_model: np.ndarray
+    damping_model: np.ndarray
+    density_model: np.ndarray
+    gouge_velocity_1: float
+    gouge_velocity_2: float
+    gouge_damping_1: float
 
 
 class UltrasonicModeler:
@@ -230,6 +260,128 @@ class UltrasonicModeler:
         if make_movie and not self.store_wavefield:
             raise ValueError("make_movie requires store_wavefield=True")
 
+        prepared = self._prepare_fd_problem(
+            observed_time=observed_time,
+            stf_handler=stf_handler,
+            frequency_cutoff=frequency_cutoff,
+            minimum_velocity=minimum_velocity,
+            maximum_velocity=maximum_velocity,
+            assembly_dict=assembly_dict,
+            maximum_damping=maximum_damping,
+            montecarlo=montecarlo,
+            source_receiver_config=source_receiver_config,
+            embedding_mode=embedding_mode,
+            source_injection=source_injection,
+        )
+        synthetic_waveform, wavefield_forward = propagate_receiver_trace(
+            num_x=prepared.num_x,
+            dx=prepared.dx,
+            num_t=prepared.num_t,
+            dt=prepared.dt,
+            simulation_time=prepared.simulation_time,
+            observed_time=observed_time,
+            source_spatial_function=prepared.source_handler.spatial_function,
+            source_time_function=prepared.source_handler.time_function,
+            receiver_spatial_function=prepared.receiver_handler.spatial_function,
+            velocity_model=prepared.velocity_model,
+            damping_model=prepared.damping_model,
+            density_model=prepared.density_model,
+            boundary_condition=self.boundary_condition,
+            boundary_impedance=self.boundary_impedance,
+            source_injection=self.source_injection,
+            receiver_quantity=self.receiver_quantity,
+            store_wavefield=self.store_wavefield,
+        )
+
+        compared = _compare_forward_trace(
+            synthetic_waveform,
+            observed_waveform,
+            misfit_interval,
+            normalize_waveform=normalize_waveform,
+            normalization_interval=normalization_interval,
+            spectral_gamma=spectral_gamma,
+            objective_taper_fraction=objective_taper_fraction,
+            get_fit_trace_scale=lambda: fit_trace_scale,
+            get_waveform_objective=lambda: relative_waveform_objective,
+        )
+        self.synthetic_waveform     = compared.synthetic_waveform
+        self.raw_synthetic_waveform = compared.raw_synthetic_waveform
+        self.trace_scale            = float(compared.scale)
+        self.objective_components   = compared.objective
+        self.spectral_gamma = float(spectral_gamma)
+        self.objective_taper_fraction = float(objective_taper_fraction)
+        self.wavefield_forward      = wavefield_forward
+        self.velocity_model_handler = prepared.velocity_model_handler
+        self.sim_time_handler       = prepared.sim_time_handler
+        self.grid_handler           = prepared.grid_handler
+        self.source_handler         = prepared.source_handler
+        self.receiver_handler       = prepared.receiver_handler
+        self.misfit                 = compared.misfit
+
+        if enable_plotting:
+            plot_output_path = inversion_plots._forward_plot_output_path(
+                geometry_type=self.geometry_type,
+                assembly_dict=assembly_dict,
+                gouge_velocity_1=prepared.gouge_velocity_1,
+                gouge_velocity_2=prepared.gouge_velocity_2,
+                gouge_damping_1=prepared.gouge_damping_1,
+                misfit=compared.misfit,
+                plot_output_path=plot_output_path,
+                plot_name_prefix=plot_name_prefix,
+            )
+            self.plotter.plot_simulation_waveform(
+                t=observed_time,
+                sp_simulated=compared.synthetic_waveform,
+                sp_recorded=observed_waveform,
+                misfit_interval=misfit_interval,
+                outfile_path=plot_output_path,
+            )
+
+            model_output_name = plot_output_path.name + "_velocity_model"
+            model_output_path = plot_output_path.parent / model_output_name
+            # self.velocity_model_handler.plot(model=self.velocity_model_handler.velocity_array, outfile_path=model_output_path)
+
+            # model_output_name = plot_output_path.name + "_damping_model"
+            # model_output_path = plot_output_path.parent / model_output_name
+            # self.velocity_model_handler.plot(model=self.velocity_model_handler.damping_array, outfile_path=model_output_path)
+
+        # if make_movie:
+        #     self.plotter.make_movie_from_simulation(
+        #         outfile_path=movie_output_path,
+        #         x=prepared.grid_handler.spatial_axis,
+        #         t=prepared.simulation_time,
+        #         sp_field=wavefield_forward,
+        #         sp_recorded=simulated_waveform,
+        #         sample_dimensions=self.sample_dimensions,
+        #         idx_dict=idx_dict,
+        #     )
+
+        return (
+            compared.synthetic_waveform,
+            wavefield_forward,
+            prepared.velocity_model_handler,
+            prepared.sim_time_handler,
+            prepared.grid_handler,
+            prepared.source_handler,
+            prepared.receiver_handler,
+        )
+
+    def _prepare_fd_problem(
+        self,
+        *,
+        observed_time,
+        stf_handler,
+        frequency_cutoff,
+        minimum_velocity,
+        maximum_velocity,
+        assembly_dict,
+        maximum_damping,
+        montecarlo,
+        source_receiver_config,
+        embedding_mode,
+        source_injection,
+    ) -> _FDPreparation:
+        """Prepare the numerical inputs after binding the forward configuration."""
         # LEGACY MONTE CARLO OR DEFAULT PARAMS
         if montecarlo:
             spreading_factor_transmitter = montecarlo.get("spreading_factor_transmitter", 0.1)
@@ -408,134 +560,23 @@ class UltrasonicModeler:
         # plt.plot(source_handler.spatial_function)
         # plt.show()
 
-        synthetic_waveform, wavefield_forward = propagate_receiver_trace(
+        return _FDPreparation(
+            grid_handler=grid_handler,
+            sim_time_handler=sim_time_handler,
+            velocity_model_handler=velocity_model_handler,
+            source_handler=source_handler,
+            receiver_handler=receiver_handler,
             num_x=num_x,
-            dx=dx,
             num_t=num_t,
+            dx=dx,
             dt=dt,
             simulation_time=simulation_time,
-            observed_time=observed_time,
-            source_spatial_function=source_handler.spatial_function,
-            source_time_function=source_handler.time_function,
-            receiver_spatial_function=receiver_handler.spatial_function,
             velocity_model=velocity_model,
             damping_model=damping_model,
             density_model=density_model,
-            boundary_condition=self.boundary_condition,
-            boundary_impedance=self.boundary_impedance,
-            source_injection=self.source_injection,
-            receiver_quantity=self.receiver_quantity,
-            store_wavefield=self.store_wavefield,
-        )
-        raw_synthetic_waveform = synthetic_waveform.copy()
-
-        # # NORMALIZE IF REQUESTED
-        scale = 1.0
-        if normalize_waveform:
-            scale_interval = (
-                misfit_interval
-                if normalization_interval is None
-                else normalization_interval
-            )
-            scale = fit_trace_scale(
-                observed_waveform=observed_waveform,
-                synthetic_waveform=synthetic_waveform,
-                misfit_interval=scale_interval,
-            )
-            synthetic_waveform *= scale
-
-        #-------------------------------------------
-        # COMPUTE MISFIT
-        #-------------------------------------------
-        objective = relative_waveform_objective(
-            observed_waveform,
-            synthetic_waveform,
-            misfit_interval,
-            spectral_gamma=spectral_gamma,
-            taper_fraction=objective_taper_fraction,
-            eps=1.0e-12,
-        )
-        misfit = float(objective["total"])
-
-
-        # Store results in the instance so we can reuse them
-        self.synthetic_waveform     = synthetic_waveform
-        self.raw_synthetic_waveform = raw_synthetic_waveform
-        self.trace_scale            = float(scale)
-        self.objective_components   = objective
-        self.spectral_gamma = float(spectral_gamma)
-        self.objective_taper_fraction = float(objective_taper_fraction)
-        self.wavefield_forward      = wavefield_forward
-        self.velocity_model_handler = velocity_model_handler
-        self.sim_time_handler       = sim_time_handler
-        self.grid_handler           = grid_handler
-        self.source_handler         = source_handler
-        self.receiver_handler       = receiver_handler
-        self.misfit                 = misfit
-
-        if enable_plotting:
-            if self.geometry_type == "dds":
-                damping_label    = str(round(gouge_damping_1,5)).replace(".",",")
-                velocity_label_1 = str(round(1e4*gouge_velocity_1)).replace(".",",")
-                velocity_label_2 = str(round(1e4*gouge_velocity_2)).replace(".",",")
-                misfit_label = inversion_plots._filename_decimal(misfit, 4)
-                thickness_1_mm = 10.0 * float(assembly_dict["gouge_thickness_1"])
-                thickness_2_mm = 10.0 * float(assembly_dict["gouge_thickness_2"])
-                if np.isclose(gouge_velocity_1, gouge_velocity_2):
-                    velocity_part = f"vel_{velocity_label_1}"
-                else:
-                    velocity_part = (
-                        f"vel1_{velocity_label_1}_vel2_{velocity_label_2}"
-                    )
-                if np.isclose(thickness_1_mm, thickness_2_mm):
-                    thickness_part = ""
-                else:
-                    h1_label = f"{thickness_1_mm:.3f}".replace(".", ",")
-                    h2_label = f"{thickness_2_mm:.3f}".replace(".", ",")
-                    thickness_part = f"_h1_{h1_label}mm_h2_{h2_label}mm"
-                label = (
-                    f"{velocity_part}{thickness_part}_damping_{damping_label}"
-                    f"_misfit_{misfit_label}"
-                )
-                plot_output_name = f"{plot_name_prefix}{label}"
-                plot_output_path = plot_output_path / plot_output_name        
-
-
-            self.plotter.plot_simulation_waveform(
-            t=observed_time,
-            sp_simulated=synthetic_waveform,
-            sp_recorded=observed_waveform,
-            misfit_interval=misfit_interval,
-            outfile_path=plot_output_path
-        )
-
-            model_output_name = plot_output_path.name + "_velocity_model"
-            model_output_path = plot_output_path.parent / model_output_name
-            # self.velocity_model_handler.plot(model=self.velocity_model_handler.velocity_array, outfile_path=model_output_path)
-
-            # model_output_name = plot_output_path.name + "_damping_model"
-            # model_output_path = plot_output_path.parent / model_output_name
-            # self.velocity_model_handler.plot(model=self.velocity_model_handler.damping_array, outfile_path=model_output_path)
-
-        # if make_movie:
-        #     self.plotter.make_movie_from_simulation(
-        #         outfile_path=movie_output_path,
-        #         x=spatial_axis,
-        #         t=simulation_time,
-        #         sp_field=wavefield_forward,
-        #         sp_recorded=simulated_waveform,
-        #         sample_dimensions=self.sample_dimensions,
-        #         idx_dict=idx_dict,
-        #     )
-
-        return (
-            synthetic_waveform,
-            wavefield_forward,
-            velocity_model_handler,
-            sim_time_handler,
-            grid_handler,
-            source_handler,
-            receiver_handler,
+            gouge_velocity_1=gouge_velocity_1,
+            gouge_velocity_2=gouge_velocity_2,
+            gouge_damping_1=gouge_damping_1,
         )
 
     def write_direct_arrival_spectral_diagnostics(
