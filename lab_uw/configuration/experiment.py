@@ -1,0 +1,519 @@
+"""Versioned input for the DDS experiment script and map exporter."""
+
+from copy import deepcopy
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+from typing import get_args
+from uuid import uuid4
+
+import numpy as np
+
+from lab_uw.directory_manager import DirectoryManager
+from lab_uw.orchestration_selection import validate_polarization
+
+from ._schema import (
+    EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, SECTIONS, _fields,
+)
+
+DEFAULT_CONTROL_RELATIVE_PATH = Path("configs/experiments/dds.json")
+DEFAULT_CONTROL_FILE = (
+    Path(__file__).resolve().parents[2] / DEFAULT_CONTROL_RELATIVE_PATH
+)
+
+
+def _json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value):
+    raise ValueError(f"Invalid JSON numeric constant: {value}")
+
+
+def read_control_file(path: str | Path):
+    """Read standard JSON and reject duplicate keys and NaN/Infinity."""
+    with Path(path).expanduser().open(encoding="utf-8") as stream:
+        return json.load(
+            stream, object_pairs_hook=_json_object,
+            parse_constant=_invalid_constant,
+        )
+
+
+def _number(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _grid(value, field):
+    if isinstance(value, dict):
+        if (set(value) == {"start", "stop", "count"}
+                and _number(value["start"]) and _number(value["stop"])
+                and type(value["count"]) is int and value["count"] > 0):
+            grid = np.linspace(value["start"], value["stop"], value["count"])
+            if np.isfinite(grid).all():
+                return grid
+    elif isinstance(value, list) and value and all(map(_number, value)):
+        return np.asarray(value, dtype=float)
+    raise ValueError(f"{field}: expected finite values or start/stop/count")
+
+
+def _read_section(value, schema, directory, field):
+    """Copy validated fields into runtime form."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{field}: expected an object")
+    unknown = value.keys() - schema.keys()
+    if unknown:
+        raise ValueError(f"{field}: unknown keys {sorted(unknown)}")
+    return {
+        name: _read_field(item, schema[name], directory, f"{field}.{name}")
+        for name, item in value.items()
+    }
+
+
+def _read_field(value, kind, directory, field):
+    if isinstance(kind, dict):
+        return _read_section(value, kind, directory, field)
+    if kind == "grid":
+        return _grid(value, field)
+    if value is None and (
+        kind.startswith("optional_") or kind in (
+            "path", "interval", "selection", "script")
+    ):
+        return None
+    if kind == "path" and _text(value):
+        return (directory / Path(value).expanduser()).resolve()
+    if kind == "materials" and isinstance(value, list):
+        schema = _fields(number="rho cs cp nu damping_cm2_us")
+        rows = [_read_section(v, schema, directory, field) for v in value]
+        for row in rows:
+            _require(row, ("rho", "cs", "nu"), field)
+        return rows
+    if kind == "script":
+        raise ValueError(f"{field}: only null is allowed in a control file")
+    valid = (
+        (kind == "boolean" and type(value) is bool)
+        or (kind in ("integer", "optional_integer") and type(value) is int)
+        or (kind in ("number", "optional_number", "duration")
+            and _number(value))
+        or (kind in ("text", "optional_text") and _text(value))
+        or (kind == "duration" and value == "stf")
+    )
+    if isinstance(value, list):
+        valid = (
+            (kind in ("names", "selection") and value
+             and all(map(_text, value)))
+            or (kind == "numbers" and value and all(map(_number, value)))
+            or (kind == "integers" and value
+                and all(type(v) is int for v in value))
+            or (kind == "interval" and len(value) == 2
+                and all(map(_number, value)) and value[0] < value[1])
+            or (kind == "records" and value
+                and all(v is None or type(v) is int for v in value))
+        )
+    if not valid:
+        raise ValueError(f"{field}: invalid {kind} value")
+    return deepcopy(value)
+
+
+def _require(mapping, keys, field):
+    missing = set(keys) - mapping.keys()
+    if missing:
+        raise ValueError(f"{field}: missing keys {sorted(missing)}")
+
+
+def validate_global_search(params):
+    """Check elastic-only and P2 restrictions before I/O."""
+    if (params.get("teeth_bank_enabled")
+            or params.get("teeth_continuous_enabled")):
+        from lab_uw.teeth_bank_search import validate_configuration
+
+        validate_configuration(params)
+    elif (
+        params.get("elastic_material_search_enabled")
+        and not params.get("impedance_material_search_enabled")
+        and params.get("run_local_inversion", True)
+    ):
+        raise ValueError(
+            "An elastic-only global search requires "
+            "run_local_inversion=False: "
+            "the existing local inversion also updates Kelvin-Voigt damping. "
+            "Enable impedance_material_search_enabled to continue "
+            "from the KV model."
+        )
+
+
+def _validate_runtime(params, wave_type):
+    from lab_uw.adaptive_sequence import validate as validate_adaptive
+    from lab_uw.data_io.data_io import validate_filter_cutoffs
+    from lab_uw.fd1d import (
+        BoundaryCondition, ReceiverQuantity, SourceInjection,
+    )
+    from lab_uw.material_optimizer import settings as validate_material
+    from lab_uw.orchestration_restart import DEFAULT_ADDITIONAL_ITERATIONS
+    from lab_uw.simulation_setup import (
+        SpatialBoundaryMode, SpatialNormalization,
+    )
+
+    for key, allowed in (
+        ("embedding_mode", ("legacy_stack", "effective_surface")),
+        ("boundary_condition", (*get_args(BoundaryCondition), None)),
+        ("source_injection", (*get_args(SourceInjection), None)),
+        ("receiver_quantity", (*get_args(ReceiverQuantity), None)),
+    ):
+        if params[key] not in allowed:
+            raise ValueError(
+                f"forward.{key}: unsupported option {params[key]!r}")
+    for key, value in params["source_receiver_config"].items():
+        if key.endswith("normalization") and value not in get_args(
+            SpatialNormalization
+        ):
+            raise ValueError(
+                f"source_receiver_config.{key}: unsupported option"
+            )
+        if key == "spatial_boundary_mode" and value not in get_args(
+            SpatialBoundaryMode
+        ):
+            raise ValueError(
+                f"source_receiver_config.{key}: unsupported option"
+            )
+    for key in ("plot_save_interval", "movie_save_interval",
+                "local_anchor_stride", "local_records_per_worker"):
+        if params[key] < 1:
+            raise ValueError(f"{key}: expected a positive integer")
+    for key, value in params.items():
+        if key.endswith("points_per_wavelength") and value < 2:
+            raise ValueError(f"{key}: expected at least two points")
+    if params["n_iterations"] < 0:
+        raise ValueError("n_iterations must be nonnegative")
+    if params["num_waveform2process"] is not None and (
+        params["num_waveform2process"] < 1
+    ):
+        raise ValueError("num_waveform2process must be positive or null")
+    validate_filter_cutoffs(
+        params["frequency_min"], params["frequency_cutoff"],
+        lower_name="frequency_min_mhz", upper_name="frequency_cutoff_mhz",
+    )
+    if params["local_misfit_duration_us"] != "stf" and (
+        params["local_misfit_duration_us"] <= 0
+    ):
+        raise ValueError("local_misfit_duration_us must be positive or 'stf'")
+    if np.any(params["impedance_density_values_g_cm3"] <= 0):
+        raise ValueError("impedance_density_values_g_cm3 must be positive")
+    for key in ("local_spectral_gamma", "global_spectral_gamma"):
+        if params.get(key, 0) < 0:
+            raise ValueError(f"{key} must be nonnegative")
+    for key in ("local_objective_taper_fraction",
+                "global_objective_taper_fraction"):
+        if not 0 <= params.get(key, 0) <= 1:
+            raise ValueError(f"{key} must be in [0, 1]")
+    material_policy = validate_material(params)
+    validate_adaptive(params)
+    validate_global_search(params)
+    if params.get("teeth_continuous_enabled"):
+        from lab_uw.teeth_continuous import candidate_materials
+
+        candidate_materials(params.get(
+            "teeth_continuous", {}), int(wave_type == "_s"))
+    restart = params.get("local_restart", {})
+    if restart.get("enabled"):
+        if (
+            params.get("teeth_bank_enabled")
+            or params.get("teeth_continuous_enabled")
+        ):
+            raise ValueError("Same-wave restart requires the FD backend")
+        if restart.get(
+            "additional_iterations", DEFAULT_ADDITIONAL_ITERATIONS
+        ) < 1:
+            raise ValueError(
+                "local_restart.additional_iterations must be positive")
+        _require(params, ("reduce_factor",), "same-wave restart")
+    if params["run_local_inversion"] or restart.get("enabled"):
+        surface = params["embedding_mode"] == "effective_surface"
+        boundary = "free" if surface else "legacy_fixed"
+        injection = "body_force" if surface else "legacy_increment"
+        receiver = "velocity" if surface else "displacement"
+        if (
+            params["absorbing"]
+            or params["boundary_condition"] not in (None, boundary)
+            or params["source_injection"] not in (None, injection)
+            or params["receiver_quantity"] not in (None, receiver)
+        ):
+            raise ValueError(
+                "Forward operator incompatible with the local adjoint")
+    if (
+        params["embedding_mode"] == "legacy_stack"
+        and params["run_local_inversion"]
+        and not restart.get("enabled")
+        and not params["diagnostic_plot_only"]
+        and not params.get("source_gain_scan", {}).get("enabled")
+        and not any(
+            params.get(key, {}).get("enabled")
+            and params[key].get(stop_flag, default)
+            for key, stop_flag, default in (
+                ("adaptive_noise_preselection", "export_only", True),
+                ("mechanical_selection_inspection", "only", False),
+                ("wave_difference_diagnostic", "only", False),
+            )
+        )
+    ):
+        if material_policy["parameterization"] == "modulus_viscosity":
+            raise ValueError(
+                "local_optimizer.parameterization=modulus_viscosity "
+                "requires effective_surface for local inversion"
+            )
+        if material_policy["invert_density"]:
+            raise ValueError(
+                "local_optimizer.invert_density requires effective_surface "
+                "for local inversion"
+            )
+    adaptive = params["adaptive_inversion"]
+    preselection = params.get("adaptive_noise_preselection", {})
+    scan = params.get("source_gain_scan", {})
+    if scan.get("enabled") and (
+        params["source_receiver_config"]["source_amplitude"] != 1
+        or params.get("teeth_bank_enabled")
+        or params.get("teeth_continuous_enabled")
+    ):
+        raise ValueError(
+            "Source gain scan requires unit gain and the FD backend")
+    if (
+        preselection.get("enabled")
+        and not preselection.get("export_only", True)
+        and not scan.get("enabled")
+        and adaptive["mode"] != "independent"
+    ):
+        raise ValueError(
+            "Continuing from preselection requires independent mode")
+
+
+def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
+    """Resolve and validate a document without experimental I/O.
+
+    Overlay profile fields onto common values. Resolve paths relative
+    to the control file and return independent runtime values. The
+    input document is left intact.
+    """
+    control_path = Path(control_path).expanduser().resolve()
+    directory = control_path.parent
+    schema = {
+        **SECTIONS, "experiment": EXPERIMENT, "format_version": "integer",
+        "profiles": {name: PROFILE for name in ("common", "_s", "_p")},
+        "mechanical_selection": MECHANICAL,
+    }
+    resolved = _read_section(document, schema, directory, "control")
+    _require(resolved, schema, "control")
+    if resolved["format_version"] != 1:
+        raise ValueError("Unsupported control format_version (expected 1)")
+    experiment = resolved["experiment"]
+    _require(
+        experiment, ("machine_name", "experiment_name", "wave_type", "blocks"),
+        "experiment",
+    )
+    machine = experiment["machine_name"]
+    name = experiment["experiment_name"]
+    wave_type = experiment["wave_type"]
+    if wave_type not in ("_p", "_s"):
+        raise ValueError("experiment.wave_type must be '_p' or '_s'")
+    if len(experiment["blocks"]) != 3:
+        raise ValueError(
+            "experiment.blocks must name side1, side2 and central")
+    profiles = resolved["profiles"]
+    _require(profiles, ("_s", "_p"), "profiles")
+    settings = {}
+    common = profiles.get("common", {})
+    for key in ("_s", "_p"):
+        specific = profiles[key]
+        profile = {
+            **deepcopy(common), **specific,
+            **common.get("source", {}), **specific.get("source", {}),
+        }
+        profile.pop("source", None)
+        _require(profile, (*PROFILE_PARAMS, "source_amplitude"),
+                 f"profiles.{key}")
+        if profile["source_amplitude"] <= 0:
+            raise ValueError(
+                f"profiles.{key}.source_amplitude must be positive")
+        if not profile.get("calibrated_source_path"):
+            _require(
+                profile, ("stf_name", "stf_cycle_index", "stf_truncate_us"),
+                f"profiles.{key}",
+            )
+            if not profile.get("stf_h5_path"):
+                _require(profile, ("stf_machine", "stf_experiment"),
+                         f"profiles.{key}")
+        if (
+            profile["waveform_duration_us"] <= 0
+            or profile["misfit_duration_us"] <= 0
+            or profile.get("stf_truncate_us", 1) <= 0
+        ):
+            raise ValueError(
+                f"profiles.{key}: time durations must be positive")
+        for bound in ("minimum_velocity_cm_us", "maximum_velocity_cm_us"):
+            if profile[bound] is not None and profile[bound] <= 0:
+                raise ValueError(f"profiles.{key}.{bound} must be positive")
+        settings[key] = validate_polarization(key, {key: profile})
+    polarization = settings[wave_type]
+
+    paths = DirectoryManager(experiment.get("base_directory")).paths
+    analysis = paths.analysis_root(machine, name)
+    output = resolved["output"]
+    _require(output, ("outfolder_name",), "output")
+    outfolder = output.pop("outfolder_name")
+    results = output.pop("results_directory", None) or analysis / outfolder
+    images = output.pop("images_directory", None) or analysis / (
+        outfolder + "_images_and_movie"
+    )
+    params = {key: value for group in SECTIONS
+              for key, value in resolved[group].items()}
+    params.update({key: polarization[source]
+                   for source, key in PROFILE_PARAMS.items()})
+    for key in ("teeth_bank", "teeth_continuous"):
+        options = params.get(key)
+        if options is not None and options.get("misfit_interval_us") is None:
+            options.pop("misfit_interval_us", None)
+    _require(params, (
+        "embedding_mode", "absorbing", "boundary_condition",
+        "source_injection",
+        "receiver_quantity", "points_per_wavelength", "source_receiver_config",
+        "normalize_waveform", "num_waveform2process", "minimum_SNR",
+        "direct_window_padding_us", "local_spectral_gamma",
+        "local_objective_taper_fraction", "run_local_inversion",
+        "n_iterations",
+        "local_optimizer", "adaptive_inversion", "diagnostic_plot_only",
+        "local_retain_wavefield", "local_spectral_diagnostics_enabled",
+        "plot_save_interval", "movie_save_interval", "l2norm_plot",
+        "local_anchor_stride", "local_records_per_worker",
+    ), "runtime parameters")
+    params["source_receiver_config"]["source_amplitude"] = (
+        polarization["source_amplitude"]
+    )
+    mechanical = resolved["mechanical_selection"]
+    _require(mechanical, ("enabled", "reselect"), "mechanical_selection")
+    mechanical.setdefault("time_interval_s", None)
+    mechanical["selection_file"] = mechanical.get("selection_file") or (
+        analysis / "inversion_mechanical_interval.json"
+    )
+    mechanical["experiment_key"] = f"{machine}:{name}"
+    params["mechanical_selection"] = mechanical
+    if params.get("teeth_bank_enabled"):
+        bank = params.setdefault("teeth_bank", {})
+        if bank.get("directory") is None:
+            bank["directory"] = Path(
+                os.getenv("LAB_UW_TEETH_BANK")
+                or DEFAULT_CONTROL_FILE.parents[3]
+                / "teeth_parameter_sweep/matrices"
+            ).expanduser().resolve()
+    if params.get("teeth_continuous_enabled"):
+        options = params.setdefault("teeth_continuous", {})
+        model_directory = os.getenv("LAB_UW_TEETH_CONTINUOUS")
+        if options.get("model_directory") is None and model_directory:
+            options["model_directory"] = Path(
+                model_directory).expanduser().resolve()
+    calibrated = polarization.get("calibrated_source_path") is not None
+    if calibrated and (
+        polarization["source_amplitude"] != 1
+        or params["embedding_mode"] != "effective_surface"
+        or params["absorbing"]
+    ):
+        raise ValueError(
+            "Calibrated source requires unit gain and effective surface")
+    if params.get("source_gain_scan", {}).get("enabled") and not calibrated:
+        raise ValueError("Source gain scan requires a calibrated source path")
+    _validate_runtime(params, wave_type)
+    stf = polarization.get("stf_h5_path")
+    if (
+        stf is None
+        and {"stf_machine", "stf_experiment"} <= polarization.keys()
+    ):
+        stf = paths.analysis_root(
+            polarization["stf_machine"], polarization["stf_experiment"]
+        ) / f"source_time_functions{wave_type}" / "stf.h5"
+
+    files = experiment.get("uw_files", polarization.get("uw_basename"))
+    # Retain the historical basename convention and the original index.
+    if isinstance(files, str):
+        files = [files]
+    return {
+        "format_version": 1,
+        "control_file": control_path,
+        "control_document_sha256": hashlib.sha256(
+            json.dumps(document, sort_keys=True, allow_nan=False).encode()
+        ).hexdigest(),
+        "source_mode": "calibrated" if calibrated else "ordinary",
+        "machine_name": machine,
+        "experiment_name": name,
+        "wave_type": wave_type,
+        "base_directory": paths.base_dir,
+        "polarization": polarization,
+        "uw_files": files,
+        "uw_directory": experiment.get("uw_directory") or paths.data_dir(
+            machine, name, "uw_data/data_tsv_files" + wave_type
+        ),
+        "mechanical_directory": experiment.get("mechanical_directory")
+        or paths.data_dir(machine, name, "mechanical_data"),
+        "mechanical_file": experiment.get("mechanical_file")
+        or f"{name}_data_rp",
+        "blocks_metadata": experiment.get("blocks_metadata")
+        or paths.base_dir / "metadata/blocks_metadata.json",
+        "blocks": tuple(experiment["blocks"]),
+        "stf_h5_path": stf,
+        "outdir_path_l2norm": results,
+        "outdir_path_image": images,
+        "params": params,
+    }
+
+
+def load_experiment(path: str | Path = DEFAULT_CONTROL_FILE) -> dict:
+    """Read, resolve and validate a control file from disk."""
+    return resolve_experiment(read_control_file(path), control_path=path)
+
+
+def select_uw_files(paths, selection):
+    """Pair selected paths with their index in the full sorted list."""
+    indexed = list(enumerate(sorted(paths)))
+    if selection is None:
+        return indexed
+    names = set(selection)
+    matching = [(i, p) for i, p in indexed if p.name.split(".")[0] in names]
+    missing = names - {p.name.split(".")[0] for _, p in matching}
+    if missing:
+        raise ValueError(
+            f"UW basenames not found in the full list: {sorted(missing)}"
+        )
+    return matching
+
+
+def save_effective_configuration(directory, configuration, params):
+    """Save resolved inputs next to results in a fresh file."""
+    def encode(value):
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        raise TypeError(
+            f"Cannot encode {type(value).__name__} in configuration"
+        )
+
+    record = {
+        **configuration, "kind": "effective_experiment",
+        "result_directory": Path(directory), "params": params,
+    }
+    payload = json.dumps(record, default=encode, indent=2, allow_nan=False)
+    stem = Path(record["input_file"]).name.split(".")[0]
+    path = Path(directory) / f"{stem}.effective-config.{uuid4().hex}.json"
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(payload + "\n")
+    return path

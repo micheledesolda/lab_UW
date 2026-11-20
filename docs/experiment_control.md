@@ -1,0 +1,194 @@
+# Control file per esperimenti DDS
+
+Dalla radice del checkout, dopo `poetry install`:
+
+```bash
+poetry run python local_optimization_FWI_velocity_1D.py --validate-config
+poetry run python local_optimization_FWI_velocity_1D.py
+poetry run python local_optimization_FWI_velocity_1D.py --config ~/run/dds.json --validate-config
+poetry run python local_optimization_FWI_velocity_1D.py --config ~/run/dds.json
+```
+
+Il default è [configs/experiments/dds.json](../configs/experiments/dds.json),
+un esempio completo e modificabile. Copiare il file per un nuovo esperimento.
+Per esempio, sostituire i campi corrispondenti nella copia con:
+
+```json
+{
+  "experiment": {
+    "wave_type": "_p",
+    "base_directory": "../laboratorio",
+    "uw_files": ["005_reload_ss_1_P", "011_reload_ss_1_P"]
+  },
+  "mechanical_selection": {
+    "time_interval_s": [30.0, 120.0]
+  },
+  "output": {
+    "outfolder_name": "prova_p"
+  }
+}
+```
+
+Il frammento va applicato ai campi della copia completa. La validazione
+risolve percorsi e griglie e controlla il contratto senza leggere forme
+d’onda, metadati sperimentali, matrici P2 o checkpoint, avviare solver,
+aprire finestre o creare cartelle dei risultati. Compatibilità con il
+contenuto dei file, geometria effettiva, Nyquist e copertura della finestra
+sono verificati dai consumatori quando i dati sono disponibili.
+Il filtro DDS richiede `0 < frequency_min_mhz < frequency_cutoff_mhz`.
+
+## Formato 1
+
+- `format_version` vale `1`. Il documento usa JSON standard. Le chiavi
+  sconosciute e duplicate sono errori. I valori vengono copiati e convertiti
+  in ingressi runtime. Il documento originale resta separato dai dati,
+  dagli handler e dallo stato di continuazione.
+- `experiment.wave_type` sceglie `_p` o `_s`. I valori espliciti di quel
+  profilo prevalgono su `profiles.common`, campo per campo anche dentro
+  `source`. Le griglie vengono sostituite interamente. Un campo assente
+  eredita il corrispondente valore comune o, per un’opzione facoltativa
+  senza valore comune, lascia la scelta al consumatore. I campi necessari
+  devono esistere dopo la fusione. `null` è accettato solo per campi che lo
+  supportano e prevale sul valore comune.
+- `experiment.uw_files` assente usa `profiles.*.uw_basename`, `null`
+  seleziona tutti i file e una lista seleziona i basename richiesti.
+  Il basename storico è la parte del nome precedente al primo punto.
+  L’indice di sincronizzazione si calcola sull’elenco completo dei file
+  della cartella pertinente alla polarizzazione, ordinato come prima.
+  Un sottoinsieme conserva indici e ordine. I numeri nel nome non sono
+  indici. Se si cambia `uw_directory`, indicare la **cartella completa**
+  corrispondente ai picchi meccanici, non una copia dei soli file scelti.
+- Solo i campi dichiarati come griglie, ad esempio
+  `velocity_values_cm_us`, accettano una lista numerica non vuota o
+  `{"start": 0.16, "stop": 0.26, "count": 10}`. La seconda forma usa
+  `np.linspace(start, stop, count)` con estremi inclusi e dtype float
+  come nella base. Intervalli e altre liste restano liste.
+- Le unità sono riportate nei nomi ove possibile. Il forward usa cm,
+  µs, MHz, cm/µs, cm²/µs e g/cm³. Gli intervalli di acquisizione meccanica
+  sono in secondi, gli offset dei diagnostici geometrici in mm e il
+  limite adattivo con suffisso `_m_s` in m/s. Punti per lunghezza d’onda,
+  passi conteggiati, gamma, taper e fattori di scala sono adimensionali.
+- Le stringhe nei campi percorso sono relative alla directory del control
+  file, oppure assolute, con `~` espanso. Per `experiment.base_directory`
+  assente o `null`, vale la precedenza storica `LAB_UW_BASE` e poi la
+  directory padre del cwd. I nomi logici dei file e delle sottocartelle
+  automatiche restano nomi, non percorsi relativi al documento.
+
+### Mappatura agli ingressi esistenti
+
+| Sezione | Destinazione runtime |
+| --- | --- |
+| `experiment` | macchina, esperimento, polarizzazione, area dati, lista UW, basename meccanico, chiavi dei tre blocchi |
+| `profiles.*` e `source` | profilo effettivo, STF HDF5 o sorgente calibrata e `source_receiver_config.source_amplitude` |
+| `profiles.*` scientifico | `velocity_initial_list`, `damping_initial_list`, griglie di impedenza, `min_velocity2simulate`, `max_velocity2simulate`, `maxtime2simulate`, `frequency_min`, `frequency_cutoff`, `misfit_duration_us`, `local_misfit_duration_us` |
+| `preprocessing`, `forward`, `global_search`, `local_inversion`, `diagnostics`, `restart`, `parallelism` | chiavi preesistenti di `params`, inclusi i dizionari annidati |
+| `mechanical_selection` | `params.mechanical_selection` con `experiment_key` derivato da macchina ed esperimento |
+| `output` | politica di salvataggio e percorsi `outdir_path_l2norm` e `outdir_path_image` |
+
+Le convenzioni automatiche partono da
+`experiments_<machine_name>/<experiment_name>`: sottocartella
+`uw_data/data_tsv_files_p` o `_s`, `mechanical_data` con basename
+`<experiment_name>_data_rp`, metadati in `<base>/metadata/blocks_metadata.json`,
+intervallo in `data_analysis/inversion_mechanical_interval.json` e output
+in `data_analysis/<outfolder_name>` e `<outfolder_name>_images_and_movie`.
+Con `stf_h5_path: null`, la STF ordinaria viene cercata nell’analisi
+dell’esperimento STF, in `source_time_functions_p/stf.h5` o
+`source_time_functions_s/stf.h5`. Path espliciti prevalgono sulle
+convenzioni.
+
+`calibrated_source_path: null` mantiene la STF ordinaria. Un percorso
+esplicito seleziona il riferimento calibrato e richiede guadagno unitario
+nel profilo. Il filtro calibrato conserva ordine e frequenze del riferimento,
+con la verifica dei metadati al caricamento. Troncamento STF, misfit
+globale e finestra locale restano indipendenti. Per la finestra locale
+`"stf"` usa la durata effettiva della STF, come prima.
+`mechanical_selection.time_interval_s: null` consente di riusare la
+selezione salvata o di sceglierla interattivamente durante la run.
+
+### Opzioni alternative
+
+Lo schema mantiene i controlli per contrasto di velocità, ridistribuzione
+dello spessore, ricerca cinematica congiunta, diagnostica di densità,
+ricerca elastica, banco P2 e P2 continuo, scansione del guadagno e
+preselezione adattiva. L’esempio canonico mantiene gli stessi rami attivi
+della base. I gruppi e le chiavi ammessi sono dichiarati in
+[`_schema.py`](../lab_uw/configuration/_schema.py).
+
+- Per P2 globale disabilitare inversione locale, modalità adattiva e
+  ricerca KV, e conservare gli operatori `free/body_force/velocity`.
+  Il banco risolve le matrici da `teeth_bank.directory`, da
+  `LAB_UW_TEETH_BANK` oppure dal percorso storico accanto al checkout.
+  Il continuo accetta `teeth_continuous.model_directory` o
+  `LAB_UW_TEETH_CONTINUOUS`, e in assenza di entrambi usa i modelli
+  predefiniti del provider. Si possono fornire assi o materiali espliciti.
+  Per entrambi i backend, omettere `misfit_interval_us` o impostarlo a
+  `null` per usare la finestra automatica. Un intervallo esplicito
+  contiene due estremi crescenti in µs.
+- L’inversione locale con `legacy_stack` richiede la parametrizzazione
+  `velocity_damping` e la densità fissa. `modulus_viscosity` e
+  `invert_density: true` richiedono `effective_surface` per
+  l’inversione locale DDS. La ricerca globale e le calibrazioni
+  conservano i propri requisiti.
+- Con la modalità adattiva attiva, `output_subdirectory` accetta un
+  singolo nome di cartella relativo oppure `null`. Nella modalità
+  indipendente, omettere `local_inversion_workers` o impostarlo a
+  `null` usa il conteggio automatico esistente, che tiene conto delle
+  CPU riservate e del numero di job.
+- La scansione del guadagno richiede la sorgente calibrata e il forward
+  FD. La preselezione può esportare e terminare oppure proseguire verso
+  la modalità indipendente o la scansione del guadagno.
+- Per una continuazione sulla stessa onda, usare
+  `restart.local_restart.enabled` e impostare
+  `local_inversion.reduce_factor` secondo la run che si intende
+  continuare. `pickle_path: null` usa il pickle del file corrente
+  nella directory risultati effettiva. `output_directory: null`
+  usa `local_continuations` accanto al pickle sorgente.
+  Se omesso, `additional_iterations` vale 200. Usare solo
+  checkpoint di fiducia. Il formato dei checkpoint resta invariato.
+- L’ispezione meccanica da JSON usa lo script standard. Il campo
+  `script_path` accetta solo `null`. L’eventuale hook Python degli
+  ingressi programmatici preesistenti resta disponibile.
+
+## API e salvataggio
+
+`lab_uw.configuration.experiment.read_control_file(path)` legge il
+documento. `resolve_experiment(document, control_path=path)` accetta lo
+stesso oggetto in memoria per risolverlo e validarlo. Il percorso fornisce
+la directory di riferimento e può essere il percorso previsto di un
+documento non ancora salvato. `load_experiment(path)` compone le due
+operazioni. `select_uw_files(paths, selection)` restituisce le coppie
+`(indice_sync, percorso)` dopo avere indicizzato l’elenco completo.
+
+Durante l’avvio reale il workflow salva
+`<basename>.effective-config.<id>.json` nella directory effettiva dei
+risultati, incluso l’eventuale sottolivello adattivo o batch di restart.
+Registra profilo, percorsi risolti, valori runtime, indice di
+sincronizzazione e, ove risolto dalla selezione meccanica, il suo
+intervallo. Il riferimento al control file include un hash del documento
+JSON normalizzato. Il file effettivo è un artefatto di provenienza e usa
+un nome nuovo per ogni esecuzione. La configurazione utente e i risultati
+precedenti non vengono sostituiti da questo salvataggio.
+Nel restart l’artefatto descrive gli ingressi risolti del control file.
+La scala e la finestra ripristinate provengono dal checkpoint. Per un
+checkpoint storico privo della finestra, il runner la ricostruisce o usa
+l’intervallo esplicito previsto dal percorso di continuazione.
+
+Per esportare mappe dai risultati di una run configurata:
+
+```bash
+poetry run python crea_mappa_simulazioni.py --results /percorso/risultati.pkl \
+  --config ~/run/dds.json --wave P --uw-basename 005_reload_ss_1_P
+```
+
+L’esportatore usa il caricatore condiviso e dà precedenza a polarizzazione
+e basename della richiesta di mappa. Con un principale che usa un control
+file, `--config` sceglie il documento esplicito. I percorsi al suo interno
+sono risolti rispetto alla directory del documento. Se si omette
+`--config`, l’esportatore cerca `configs/experiments/dds.json` rispetto
+alla directory del principale selezionato con `--main`, anche quando lo
+si avvia da un’altra directory. Se il file atteso manca, l’esportatore
+segnala il percorso mancante e termina con errore.
+
+`--main` continua a supportare un principale storico con configurazione
+incorporata, da usare senza `--config`. Il ridisegno via `--input-npz`
+resta indipendente.

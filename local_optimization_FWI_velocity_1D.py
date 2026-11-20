@@ -43,7 +43,7 @@ from lab_uw.velocity_contrast import build_constant_time_contrast_candidates
 from lab_uw.utils import evaluate_snr
 
 from lab_uw.orchestration_selection import (
-    preprocessing_waveform_count, select_mechanical_records, validate_polarization,
+    preprocessing_waveform_count, select_mechanical_records,
 )
 
 from lab_uw.orchestration_restart import (
@@ -2133,6 +2133,8 @@ def process_uw_file(
     stf_handler: UltrasonicDataHandler,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
+    *,
+    configuration: Optional[Dict[str, Any]] = None,
 ) -> None:
     """
     Process a single UW data file (ultrasonic waveforms).
@@ -2142,7 +2144,9 @@ def process_uw_file(
       - mechanical metadata for later analysis/plotting
     """
 
-    _validate_elastic_search_configuration(params)
+    from lab_uw.configuration.experiment import validate_global_search
+
+    validate_global_search(params)
     # ADAPTIVE_NOISE_REFERENCE_V1
     from lab_uw.adaptive_sequence import prepare_params, enabled, resume_file, run_sequence, annotate_global, write_summary
     params = prepare_params(params)
@@ -2162,11 +2166,27 @@ def process_uw_file(
         mechanical_dataframe=mechanical_dataframe,
     )
     if restart_requested(params):
-        continue_saved_waveform(globals(), paired=paired,
-            observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
-            stf_handler=stf_handler, params=params, base_assembly=assembly_dict, infile_path=infile_path)
+        continue_saved_waveform(
+            globals(),
+            paired=paired,
+            observed_waveform_data=observed_waveform_data,
+            waveform_metadata=waveform_metadata,
+            stf_handler=stf_handler,
+            params=params,
+            base_assembly=assembly_dict,
+            infile_path=infile_path,
+            configuration=configuration,
+        )
         return
     paired = select_mechanical_records(paired, mechanical_dataframe, params, infile_path)
+    if configuration is not None:
+        from lab_uw.configuration.experiment import (
+            save_effective_configuration,
+        )
+
+        save_effective_configuration(
+            outdir_path_l2norm, configuration, params
+        )
     if paired.empty:
         return
 
@@ -4373,23 +4393,6 @@ def search_elastic_material(**kwargs) -> Dict[str, Any]:
     }
 
 
-def _validate_elastic_search_configuration(params: Dict[str, Any]) -> None:
-    if params.get("teeth_bank_enabled", False) or params.get("teeth_continuous_enabled", False):
-        from lab_uw.teeth_bank_search import validate_configuration
-        validate_configuration(params)
-        return
-    if (
-        params.get("elastic_material_search_enabled", False)
-        and not params.get("impedance_material_search_enabled", False)
-        and params.get("run_local_inversion", True)
-    ):
-        raise ValueError(
-            "An elastic-only global search requires run_local_inversion=False: "
-            "the existing local inversion also updates Kelvin-Voigt damping. "
-            "Enable impedance_material_search_enabled to continue from the KV model."
-        )
-
-
 def _compare_elastic_kelvin_voigt(
     elastic_result: Dict[str, Any],
     kv_result: Dict[str, Any],
@@ -4439,7 +4442,9 @@ def global_search_homogeneus(
     assembly_dict: Dict[str,Any],
 ) -> Dict[str, Union[float, np.ndarray, None]]:
 
-    _validate_elastic_search_configuration(params)
+    from lab_uw.configuration.experiment import validate_global_search
+
+    validate_global_search(params)
     if params.get("teeth_continuous_enabled", False):
         from lab_uw.teeth_continuous_search import search_continuous_global
         from types import SimpleNamespace
@@ -5105,314 +5110,45 @@ def local_refine_waveform(
         "simulation_handler": simulation
     }
 
-###############################################################################################################
+
+def _load_experiment_cli():
+    """Resolve CLI inputs before any experiment data is accessed."""
+    import argparse
+
+    from lab_uw.configuration.experiment import (
+        DEFAULT_CONTROL_FILE,
+        load_experiment,
+    )
+
+    parser = argparse.ArgumentParser(description="Run a DDS experiment.")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONTROL_FILE)
+    parser.add_argument("--validate-config", action="store_true")
+    args = parser.parse_args()
+    try:
+        configuration = load_experiment(args.config)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if args.validate_config:
+        print(f"Valid control file: {configuration['control_file']}")
+        raise SystemExit(0)
+    return configuration
+
+
 # Main Execution
 if __name__ == "__main__":
 
-    import os, matplotlib
+    import matplotlib
+
     if os.getenv("DISPLAY", "") == "":          # inside screen / batch job
         matplotlib.use("Agg")                  # non-GUI backend
 
-    # Initialize directory manager
-    dir_manager = DirectoryManager()
-    
-    # Basic experiment info
-    machine_name    = "big_biax"
-    experiment_name = "r0072suw03anhdol_6035"
-    wave_type       = "_s"    # that "_" is ugly, but needed
-    outfolder_name  = "test_2026-11_19"
-    # outfolder_name += f"_amp={source_amplitude}"
-    # ORCHESTRATION_PS_MECHANICAL_SELECTION_V1
-    # Modifica wave_type sopra; le impostazioni indipendenti sono raccolte qui.
-    polarization_settings = {
-        '_s': {
-            'source_amplitude': 2.6,
-            'velocity_values_cm_us': np.linspace(0.1000, 0.1700, 5),
-            'impedance_velocity_values_cm_us': np.linspace(0.1000, 0.1700, 10),
-            'damping_values_cm2_us': np.linspace(0.000,0.0005, 5),
-            'impedance_damping_values_cm2_us': np.linspace(0.000,0.0005, 10),
-            "impedance_density_values_g_cm3": np.linspace(1.8, 3.2, 10),
-            'minimum_velocity_cm_us': 0.08,
-            'maximum_velocity_cm_us': 0.33,
-            'waveform_duration_us': 25,
-            'frequency_min_mhz': 0.1,
-            'frequency_cutoff_mhz': 6,
-            'stf_machine': "on_bench",
-            'stf_experiment': "STF_pfake500_s250_multichannel",
-            'stf_h5_path': None,  # oppure un percorso HDF5 esplicito
-            'stf_name': 's_70V_100nm',
-            'stf_cycle_index': 0,
-            'stf_truncate_us': 4.,
-            'misfit_duration_us':4,
-            'local_misfit_duration_us':4,
-            'uw_basename': '006_reload_ss_1_S',  # None: tutti i file
-        },
-        '_p': {
-            'source_amplitude': 9,
-            'velocity_values_cm_us': np.linspace(0.1600, 0.2600, 10),
-            'impedance_velocity_values_cm_us': np.linspace(0.1600, 0.2600, 10),
-            'damping_values_cm2_us': np.linspace(0.0008, 0.002, 10),
-            'impedance_damping_values_cm2_us': np.linspace(0.0008, 0.002, 10),
-            "impedance_density_values_g_cm3": np.linspace(1.8, 3.2, 10),
+    from lab_uw.configuration.experiment import select_uw_files
 
-            'minimum_velocity_cm_us': 0.08,
-            'maximum_velocity_cm_us': 0.62,
-            'waveform_duration_us': 16,
-            'frequency_min_mhz': 0.1,
-            'frequency_cutoff_mhz': 6,
-            'stf_machine': "on_bench",
-            'stf_experiment': "STF_pfake500_s250_multichannel",
-            'stf_h5_path': None,  # oppure un percorso HDF5 esplicito
-            'stf_name': 'p_70V_100nm',
-            'stf_cycle_index': 0,
-            'stf_truncate_us': 4,
-            'misfit_duration_us':0.3,
-            'local_misfit_duration_us':4,
-            'uw_basename': '005_reload_ss_1_P',  # None: tutti i file
-        },
-    }
-    # STEEL_REFERENCE_AMPLITUDE_V1
-    # Set one path for each polarization; None retains the previous workflow.
-    polarization_settings['_p'].setdefault('calibrated_source_path', None)
-    polarization_settings['_s'].setdefault('calibrated_source_path', None)
-    polarization = validate_polarization(wave_type, polarization_settings)
-    selected_uw_basename = polarization['uw_basename']
-    mechanical_selection = {
-        'enabled': True,
-        'time_interval_s': None,  # None: scegli sul grafico la prima volta
-        'reselect': False,  # True: scegli nuovamente il tratto
-        'selection_file': (dir_manager.paths.analysis_root(machine_name, experiment_name)
-                           / 'inversion_mechanical_interval.json'),
-        'experiment_key': f'{machine_name}:{experiment_name}',
-    }
-
-    data_type_uw    = "uw_data/data_tsv_files" + wave_type
-    data_type_mech  = "mechanical_data"
-    mech_file_name  = f"{experiment_name}_data_rp"
-
-
-    # Basic simulation parameters 
-    params = {
-        "impedance_density_values_g_cm3": polarization["impedance_density_values_g_cm3"],
-        "normalize_waveform"        : False,
-        "absorbing"                 : False,
-        "embedding_mode"            : "effective_surface",
-        "boundary_condition"        : "free",
-        "source_injection"          : "body_force",
-        "receiver_quantity"         : "velocity",
-        # Keep the broad homogeneous search cheap; the small diagnostic
-        # thickness search can use a finer grid in receiver-only mode.
-        "points_per_wavelength"     : 4,
-        "source_receiver_config"    : {
-            "interpolation_radius_cells": 4,
-            "source_extension_cm": 0.0,
-            "receiver_extension_cm": 0.0,
-            "source_normalization": "integral",
-            "receiver_normalization": "sum",
-            "spatial_boundary_mode": "truncate",
-        },
-        "frequency_min"             : polarization['frequency_min_mhz'],
-        "direct_window_padding_us"  : 0.1,
-        "diagnostic_plot_only"      : False,
-
-        "impedance_material_search_enabled": True,
-        "impedance_points_per_wavelength": 4,
-        "impedance_velocity_values_cm_us": polarization['impedance_velocity_values_cm_us'],
-        "impedance_damping_values": polarization['impedance_damping_values_cm2_us'],
-        # Once the common material is fixed, redistribute only the measured
-        # total gouge thickness.  With c1=c2 this cannot alter the direct
-        # travel time; it tests only the relative timing of internal echoes.
-        "post_impedance_thickness_search_enabled": False,
-        "spectral_diagnostics_enabled": True,
-        "parallel_cpu_reserve": 1,
-        "global_search_workers": 10,
-        # For interlaced continuation, local_anchor_stride defines the chains;
-        # each record reuses the accepted model from its preceding chain record.
-        # local_records_per_worker independently limits each process chunk;
-        # a fresh process resumes from the preceding compact checkpoint.
-        "local_inversion_workers": 1,
-        "local_anchor_stride": 1,
-        "local_records_per_worker": 1,
-        # Reuse the append-only result stream after an interruption. Legacy
-        # pickles without explicit checkpoints are reconstructed from their
-        # saved profiles; new rows contain an exact compact continuation state.
-        "resume_from_pickle": True,
-        # Local continuation updates c(x) and Kelvin-Voigt damping in the
-        # gouge/groove region. Density starts from the carried/global model
-        # and is updated only when local_optimizer.invert_density is enabled.
-        "run_local_inversion"      : True,
-        # Local direct window: "stf" uses the exact STF time-axis duration;
-        # otherwise give a positive duration in microseconds.
-        "local_misfit_duration_us": polarization["local_misfit_duration_us"],        # Material optimizer: independent of normalized-gradient dc_max/da_max.
-        "local_optimizer": {
-            "enabled": True,
-            "parameterization": "modulus_viscosity",
-            "invert_density": True,
-            "density_bounds_g_cm3": None,
-            "memory": 8,
-            "initial_fraction": 0.02,
-            "armijo": 1e-4,
-            "backtracks": 18,
-            "expansions": 6,
-            "backtrack_factor": 0.5,
-            "expansion_factor": 2.0,
-            "lbfgs_initial_alpha": 1.0,
-            "minimum_gain_absolute": 1e-3,  # rescue scale only, NOT convergence
-            "minimum_gain_relative": 1e-5,
-            "weak_cycles": 2,
-            "projected_gradient_tolerance": 1e-9,
-            "material_scale_floor": 1e-8,
-            "bound_projection_tolerance": 1e-14,
-            "curvature_absolute_tolerance": 1e-14,
-            "curvature_relative_tolerance": 1e-10,
-            "descent_direction_tolerance": 1e-16,
-            "direction_norm_floor": 1e-30,
-            "checkpoint_search_history": 20,
-            "velocity_lower_bound_fraction": 0.25,
-            "forward_consistency_rtol": 1e-8,
-            "forward_consistency_atol": 1e-12,
-        },
-        # Adaptive noise: values are specified HERE, never supplied in modules.
-        "adaptive_inversion": {
-            "enabled": True,
-            "mode": "sequential",            # sequential / independent
-            "initial_model": "local",         # independent seed
-            "velocity_lower_bound_m_s": None,
-            "independent_lower_bound_fraction": 0.25,
-            "gate_enabled": True,
-            "gate_metric": "relative_l2",    # consistent with noise calibration
-            "signal_window_source": "global", # local / global
-            "signal_window_us": None,         # explicit bounds override source
-            "minimum_signal_samples": 3,
-            "minimum_signal_energy": 1e-30,
-            "noise_window_us": None,
-            "noise_end_us": 10.0,
-            "gate_noise_quantile": 0.99,
-            "gate_noise_factor": 1.25,
-            "gate_calibration_records": 200,
-            "gate_fallback_noise_multiplier": 2.0,
-            "gate_confirm_records": 2,
-            "gate_strong_factor": 2.0,
-            "first_max_iterations": 500,
-            "update_max_iterations": 500,
-            "noise_stop_factor": 1.5,
-            "plateau_noise_fraction": 0.1,
-            "block_accepted_updates": 20,
-            "patience_blocks": 3,
-            "update_block_accepted_updates": 10,
-            "update_patience_blocks": 1,
-            "update_plateau_noise_fraction": 1.0,
-            "probe_factors": [2.0, 0.5],
-            "plot_reused_records": False,
-            "plot_gate_updates": True,
-            "plot_gate_reused_records": False,
-            "require_verified_reference": True,
-            "output_subdirectory": "adaptive_noise",
-        },
-        # Global and local candidates each fit one amplitude scalar.
-        # gamma=0 gives relative squared L2 without an added spectral penalty;
-        # positive gamma adds gamma * D_f^2 to that objective.
-        "local_spectral_gamma": 0.0,
-        # All three global grids use the same complete J_gamma objective.
-        # Omit these keys to inherit the corresponding local settings.
-        "global_spectral_gamma": 0.0,
-        "global_objective_taper_fraction": 0.0,
-        "local_objective_taper_fraction": 0.0,
-        # D_f is computed for every local result.  The two spectral figures
-        # follow plot_save_interval to avoid generating one folder per record.
-        "local_spectral_diagnostics_enabled": True,
-        # The next waveform reuses the accepted material profiles, not the
-        # full space-time field.  Releasing it greatly lowers persistent RAM.
-        "local_retain_wavefield": False,
-        "num_waveform2process"      : None,     # int, equespatially waveforms to sample for processing. Of "None", process all
-        "maxtime2simulate"          : polarization['waveform_duration_us'],           # [mus]
-        "frequency_cutoff"          : polarization['frequency_cutoff_mhz'],            # [MHz] low pass onserved data and simulate up to this frequency
-        "minimum_SNR"               : 3,            # skip computation until time interval where signal should be is above SNR times surely-only-noise part 
-        "velocity_initial_list"     : polarization['velocity_values_cm_us'],  # [cm/mus] first guess of best velocity. There is a visual tool for it, if needed
-        "min_velocity2simulate"     : polarization['minimum_velocity_cm_us'],         # [cm/mus] if not passed, computed by assembly and gouge velocity range
-        "max_velocity2simulate"     : polarization['maximum_velocity_cm_us'],         # [cm/mus]
-        "damping_initial_list"      : polarization['damping_values_cm2_us'],
-        "plot_save_interval"        : 1,
-        "movie_save_interval"       : 15000,
-        "l2norm_plot"               : True,
-        # "outdir_path_l2norm"        : outdir_path_l2norm[0],
-        # "outdir_path_image"         : outdir_path_image[0],
-        "n_iterations"              : 80,
-
-        # densita', stimate
-        "steel_density_g_cm3": 7.85,
-        "side1_density_g_cm3": 7.85,
-        "central_density_g_cm3": 4.50, # e' in titanio, diocane
-        "side2_density_g_cm3": 7.85,
-    }
-
-    # SET MISFIT
-    params["misfit_duration_us"] = polarization["misfit_duration_us"]
-    
-    # Validate complete explicit configuration before processing data.
-    from lab_uw.adaptive_sequence import validate as validate_adaptive_config
-    from lab_uw.material_optimizer import settings as validate_material_config
-    validate_material_config(params)
-    validate_adaptive_config(params)
-
-    # Grafico delle differenze tra dati, dopo la GUI e prima di ogni inversione.
-    params['wave_difference_diagnostic'] = {
-        'enabled': True,
-        'only': False,  # True: salva grafico e termina; False: poi esegue la run normale
-        'window_us': None,  # None: finestra iniziale del misfit globale; oppure (inizio, fine)
-        'spectral_gamma': None,  # None: usa local_spectral_gamma
-        'taper_fraction': None,  # None: usa local_objective_taper_fraction
-        'noise_enabled': True,
-        'noise_window_us': None,
-        'noise_end_us': 10.0,
-    }
-
-    # MECHANICAL_SELECTION_VISUAL_CONFIG_V1
-    params["mechanical_selection_inspection"] = {
-        "enabled": True,
-        "only": False,  # True: salva le figure e termina prima dell'inversione
-        "script_path": None,  # None: visual_ispection_standard.py accanto a questo file
-        "window_us": None,  # None: stessa finestra iniziale dell'inversione
-        "save_pdf": False,
-        "processing_memory_mb": 32,
-        "processing_block_rows": 128,
-        "map_max_columns": 1600,
-        "map_max_rows": 1024,
-    }
-
-    params['mechanical_selection'] = mechanical_selection
-
-    # ORCHESTRATION_SAME_WAVE_RESTART_V2
-    params['local_restart'] = {
-        'enabled': False,  # True: altre iterazioni sulla stessa onda salvata
-        'pickle_path': None,  # None: pickle nella cartella di output attuale
-        'rec_n': None,  # None: ultimo risultato locale completato; oppure il record
-        'additional_iterations': 40,
-        'output_directory': None,  # None: local_continuations accanto al pickle sorgente
-        'reuse_last_step_limits': True,
-        'misfit_interval_us': None,  # solo per vecchi checkpoint senza finestra recuperabile
-    }
-
-    # # Scala adattata sui dati nel globale e nel locale; riattiva le inversioni.
-    # params["source_receiver_config"]["source_amplitude"] = source_amplitude
-    # params["global_spectral_gamma"] = 1.0
-    # params["local_spectral_gamma"] = 1.0
-    # params["run_local_inversion"] = True
-
-    # ADAPTIVE_NOISE_PRESELECTION_V1_CONFIG
-    # Usa le impostazioni adaptive_inversion gia' definite sopra.
-    params["adaptive_noise_preselection"] = {
-        "enabled": False,
-        "export_only": False,  # esporta onde e meccanica selezionate, poi termina
-    }
-
-    # Load the Source Time Function (HDF5)
-    stf_h5_path = (
-        (Path(polarization['stf_h5_path']).expanduser()
-        if polarization['stf_h5_path'] is not None else
-        dir_manager.paths.analysis_root(polarization['stf_machine'], polarization['stf_experiment'])
-        / f'source_time_functions{wave_type}' / 'stf.h5')
-    )
+    configuration = _load_experiment_cli()
+    wave_type = configuration["wave_type"]
+    polarization = configuration["polarization"]
+    params = configuration["params"]
+    stf_h5_path = configuration["stf_h5_path"]
 
     # read the STF saved under /stf/width250_volt70/cycle_000000/source_waveform
     # STEEL_REFERENCE_AMPLITUDE_V1
@@ -5441,15 +5177,14 @@ if __name__ == "__main__":
     # plt.show()
     # sys.exit()
 
-    # Load Mechanical Data
-    mech_folder = Path(dir_manager.base_dir) / f"experiments_{machine_name}" / experiment_name / data_type_mech
-    mech_data, sync_data, sync_peaks = MechanicalDataHandler.find_and_load(mech_folder, mech_file_name)
-
-
-    # Build a dictionary containing all the relevant assembly parameters
-    blocks_json = Path(dir_manager.base_dir) / "metadata" / "blocks_metadata.json"
-    side1_params, side2_params, central_params = BlockMetadataHandler.load_blocks_metadata(
-    blocks_json, ("guglielmi_side1","guglielmi_side2","central_block_titanium")
+    # Load mechanical data and assembly metadata.
+    mech_data, sync_data, sync_peaks = MechanicalDataHandler.find_and_load(
+        configuration["mechanical_directory"], configuration["mechanical_file"]
+    )
+    side1_params, side2_params, central_params = (
+        BlockMetadataHandler.load_blocks_metadata(
+            configuration["blocks_metadata"], configuration["blocks"]
+        )
     )
 
     assembly_dict = {
@@ -5468,16 +5203,13 @@ if __name__ == "__main__":
         wave_type=wave_type,
     )
     
-    # Make UW path list
-    infile_path_list_uw = sorted( dir_manager.make_infile_path_list(machine_name, experiment_name, data_type=data_type_uw))
-
-    # Process each UW file
-    for chosen_uw_file, infile_path in enumerate(infile_path_list_uw):
-        infile_name = infile_path.name.split(".")[0]
-
-        print(infile_name)
-        if selected_uw_basename is not None and infile_name != selected_uw_basename:
-            continue
+    # Index the full relevant folder before selecting files.
+    paths = DirectoryManager(configuration["base_directory"]).paths
+    infile_path_list_uw = paths.list_files(configuration["uw_directory"])
+    for chosen_uw_file, infile_path in select_uw_files(
+        infile_path_list_uw, configuration["uw_files"]
+    ):
+        print(infile_path.name.split(".")[0])
 
         mech_data_slice = mechdata_slice4uw_processing(mech_data,
                                                     sync_peaks, 
@@ -5511,32 +5243,13 @@ if __name__ == "__main__":
                     )
             )
 
-        # PROFILED_SOURCE_AMPLITUDE_V1
-        # La scala viene adattata sui dati per ogni modello globale/locale.
-        source_amplitude = polarization["source_amplitude"]
-        params["source_receiver_config"]["source_amplitude"] = source_amplitude
-
-        if not np.isfinite(source_amplitude) or source_amplitude <= 0.0:
-            raise ValueError("source_amplitude deve essere finita e positiva")
-
-
-
-        # Create output directories
-        outdir_path_l2norm = dir_manager.make_data_analysis_folders(
-            machine_name    = machine_name,
-            experiment_name = experiment_name,
-            data_types      = [outfolder_name]
-        )
-
-        outdir_path_image = dir_manager.make_data_analysis_folders(
-            machine_name    = machine_name,
-            experiment_name = experiment_name,
-            data_types      = [outfolder_name + "_images_and_movie"]
-        )
-
-        params["outdir_path_l2norm"] = outdir_path_l2norm[0]
-        params["outdir_path_image"]  = outdir_path_image[0]
-
+        # Keep the established result paths and checkpoint names.
+        results = configuration["outdir_path_l2norm"]
+        images = configuration["outdir_path_image"]
+        results.mkdir(parents=True, exist_ok=True)
+        images.mkdir(parents=True, exist_ok=True)
+        params["outdir_path_l2norm"] = results
+        params["outdir_path_image"] = images
 
         if not params["diagnostic_plot_only"]:
             process_uw_file(
@@ -5546,104 +5259,9 @@ if __name__ == "__main__":
                 stf_handler=stf_handler,
                 params=params,
                 assembly_dict=assembly_dict,
+                configuration={
+                    **configuration,
+                    "input_file": infile_path,
+                    "sync_index": chosen_uw_file,
+                },
             )
-            continue
-
-
-## altre configurazioni che al momento fanno solo casino nel ricordami che sto facendo
-
-            # # The earlier kinematic diagnostics remain available, but are silent
-            # # during the common-material impedance search below.  Thus c1=c2,
-            # # rho1=rho2 and the two measured gouge thicknesses remain fixed.
-            # "velocity_contrast_search_enabled": False,
-            # "velocity_contrast_points_per_wavelength": 8,
-            # "velocity_contrast_log_values": np.linspace(-0.10, 0.10, 11),
-            # "velocity_contrast_plot_all": False,
-            # "gouge_thickness_search_enabled": False,
-            # "gouge_thickness_points_per_wavelength": 8,
-            # "gouge_thickness_offset_mm_values": np.linspace(-0.2, 0.2, 40),
-            # "gouge_thickness_plot_all": False,
-            # "gouge_thickness_tie_relative_tolerance": 1.0e-6,
-            # "joint_kinematic_search_enabled": False,
-            # "joint_kinematic_points_per_wavelength": 8,
-            # # If omitted, the joint search reuses the two arrays above.
-            # # "joint_kinematic_log_values": np.linspace(-0.10, 0.10, 11),
-            # # "joint_kinematic_offset_mm_values": np.linspace(-0.05, 0.05, 11),
-            # "joint_kinematic_plot_all": False,
-            # # Legacy one-dimensional density-only diagnostic (kept available).
-            # "density_search_enabled": False,
-            # "density_search_points_per_wavelength": 8,
-            # "steel_density_g_cm3": 7.8,
-            # "gouge_density_values_g_cm3": np.linspace(1.4, 2.5, 23),
-            # "density_search_plot_all": False,
-            # # Joint material workflow:
-            # # 1) the historical rho-normalised homogeneous c/damping grid above is
-            # #    retained as a baseline;
-            # # 2) coarse physical-impedance grid at 4 PPW;
-            # # 3) J_gamma and D_f are stored separately, and only J_gamma selects
-            # #    the model at this stage (with the configured global gamma).
-            # # Additional elastic c/rho grid, with nu fixed to zero everywhere.
-            # # Reuses the impedance velocity/density arrays and PPW below.
-            # # With both searches enabled, save their comparison and continue
-            # # locally from the KV model. For elastic-only global runs, also set
-            # # impedance_material_search_enabled=False and run_local_inversion=False.
-            # "elastic_material_search_enabled": False,
-            # # Bank-only global search: exact 5 x 10 x 4 material grid, no new FEM.
-            # # Extract all original matrix archives into this directory, or set
-            # # LAB_UW_TEETH_BANK to an absolute matrices/ path before launching.
-            # "teeth_bank_enabled": False,
-            # "teeth_bank": {
-            #     "directory": os.environ.get("LAB_UW_TEETH_BANK", str(
-            #         Path(__file__).resolve().parents[1] / "teeth_parameter_sweep" / "matrices")),
-            #     "frequency_interpolation": "linear",
-            #     "fft_padding_factor": 8,
-            #     "periodic_tail_factor": 1e-4,
-            #     "time_oversampling": 1,
-            #     "lateral_offsets_mm": [0., 0., 0., 0.],
-            #     "use_bank_metal_properties": True,
-            # },
-            # # Continuous material operator. Velocity is cS for _s, cP for _p.
-            # # Poisson and the FD-unit bulk damping are distinct parameters.
-            # "teeth_continuous_enabled": False,
-            # "teeth_continuous": {
-            #     "model_directory": os.environ.get("LAB_UW_TEETH_CONTINUOUS"),
-            #     "backend": "reduced",
-            #     "density_values_g_cm3": np.linspace(1.5, 3.0, 5),
-            #     "velocity_values_cm_us": (np.linspace(0.1100, 0.1600, 11) if wave_type=="_s"
-            #                             else np.linspace(0.2000, 0.2800, 11)),
-            #     "poisson_values": [0.15, 0.20, 0.30],
-            #     "bulk_damping_values_cm2_us": np.linspace(0.0000, 0.0009, 10),
-            #     "bulk_damping_law": "constant_poisson_kelvin_voigt",
-            #     "frequency_evaluation": "cubic",
-            #     "frequency_step_mhz": 0.025,
-            #     "fft_padding_factor": 8,
-            #     "periodic_tail_factor": 1e-4,
-            #     "time_oversampling": 1,
-            #     "lateral_offsets_mm": [0., 0., 0., 0.],
-            #     "use_bank_metal_properties": True,
-            #     "workers": 5,
-            #     "blas_threads": 1,
-            #     "cache_materials": 1,
-            #     "full_refinement_top_k": 3,
-            #     "plot_all_candidates": False,
-            # },
-
-
-        # # SOURCE_GAIN_SCAN_V1_CONFIG
-        # # Diagnostica separata: ogni mappa mantiene a fisso.
-        # params["source_gain_scan"] = {
-        #     "enabled": True,
-        #     "record_numbers": [None],  # None: prima onda selezionata
-        #     "gain_values": np.unique(np.r_[np.geomspace(0.1, 20.0, 41), 1.0]),
-        #     "velocity_points": 10,
-        #     "damping_points": 10,
-        #     "density_values_g_cm3": np.linspace(1.8, 2.9, 12),  # identica per P e S
-        #     "window_us": None,  # stessa finestra automatica del globale
-        #     "plot_maps": True,
-        #     "export_only": False,  # True: esporta solo il piccolo NPZ da eseguire altrove
-        #     # PPW eredita impedance_points_per_wavelength; griglia FD invariata.
-        # }
-        # # Facoltativo: percorso della sorgente calibrata attraverso l'ambiente.
-        # _scan_source = os.environ.get("LAB_UW_CALIBRATED_SOURCE_" + wave_type.strip("_").upper())
-        # if _scan_source:
-        #     polarization["calibrated_source_path"] = _scan_source

@@ -608,6 +608,11 @@ def export_context(namespace, context, selected, metadata, args):
                       preprocessing_validation=('exact checkpoint trace/time checks where available; '
                                                 'otherwise requires the original main preprocessing; length and UW cadence checked'),
                       note='Window L2 is recomputed for the requested display window; it may differ from the saved inversion objective.')
+    if configuration := namespace.get("configuration"):
+        provenance.update(
+            control_file=str(configuration["control_file"]),
+            resolved_control_sha256=configuration["control_document_sha256"],
+        )
     if checked_observed < len(selected) or checked_time < len(selected):
         print('Nota: non tutti i checkpoint contengono dato e asse acustico. '
               'Usare il principale con il preprocessing originale; i controlli disponibili sono registrati.', flush=True)
@@ -625,7 +630,7 @@ def export_context(namespace, context, selected, metadata, args):
     raise ExportCompleted
 
 
-def prepare_main(source, *, wave_type, basename):
+def prepare_main(source, *, wave_type, basename, config=None):
     tree = ast.parse(source)
     functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == 'process_uw_file']
     if len(functions) != 1 or isinstance(functions[0], ast.AsyncFunctionDef):
@@ -636,6 +641,22 @@ def prepare_main(source, *, wave_type, basename):
               ("__name__ == '__main__'", "'__main__' == __name__")]
     if len(blocks) != 1:
         raise ValueError('Blocco principale non riconosciuto; nessuna esecuzione.')
+    for node in blocks[0].body:
+        if (
+            isinstance(node, ast.Assign)
+            and ast.unparse(node.value) == '_load_experiment_cli()'
+        ):
+            node.value = ast.parse(
+                '_map_load_configuration()', mode='eval'
+            ).body
+            blocks[0].body[:0] = ast.parse(
+                '_map_disable_modeler(UltrasonicModeler)'
+            ).body
+            return ast.fix_missing_locations(tree)
+    if config is not None:
+        raise ValueError('--config richiede un principale con control file.')
+
+    # Keep support for historical scripts with embedded settings.
     changes, body = set(), []
     for node in blocks[0].body:
         names = [n.id for n in node.targets if isinstance(n, ast.Name)] if isinstance(node, ast.Assign) else []
@@ -725,6 +746,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--main', type=Path, default=Path('local_optimization_FWI_velocity_1D.py'),
                         help='principale con lo stesso preprocessing della run, usato solo con --results')
+    parser.add_argument(
+        '--config', type=Path,
+        help='control file originale della run, usato con --results',
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--results', type=Path, help='.pkl completo con tracce sintetiche nei checkpoint')
     source.add_argument('--input-npz', type=Path, help='ridisegna un tracce_per_confronto.npz gia esportato')
@@ -759,6 +784,8 @@ def main(argv=None):
     if args.output:
         args.output = args.output.expanduser().resolve()
     if args.input_npz:
+        if args.config is not None:
+            parser.error('--config richiede --results')
         if args.clock != 'saved':
             parser.error('--clock sync-affine richiede i dati originali, non un NPZ gia esportato')
         from_npz(args.input_npz.expanduser().resolve(), args)
@@ -774,12 +801,32 @@ def main(argv=None):
     args.wave_label = wave
     sys.path.insert(0, str(args.main.parent))
     selected, metadata, _ = read_traces(args.results)
-    tree = prepare_main(args.main.read_text(encoding='utf-8'), wave_type='_'+wave.lower(), basename=args.basename)
+    wave_type = '_' + wave.lower()
+    tree = prepare_main(
+        args.main.read_text(encoding='utf-8'),
+        wave_type=wave_type, basename=args.basename, config=args.config,
+    )
     restorers = []
+
+    def load_configuration():
+        from lab_uw.configuration.experiment import (
+            DEFAULT_CONTROL_RELATIVE_PATH,
+            read_control_file,
+            resolve_experiment,
+        )
+
+        path = args.config or args.main.parent / DEFAULT_CONTROL_RELATIVE_PATH
+        document = read_control_file(path)
+        document['experiment']['wave_type'] = wave_type
+        document['experiment']['uw_files'] = [args.basename]
+        document['diagnostics']['diagnostic_plot_only'] = False
+        return resolve_experiment(document, control_path=path)
+
     def guarded_modeler(modeler_class):
         restorers.append(disable_modeler(modeler_class))
     namespace = {'__name__': '__main__', '__file__': str(args.main), '__package__': None,
                  '_map_export_context': lambda ns, ctx: export_context(ns, ctx, selected, metadata, args),
+                 '_map_load_configuration': load_configuration,
                  '_map_disable_modeler': guarded_modeler}
     try:
         exec(compile(tree, str(args.main), 'exec'), namespace)

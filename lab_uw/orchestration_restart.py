@@ -9,6 +9,9 @@ import pickle
 import numpy as np
 
 
+DEFAULT_ADDITIONAL_ITERATIONS = 200
+
+
 def enrich_local_checkpoint(state, simulation):
     """Add O(nx+nt) runtime data; the existing continuation fields are unchanged."""
     runtime = {
@@ -179,7 +182,8 @@ def _limits(saved, simulation, params, settings):
 
 
 def continue_saved_waveform(functions, *, paired, observed_waveform_data,
-                            waveform_metadata, stf_handler, params, base_assembly, infile_path):
+                            waveform_metadata, stf_handler, params,
+                            base_assembly, infile_path, configuration=None):
     """Run one new local batch and write a separate global+local checkpoint stream."""
     settings = params["local_restart"]
     default_pickle = Path(params["outdir_path_l2norm"]) / (Path(infile_path).name.split(".")[0] + ".pkl")
@@ -250,7 +254,9 @@ def continue_saved_waveform(functions, *, paired, observed_waveform_data,
                          "Controlla finestra di misfit, STF e impostazioni originali; nessuna iterazione avviata.")
     simulation.synthetic_waveform = starting_trace
     simulation.misfit = initial_J
-    additional = settings.get("additional_iterations", 200)
+    additional = settings.get(
+        "additional_iterations", DEFAULT_ADDITIONAL_ITERATIONS
+    )
     if isinstance(additional, bool) or int(additional) != additional or int(additional) < 1:
         raise ValueError("additional_iterations deve essere un intero positivo.")
     limits = _limits(saved, simulation, params, settings)
@@ -264,6 +270,10 @@ def continue_saved_waveform(functions, *, paired, observed_waveform_data,
         batch += 1
     output = output / f"batch_{batch:03d}"
     output.mkdir(parents=True)
+    if configuration is not None:
+        from .configuration.experiment import save_effective_configuration
+
+        save_effective_configuration(output, configuration, params)
     strategy = str(params.get("local_update_strategy", saved.get("local_update_strategy", "joint")))
     print(f"Continuazione rec_n={saved['rec_n']}: J iniziale verificato={initial_J:.9g}; "
           f"{int(additional)} iterazioni aggiuntive dopo {offset}, strategia={strategy}.", flush=True)

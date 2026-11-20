@@ -101,8 +101,6 @@ def prepare_params(params):
     result=dict(params)
     directory=settings(params)['output_subdirectory']
     if directory:
-        if Path(directory).is_absolute() or len(Path(directory).parts)!=1 or directory in ('.','..'):
-            raise ValueError('output_subdirectory must be one relative folder name or None.')
         for key in ('outdir_path_l2norm','outdir_path_image'):
             result[key]=Path(params[key])/directory
             result[key].mkdir(parents=True,exist_ok=True)
@@ -116,6 +114,15 @@ def prepare_params(params):
 def validate(params):
     s=settings(params)
     if not s['enabled']:return
+    directory = s["output_subdirectory"]
+    if directory and (
+        Path(directory).is_absolute() or len(Path(directory).parts) != 1
+        or directory in (".", "..")
+    ):
+        raise ValueError(
+            "adaptive_inversion.output_subdirectory must be one relative "
+            "folder name or None."
+        )
     if s['gate_metric'] != 'relative_l2':
         raise ValueError('gate_metric must be relative_l2 to match noise threshold')
     if s['signal_window_source'] not in ('local','global'):

@@ -475,9 +475,15 @@ def _execute(functions,*,global_row,last,anchor,next_position,truncate_to,result
                 _check_job(row,manifest,position,seed_kind=manifest['initial_model_kind'],seed_hash=manifest['seed_hash'])
                 if row['adaptive_independent']['status']=='complete':continue
             specs.append({'lane_id':position,'positions':[position],'continuation_state':None})
-        print(f'Independent adaptive inversion: seed={s["initial_model"]}, selected={sum(e["selected"] for e in manifest["plan"].values())}, '
-              f'jobs this pass={len(specs)}, requested workers={params["local_inversion_workers"]}, '
-              f'fixed lower bound={lower*1e4 if "lower" in locals() else manifest["velocity_lower_bound_cm_us"]*1e4:.6g} m/s.',flush=True)
+        plan = manifest["plan"]
+        selected = sum(entry["selected"] for entry in plan.values())
+        lower_m_s = manifest["velocity_lower_bound_cm_us"] * 1e4
+        print(
+            f'Independent adaptive inversion: seed={s["initial_model"]}, '
+            f'selected={selected}, jobs this pass={len(specs)}, '
+            f'requested workers={params.get("local_inversion_workers")}, '
+            f'fixed lower bound={lower_m_s:.6g} m/s.', flush=True,
+        )
         if specs:
             for _,row in functions['_run_parallel_local_inversions'](paired_rows=paired_rows,
                     remaining_positions=[s['positions'][0] for s in specs],observed_waveform_data=observed_waveform_data,

@@ -17,6 +17,21 @@ from lab_uw.data_io.writers.hdf5_writer import write_hdf5, write_stf_hdf5
 logger = logging.getLogger(__name__)
 
 
+def validate_filter_cutoffs(
+    lower, upper, *, nyquist=None, lower_name="freqmin", upper_name="freqmax",
+):
+    """Validate cutoffs against each other and, when known, Nyquist."""
+    for value, name in ((lower, lower_name), (upper, upper_name)):
+        if value is None:
+            continue
+        if value <= 0:
+            raise ValueError(f"{name} must be > 0.")
+        if nyquist is not None and value >= nyquist:
+            raise ValueError(f"{name} must be < Nyquist ({nyquist:.6g} MHz).")
+    if lower is not None and upper is not None and lower >= upper:
+        raise ValueError(f"{lower_name} must be smaller than {upper_name}.")
+
+
 class MultiChannelUltrasonicDataHandler:
     """Channel-indexed handlers belonging to one recorded acquisition."""
 
@@ -283,21 +298,11 @@ class UltrasonicDataHandler:
 
         if freqmin is not None:
             freqmin = float(freqmin)
-            if freqmin <= 0:
-                raise ValueError("freqmin must be > 0.")
-            if freqmin >= nyq_mhz:
-                raise ValueError(f"freqmin must be < Nyquist ({nyq_mhz:.6g} MHz).")
-
         if freqmax is not None:
             freqmax = float(freqmax)
-            if freqmax <= 0:
-                raise ValueError("freqmax must be > 0.")
-            if freqmax >= nyq_mhz:
-                raise ValueError(f"freqmax must be < Nyquist ({nyq_mhz:.6g} MHz).")
+        validate_filter_cutoffs(freqmin, freqmax, nyquist=nyq_mhz)
 
         if freqmin is not None and freqmax is not None:
-            if freqmin >= freqmax:
-                raise ValueError("freqmin must be smaller than freqmax.")
             Wn = [freqmin, freqmax]
             btype = "bandpass"
         elif freqmin is not None:
