@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from lab_uw.spectral_diagnostics import compare_spectral_shapes
+from lab_uw.processing.spectra import compare_spectral_shapes
 
 
 class SpectralDiagnosticsTests(unittest.TestCase):
@@ -40,3 +40,39 @@ class SpectralDiagnosticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_direct_spectral_comparisons_share_one_recorded_transform(monkeypatch):
+    from lab_uw.processing import spectra
+
+    actual_transform = np.fft.rfft
+    calls = []
+
+    def record_transform(*args, **kwargs):
+        calls.append(args[0])
+        return actual_transform(*args, **kwargs)
+
+    time = np.linspace(0.0, 4.0, 81)
+    stf = np.sin(2 * np.pi * time)
+    observed = 0.7 * np.sin(3 * np.pi * time)
+    simulated = np.cos(2 * np.pi * time)
+    band = dict(frequency_min_mhz=0.5, frequency_max_mhz=4.0)
+    expected = [
+        compare_spectral_shapes(time, stf, time, observed, **band),
+        compare_spectral_shapes(time, observed, time, simulated, **band),
+    ]
+    monkeypatch.setattr(np.fft, "rfft", record_transform)
+    comparisons = spectra.compare_arrival_spectra(
+        time, stf, time, observed, simulated, **band
+    )
+    assert len(calls) == 3
+    for actual, original in zip(comparisons, expected, strict=True):
+        assert actual.shape_distance == original.shape_distance
+        np.testing.assert_array_equal(
+            actual.normalized_first_amplitude,
+            original.normalized_first_amplitude,
+        )
+        np.testing.assert_array_equal(
+            actual.normalized_second_amplitude,
+            original.normalized_second_amplitude,
+        )

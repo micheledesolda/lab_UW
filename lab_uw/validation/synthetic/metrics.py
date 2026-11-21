@@ -8,7 +8,7 @@ import numpy as np
 from scipy.integrate import trapezoid
 
 from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.spectral_diagnostics import compare_spectral_shapes
+from lab_uw.processing.spectra import compare_spectral_shapes
 
 
 def relative_scalar_error(recovered: float, truth: float, eps: float = 1.0e-15) -> float:

@@ -14,22 +14,9 @@ from lab_uw.data_io.readers.tsv_reader import read_tsv
 from lab_uw.data_io.readers.hdf5_reader import read_hdf5, read_stf_hdf5
 from lab_uw.data_io.writers.hdf5_writer import write_hdf5, write_stf_hdf5
 
+from lab_uw.processing.filters import butterworth_sos, validate_filter_cutoffs
+
 logger = logging.getLogger(__name__)
-
-
-def validate_filter_cutoffs(
-    lower, upper, *, nyquist=None, lower_name="freqmin", upper_name="freqmax",
-):
-    """Validate cutoffs against each other and, when known, Nyquist."""
-    for value, name in ((lower, lower_name), (upper, upper_name)):
-        if value is None:
-            continue
-        if value <= 0:
-            raise ValueError(f"{name} must be > 0.")
-        if nyquist is not None and value >= nyquist:
-            raise ValueError(f"{name} must be < Nyquist ({nyquist:.6g} MHz).")
-    if lower is not None and upper is not None and lower >= upper:
-        raise ValueError(f"{lower_name} must be smaller than {upper_name}.")
 
 
 class MultiChannelUltrasonicDataHandler:
@@ -302,17 +289,7 @@ class UltrasonicDataHandler:
             freqmax = float(freqmax)
         validate_filter_cutoffs(freqmin, freqmax, nyquist=nyq_mhz)
 
-        if freqmin is not None and freqmax is not None:
-            Wn = [freqmin, freqmax]
-            btype = "bandpass"
-        elif freqmin is not None:
-            Wn = freqmin
-            btype = "highpass"
-        else:
-            Wn = freqmax
-            btype = "lowpass"
-
-        from scipy.signal import butter, sosfiltfilt
+        from scipy.signal import sosfiltfilt
 
         y = np.asarray(self.frame.waveform_data)
         input_was_1d = (y.ndim == 1)
@@ -321,7 +298,7 @@ class UltrasonicDataHandler:
         elif y.ndim != 2:
             raise ValueError(f"waveform_data must be 1D or 2D; got shape {y.shape}.")
 
-        sos = butter(order, Wn, btype=btype, fs=fs_mhz, output="sos")
+        sos, btype = butterworth_sos(order, freqmin, freqmax, fs_mhz)
         y_filt = sosfiltfilt(sos, y, axis=-1)
 
         self.frame.waveform_data = y_filt[0] if input_was_1d else y_filt

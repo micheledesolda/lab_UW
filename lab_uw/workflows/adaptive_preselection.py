@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
 from lab_uw.execution import selection
-from lab_uw.inversion_windows import initial_gate_window
+from lab_uw.processing.windows import initial_gate_window
 
 
 def _plain(value):
@@ -170,7 +170,6 @@ def select_and_export(
         initial, origin = initial_gate_window(
             valid_rows[anchor:],
             time,
-            stf_handler,
             params,
             assembly_dict,
             {},
@@ -210,6 +209,8 @@ def select_and_export(
         direct_window_padding_us=params.get("direct_window_padding_us"),
         velocity_initial_list=params.get("velocity_initial_list"),
     )
+    if s["signal_window_us"] is None:
+        inputs["misfit_duration_us"] = params["misfit_duration_us"]
     digest = hashlib.sha256(
         json.dumps(_plain(inputs), sort_keys=True, allow_nan=False).encode()
     )

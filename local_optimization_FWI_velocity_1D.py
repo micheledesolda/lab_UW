@@ -29,8 +29,9 @@ from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, 
 from lab_uw.directory_manager import DirectoryManager
 from lab_uw.forward_modeling import UltrasonicModeler
 from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.inversion_windows import (
+from lab_uw.processing.windows import (  # noqa: E402
     direct_misfit_interval,
+    global_direct_window,
     sample_interval_mask,
 )
 from lab_uw.inversion.candidates import (  # noqa: E402
@@ -1726,12 +1727,7 @@ def _rebuild_simulation_from_saved_row(
         dtype=float,
     )
     observed_waveform = observed_waveform_data[int(paired_row.uw_idx)]
-    stf_time = np.asarray(
-        stf_handler.metadata["time_ax_waveform"],
-        dtype=float,
-    )
-
-    stf_duration = float(params["misfit_duration_us"])
+    packet_duration_us = float(params["misfit_duration_us"])
     arrival_time = compute_dds_travel_time(
         assembly,
         assembly["gouge_velocity_1"],
@@ -1741,7 +1737,7 @@ def _rebuild_simulation_from_saved_row(
         observed_time,
         arrival_min_us=arrival_time,
         arrival_max_us=arrival_time,
-        stf_duration_us=stf_duration,
+        stf_duration_us=packet_duration_us,
         padding_us=params["direct_window_padding_us"],
     )
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(
@@ -2252,7 +2248,6 @@ def process_uw_file(
         paired=paired,
         observed_waveform_data=observed_waveform_data,
         waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
         params=params,
         assembly_dict=assembly_dict,
         infile_path=infile_path,
@@ -2261,11 +2256,14 @@ def process_uw_file(
     ):
         return
     # SUCCESSIVE_WAVES_PREINVERSION_V1
-    from lab_uw.wave_difference_preinversion import compare_selected
-    if compare_selected(globals(), paired=paired,
-                        observed_waveform_data=observed_waveform_data,
-                        waveform_metadata=waveform_metadata, stf_handler=stf_handler,
-                        params=params, assembly_dict=assembly_dict, infile_path=infile_path):
+    from lab_uw.workflows.acquisition_differences import compare_selected
+    if compare_selected(
+        paired=paired, observed_waveform_data=observed_waveform_data,
+        waveform_metadata=waveform_metadata, params=params,
+        assembly_dict=assembly_dict, infile_path=infile_path,
+        update_assembly=update_assembly_dict_with_mech_data,
+        predict_windows=predict_event_windows,
+    ):
         return
 
     paired_rows = list(paired.itertuples(index=False))
@@ -4304,28 +4302,10 @@ def global_search_homogeneus(
         print(f"SNR {waveform_snr:.2f} < {minimum_SNR}. Skipping rec n: {rec_n}, Normal Stress: {normal_stress:.2f}, Shear Stress: {shear_stress:.2f}.")
         return {"simulation_handler": None}
 
-    # Compute windows
-    windows = predict_event_windows(
-        assembly_dict,
-        params["velocity_initial_list"],
-        wave_type=assembly_dict["wave_type"],
-    )
-    # plot_with_windows(observed_time, observed_waveform, windows, title=f"rec_n={assembly_dict['rec_n']} predicted events")
-    # print(windows)
-
-    # Generate velocity array
     gouge_velocity_list = params["velocity_initial_list"]
-    gouge_damping_list  = params["damping_initial_list"]
-
-    # Misfit_interval is choosen according to STF len
-    stf_time = stf_handler.metadata["time_ax_waveform"]
-    stf_duration = float(params["misfit_duration_us"])
-    misfit_interval = direct_misfit_interval(
-        observed_time,
-        arrival_min_us=windows["direct"][0],
-        arrival_max_us=windows["direct"][1],
-        stf_duration_us=stf_duration,
-        padding_us=params["direct_window_padding_us"],
+    gouge_damping_list = params["damping_initial_list"]
+    misfit_interval = global_direct_window(
+        observed_time, assembly_dict, params, predict_event_windows
     )
 
     # Determine if we save plots and/or movies
@@ -4817,7 +4797,7 @@ def local_refine_waveform(
         movie_output_path = outdir_path_image / f"{outfile_name}.mp4"
     else: movie_output_path = None
 
-    from lab_uw.inversion_windows import local_direct_window
+    from lab_uw.processing.windows import local_direct_window
     misfit_interval, stf_duration = local_direct_window(
         simulation.observed_time, assembly_dict, stf_handler, params,
         compute_dds_travel_time,

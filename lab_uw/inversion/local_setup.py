@@ -7,13 +7,12 @@ from copy import deepcopy
 import numpy as np
 
 from lab_uw.execution.selection import (
-    _indices_to_mask,
     _levels,
     enabled,
     settings,
 )
 from lab_uw.inversion.parameters import settings as optimizer_settings
-from lab_uw.inversion_windows import noise_window
+from lab_uw.processing.windows import noise_window, sample_interval_mask
 
 
 def configure_local_optimizer(simulation, params):
@@ -49,8 +48,8 @@ def configure_local_optimizer(simulation, params):
     # solver.
     # Never override simulation.misfit_interval computed by
     # local_refine_waveform.
-    signal = _indices_to_mask(
-        simulation.observed_time, simulation.misfit_interval
+    signal = sample_interval_mask(
+        simulation.misfit_interval, len(simulation.observed_time)
     )
     if hasattr(simulation, "adaptive_noise_mask"):
         noise = simulation.adaptive_noise_mask

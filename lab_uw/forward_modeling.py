@@ -34,7 +34,7 @@ from lab_uw.fd1d import (
     receiver_adjoint,
     sample_receiver,
 )
-from lab_uw.inversion_windows import sample_interval_mask
+from lab_uw.processing.windows import sample_interval_mask
 from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.modeling.legacy_adjoint import (
@@ -49,10 +49,8 @@ from lab_uw.modeling.legacy_adjoint import (
     compute_discrete_gradients_velocity_damping
     as compute_discrete_gradients_velocity_damping,
 )
-from lab_uw.spectral_diagnostics import (
-    compare_spectral_shapes,
-    plot_spectral_comparison,
-)
+from lab_uw.processing.spectra import compare_arrival_spectra
+from lab_uw.visualization.data import plot_spectral_comparison
 
 from lab_uw.visualization import inversion as inversion_plots
 
@@ -621,21 +619,10 @@ class UltrasonicModeler:
                 "the requested spectral band is empty after the Nyquist limit"
             )
 
-        stf_vs_recorded = compare_spectral_shapes(
-            stf_time,
-            stf_waveform,
-            direct_time,
-            recorded_direct,
-            frequency_min_mhz=minimum,
-            frequency_max_mhz=maximum,
-        )
-        recorded_vs_simulated = compare_spectral_shapes(
-            direct_time,
-            recorded_direct,
-            direct_time,
+        stf_vs_recorded, recorded_vs_simulated = compare_arrival_spectra(
+            stf_time, stf_waveform, direct_time, recorded_direct,
             simulated_direct,
-            frequency_min_mhz=minimum,
-            frequency_max_mhz=maximum,
+            frequency_min_mhz=minimum, frequency_max_mhz=maximum,
         )
 
         if output_directory is not None:

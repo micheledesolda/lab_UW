@@ -106,13 +106,13 @@ R020 ha introdotto la facciata di `lab_uw.plotting`. R021 la elimina e mantiene 
 
 `_bounded_map`, estremi delle celle e aggregazione sono supporti di rendering. L’overview R021 riusa `_bounded_map`; elaborazione e grafica condividono il rilascio memmap. Il picking restituisce una selezione e la persistenza dei pick appartiene al workflow/I/O.
 
-I grafici autonomi rimasti in spectral_diagnostics, wave_difference_preinversion, density_inversion, source_gain_scan, material_search_maps e nel principale sono residui da migrare per famiglia. La loro estrazione completa segue il primo intervento su Plotter.
+I grafici della diagnostica spettrale e del confronto tra acquisizioni sono in `visualization/data.py` da R024. Restano i prodotti autonomi di `source_gain_scan` e del driver, da valutare nelle rispettive aree.
 
 ## 6. Esecuzione adattiva dopo R022
 
 | Responsabilità | Proprietario |
 |---|---|
-| Finestre di segnale, rumore e arrivo | `inversion_windows.py` |
+| Finestre di segnale, rumore e arrivo | `processing/windows.py` |
 | Gate, conferma, identità del record e piano congelato | `execution/selection.py` |
 | Continuazione cronologica dal modello accettato | `execution/sequential.py` |
 | Seme comune, job per acquisizione e pubblicazione cronologica | `execution/independent.py` |
@@ -200,7 +200,7 @@ Conserva calibrazioni e relativo aggiunto legacy, densità opzionale, confronto 
 - visualization riceve dati o quantità già definite; workflows compone le fasi. Evita nuovi contenitori utils, registri dinamici o import wildcard.
 - Import espliciti, nomi chiari, codice disteso, una definizione effettiva per funzione. Documenta unità, shape, mutazioni e risultati dei confini modificati.
 - Conserva Poetry, pytest e gli strumenti configurati. La policy attuale usa pycodestyle 2.11.1, setup.cfg con 79 colonne per codice e 72 per documentazione, e tools/check_changed_style.py. Per file nuovi applica il controllo completo; per file esistenti distingui righe modificate e problemi preesistenti.
-- Nel principale sono motivate due eccezioni E402: import di typing e inversion_windows dopo la configurazione dell’ambiente. Mantieni la sequenza di inizializzazione; le eccezioni non si estendono ai moduli estratti.
+- Nel principale sono motivate due eccezioni E402: import di typing e processing.windows dopo la configurazione dell’ambiente. Mantieni la sequenza di inizializzazione; le eccezioni non si estendono ai moduli estratti.
 - Mantieni i nomi canonici e una sola implementazione; niente copie updated/patched/vN. Il nome storico dello script sorgente/ricevitore non autorizza a crearne un’altra copia.
 
 L’audit rileva quattro componenti cicliche di import, inclusi import locali: materiali/ottimizzatore/densità; adaptive/configuration/restart; teeth_bank/teeth_bulk; modeler/teeth_bank_search/teeth_continuous. Sono accoppiamenti da sciogliere, non prova di errore immediato. I 47 accessi letterali a functions, con 19 nomi distinti, e i 12 usi di globals richiedono migrazione dei consumatori effettivi.
@@ -340,3 +340,32 @@ Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profil
 - **Verifiche rieseguite in revisione.** Su fixture piccole coincidono quattro configurazioni locali e sei ricerche DDS con forward effettivo. La revisione ha confrontato anche passi rifiutati, un trial instabile, il recupero con direzioni alternative e la conservazione del modello accettato. Con `save_plot=False` la base ha prodotto otto PNG e il candidato zero, a risultati numerici identici.
 - **Evidenze consultate.** Log dei 107 test mirati con Poetry e Agg e del replay dei 34 prodotti con sostituto del forward globale. Queste prove non sono state ripetute alla chiusura.
 - **Limiti.** I backend dentini sono stati verificati tramite import e mappe. Restano fuori il confronto numerico del loro forward, le campagne complete di ricerca e le run di laboratorio. Evidenze e delta in `/tmp/r023`. Restano **18 dei 35 moduli originari** nella radice (27 a inizio R023).
+
+## 21. Moduli originari residui e interventi R024–R028
+
+Censimento dopo R023 sulla base `ea61b638bcee55085a08a328c8ca96c1dc550e1a`
+del branch `refactor/continuous-development`. In radice restavano 18
+moduli dei 35 originari. I cinque `teeth_*` restano fuori dagli interventi
+seguenti, salvo migrazione di import quando necessaria.
+
+| Area | Moduli originari | Confine e sedi da riusare |
+| --- | --- | --- |
+| R024, chiuso | `signal_processing`, `inversion_windows`, `wave_difference_preinversion`, `spectral_diagnostics` | Filtri, finestre e spettri in `processing`, confronto in `inversion/objective.py`, figure in `visualization/data.py` e composizione in `workflows`. |
+| R025, previsto | `simulation_setup`, `forward_modeling`, `fd1d` | Griglia, operatori e kernel già divisi tra radice e `modeling`. Riutilizzare geometria, diretto e aggiunto esistenti. Verificare le API di simulazione usate tanto dal driver quanto dagli ingressi di calibrazione e dai dentini. |
+| R026, previsto | `source_amplitude`, `source_gain_scan` | Separare I/O e provenienza STF dal profilo dei guadagni. Riutilizzare `validation/reference`, obiettivo e grafici. Le regole di scala raggiungono forward, gate e checkpoint. |
+| R027, previsto | `orchestration_selection`, `orchestration_restart` | Confini tra validazione pura, scelta meccanica con picking, associazione temporale e ripristino. Riutilizzare `execution/selection.py` e i proprietari I/O e visualizzazione prima di estrarre altro. |
+| R028, previsto | `directory_manager`, `utils` | Percorsi e naming usati dagli ingressi autonomi e dal driver. Distribuire SNR, picking, I/O e helper numerici ai proprietari effettivi. Evitare un secondo contenitore di utilità. |
+
+### R024 — Segnali, finestre e diagnostica
+
+- **Stato e perimetro.** Revisione conclusiva superata. R024 chiuso con il candidato approvato. La personalizzazione preesistente di `output` in `dds.json` resta nel checkout, fuori dal commit. Configurazione dell’ispezione autonoma e backend dentini invariati.
+- **Contratti.** Il filtro Butterworth è condiviso con il calcolo della sua risposta. L’ispezione autonoma filtra la traccia intera prima del ritaglio. Diagnostica e ispezione DDS continuano a ricevere il dato già preprocessato. Lo spettro diagnostico resta distinto dall’obiettivo. Il forward riusa una sola FFT dell’osservato per i due confronti spettrali.
+- **Correzione funzionale.** La finestra automatica di confronto, preselezione e ispezione DDS usa `misfit_duration_us`, come quella globale, anche quando si accorcia la STF. Restano le finestre esplicite e la durata locale separata, compreso il valore esplicito `"stf"` già supportato. I checkpoint con preselezione automatica antecedenti alla correzione possono richiedere rigenerazione se l’identità o la finestra cambia.
+- **Ritiri.** Rimossi i quattro moduli originari. Il filtro FFT/Hann, la derivata FFT e gli altri helper di `SignalProcessor` non avevano consumatori applicativi. Ritirati i test esclusivi della classe.
+- **Verifiche rieseguite in revisione.** 25 test mirati con Poetry e Agg. La sonda base/candidato con durate globale, locale e STF distinte ha confermato il cambio della finestra automatica, la precedenza degli intervalli espliciti e il rifiuto del checkpoint quando cambia la finestra di preselezione a parità di record selezionati. Artefatti in `/tmp/r024-review.lhcP0H`.
+- **Evidenze consultate e limiti.** Log dei 99 test d’implementazione, degli import, del control file e dello stile. Il replay conferma l’equivalenza dei percorsi con finestre esplicite sui 42 prodotti (24 dell’ispezione autonoma, 9 DDS e 9 del confronto tra acquisizioni). Comprende anche i confronti numerici per le tre modalità Butterworth e per gli spettri. Le fixture sono sintetiche, la copertura dei dentini si limita agli import e le run di laboratorio restano fuori verifica. Artefatti in `/tmp/r024`.
+- **Censimento finale.** Aggiunti quattro moduli applicativi e rimossi quattro dalla radice. Restano **14 dei 35 originari**, di cui cinque dentini. R025–R028 restano da avviare.
+
+### R027 — Selezione e ripartenza
+
+- **Difetto preesistente, da valutare in R027.** Con preselezione abilitata, `signal_window_source: "local"` e `signal_window_us: null`, la configurazione viene accettata. Durante la preselezione mancano gli ingressi richiesti per calcolare la finestra automatica del gate locale (STF, parametri e funzione del tempo di volo). L’errore è stato riprodotto sulla base e sul candidato R024. Il difetto riguarda il gate della preselezione. La finestra dell’inversione locale segue il proprio percorso.

@@ -78,7 +78,6 @@ def test_selected_inspection_preserves_source_and_releases_pages(
             paired=paired,
             observed_waveform_data=source,
             waveform_metadata=metadata,
-            stf_handler=None,
             assembly_dict={},
             infile_path=tmp_path / "uw.tsv",
             update_assembly=unused,

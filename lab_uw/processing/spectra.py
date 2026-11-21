@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
-
-import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import trapezoid
-from scipy.signal.windows import tukey
+from .windows import taper_weights
+
+_COMPARISON_FREQUENCIES = 1200
+_COMPARISON_EPS = 1e-15
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,9 @@ class SpectralComparison:
     shape_distance: float
 
 
-def _validate_trace(time_us: np.ndarray, waveform: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _validate_trace(
+    time_us: np.ndarray, waveform: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     time = np.asarray(time_us, dtype=float).reshape(-1)
     signal = np.asarray(waveform, dtype=float).reshape(-1)
     if time.size != signal.size or time.size < 4:
@@ -33,8 +35,15 @@ def _validate_trace(time_us: np.ndarray, waveform: np.ndarray) -> tuple[np.ndarr
         raise ValueError("time must be strictly increasing")
     dt = float(np.median(differences))
     if not np.allclose(differences, dt, rtol=1e-5, atol=1e-12):
-        raise ValueError("spectral diagnostics require a uniformly sampled trace")
+        raise ValueError(
+            "spectral diagnostics require a uniformly sampled trace"
+        )
     return time, signal
+
+
+def padded_fft_length(samples, factor, minimum):
+    """FFT length without changing the acquired sample interval."""
+    return max(minimum, factor * 2 ** int(np.ceil(np.log2(samples))))
 
 
 def _amplitude_spectrum(
@@ -46,9 +55,9 @@ def _amplitude_spectrum(
 ) -> np.ndarray:
     time, signal = _validate_trace(time_us, waveform)
     signal = signal - np.mean(signal)
-    window = tukey(signal.size, alpha=float(taper_fraction))
+    window = taper_weights(signal.size, float(taper_fraction))
     tapered = signal * window
-    nfft = max(256, 4 * 2 ** int(np.ceil(np.log2(signal.size))))
+    nfft = padded_fft_length(signal.size, 4, 256)
     native_frequency = np.fft.rfftfreq(nfft, d=float(time[1] - time[0]))
     native_amplitude = np.abs(np.fft.rfft(tapered, n=nfft))
     return np.interp(
@@ -68,10 +77,11 @@ def compare_spectral_shapes(
     *,
     frequency_min_mhz: float,
     frequency_max_mhz: float,
-    number_of_frequencies: int = 1200,
-    eps: float = 1e-15,
+    number_of_frequencies: int = _COMPARISON_FREQUENCIES,
+    eps: float = _COMPARISON_EPS,
 ) -> SpectralComparison:
-    r"""Compare amplitude-spectrum shape independently of trace amplitude.
+    r"""Compare amplitude-spectrum shape independently of trace
+    amplitude.
 
     The reported distance is
 
@@ -81,20 +91,59 @@ def compare_spectral_shapes(
               \left\|\frac{A_1}{\|A_1\|_2}
               -\frac{A_2}{\|A_2\|_2}\right\|_2,
 
-    evaluated by frequency integration.  For non-negative spectra it lies in
-    ``[0, 1]``.  It is zero for spectra with identical shape even when their
+    evaluated by frequency integration.  For non-negative spectra it
+    lies in
+    ``[0, 1]``.  It is zero for spectra with identical shape even when
+    their
     absolute amplitudes differ.
     """
+    frequency = _comparison_grid(
+        frequency_min_mhz, frequency_max_mhz, number_of_frequencies
+    )
+    first = _amplitude_spectrum(first_time_us, first_waveform, frequency)
+    second = _amplitude_spectrum(second_time_us, second_waveform, frequency)
+
+    return _compare_amplitudes(frequency, first, second, eps)
+
+
+def compare_arrival_spectra(
+    stf_time,
+    stf,
+    direct_time,
+    recorded,
+    simulated,
+    *,
+    frequency_min_mhz,
+    frequency_max_mhz,
+):
+    """Compare STF/recorded and recorded/simulated on one frequency
+    grid.
+    """
+    frequency = _comparison_grid(
+        frequency_min_mhz, frequency_max_mhz, _COMPARISON_FREQUENCIES
+    )
+    source = _amplitude_spectrum(stf_time, stf, frequency)
+    observed = _amplitude_spectrum(direct_time, recorded, frequency)
+    synthetic = _amplitude_spectrum(direct_time, simulated, frequency)
+    return (
+        _compare_amplitudes(frequency, source, observed, _COMPARISON_EPS),
+        _compare_amplitudes(frequency, observed, synthetic, _COMPARISON_EPS),
+    )
+
+
+def _comparison_grid(
+    frequency_min_mhz, frequency_max_mhz, number_of_frequencies
+):
     fmin = float(frequency_min_mhz)
     fmax = float(frequency_max_mhz)
     if not 0.0 <= fmin < fmax:
         raise ValueError("require 0 <= frequency_min_mhz < frequency_max_mhz")
     if int(number_of_frequencies) < 16:
         raise ValueError("number_of_frequencies must be at least 16")
-    frequency = np.linspace(fmin, fmax, int(number_of_frequencies))
-    first = _amplitude_spectrum(first_time_us, first_waveform, frequency)
-    second = _amplitude_spectrum(second_time_us, second_waveform, frequency)
+    return np.linspace(fmin, fmax, int(number_of_frequencies))
 
+
+def _compare_amplitudes(frequency, first, second, eps):
     first_norm = float(np.sqrt(trapezoid(first * first, frequency)))
     second_norm = float(np.sqrt(trapezoid(second * second, frequency)))
     if first_norm <= eps or second_norm <= eps:
@@ -118,50 +167,3 @@ def compare_spectral_shapes(
         normalized_second_amplitude=normalized_second,
         shape_distance=distance,
     )
-
-
-def plot_spectral_comparison(
-    comparison: SpectralComparison,
-    *,
-    first_label: str,
-    second_label: str,
-    title: str,
-    output_path: Path,
-    show_distance: bool,
-) -> None:
-    """Plot peak-normalized amplitude spectra on the common frequency grid."""
-    first_peak = max(float(np.max(comparison.first_amplitude)), 1e-15)
-    second_peak = max(float(np.max(comparison.second_amplitude)), 1e-15)
-    fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
-    ax.plot(
-        comparison.frequency_mhz,
-        comparison.first_amplitude / first_peak,
-        label=first_label,
-        linewidth=1.7,
-    )
-    ax.plot(
-        comparison.frequency_mhz,
-        comparison.second_amplitude / second_peak,
-        label=second_label,
-        linewidth=1.7,
-    )
-    ax.set_xlabel("Frequency [MHz]")
-    ax.set_ylabel("Peak-normalized amplitude")
-    ax.set_ylim(0.0, 1.05)
-    ax.set_title(title)
-    ax.grid(alpha=0.25)
-    ax.legend()
-    if show_distance:
-        ax.text(
-            0.98,
-            0.94,
-            rf"$D_f={comparison.shape_distance:.4f}$",
-            transform=ax.transAxes,
-            ha="right",
-            va="top",
-            bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "0.7"},
-        )
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)

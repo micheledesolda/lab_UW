@@ -2,6 +2,7 @@
 
 import gc
 from functools import partial
+from pathlib import Path
 from typing import List, Optional
 
 import matplotlib.colors as mcolors
@@ -9,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from lab_uw.processing._memmap import release_mapped_pages
+from lab_uw.processing.spectra import SpectralComparison
 
 from ._style import PlotStyle
 
@@ -1215,3 +1217,155 @@ def plot_adaptive_gate(time, a, b, signal_mask, noise_mask, d, path):
         fig.savefig(path, dpi=160)
     finally:
         plt.close(fig)
+
+
+def plot_spectral_comparison(
+    comparison: SpectralComparison,
+    *,
+    first_label: str,
+    second_label: str,
+    title: str,
+    output_path: Path,
+    show_distance: bool,
+) -> None:
+    """Plot peak-normalized amplitude spectra on the common frequency
+    grid.
+    """
+    first_peak = max(float(np.max(comparison.first_amplitude)), 1e-15)
+    second_peak = max(float(np.max(comparison.second_amplitude)), 1e-15)
+    fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
+    ax.plot(
+        comparison.frequency_mhz,
+        comparison.first_amplitude / first_peak,
+        label=first_label,
+        linewidth=1.7,
+    )
+    ax.plot(
+        comparison.frequency_mhz,
+        comparison.second_amplitude / second_peak,
+        label=second_label,
+        linewidth=1.7,
+    )
+    ax.set_xlabel("Frequency [MHz]")
+    ax.set_ylabel("Peak-normalized amplitude")
+    ax.set_ylim(0.0, 1.05)
+    ax.set_title(title)
+    ax.grid(alpha=0.25)
+    ax.legend()
+    if show_distance:
+        ax.text(
+            0.98,
+            0.94,
+            rf"$D_f={comparison.shape_distance:.4f}$",
+            transform=ax.transAxes,
+            ha="right",
+            va="top",
+            bbox={"facecolor": "white", "alpha": 0.8, "edgecolor": "0.7"},
+        )
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+
+
+def plot_acquisition_differences(
+    results, time, first, last, mask, gamma, wave_type, prefix, noise_mask=None
+):
+    fig, ax = plt.subplots(figsize=(12, 4.8), constrained_layout=True)
+    ax.plot(
+        [r["current_time_s"] for r in results],
+        [
+            (
+                np.nan
+                if r["J_between_successive"] is None
+                else r["J_between_successive"]
+            )
+            for r in results
+        ],
+        lw=0.9,
+    )
+    if not results:
+        ax.text(
+            0.5,
+            0.5,
+            "Serve almeno una coppia di onde selezionate",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
+    ax.set_xlabel("Tempo dell'esperimento [s]")
+    ax.ticklabel_format(axis="x", style="plain", useOffset=False)
+    ax.set_ylabel(r"Misfit fra onde consecutive, $J_\gamma$")
+    label = str(wave_type or "").replace("_", "").upper()
+    ax.set_title(
+        f"Onde {label}: differenze fra acquisizioni consecutive — γ={gamma:g}"
+    )
+    ax.grid(alpha=0.25)
+    fig.savefig(prefix.with_name(prefix.name + "_successive.png"), dpi=180)
+    plt.close(fig)
+    if noise_mask is not None:
+        fig, axes = plt.subplots(
+            2, 1, figsize=(12, 7.5), sharex=True, constrained_layout=True
+        )
+        acquisition = [r["current_time_s"] for r in results]
+
+        def series(key):
+            return [np.nan if r[key] is None else r[key] for r in results]
+
+        axes[0].plot(
+            acquisition,
+            series("relative_l2"),
+            lw=0.8,
+            label="Differenza nell'arrivo diretto, L2",
+        )
+        axes[0].plot(
+            acquisition,
+            series("J_noise_equivalent_signal_L2"),
+            lw=0.8,
+            alpha=0.85,
+            label="Rumore riportato all'energia del segnale, L2",
+        )
+        axes[0].set_ylabel("Differenza / energia del segnale")
+        axes[0].set_title("Confronto fra variazioni del segnale e del rumore")
+        axes[1].plot(
+            acquisition,
+            series("J_noise_relative"),
+            lw=0.8,
+            color="tab:orange",
+            label=f"Norma relativa nella sola finestra di rumore, γ={gamma:g}",
+        )
+        axes[1].set_ylabel("Differenza / energia del rumore")
+        axes[1].set_xlabel("Tempo dell'esperimento [s]")
+        for ax in axes:
+            ax.ticklabel_format(axis="x", style="plain", useOffset=False)
+            ax.grid(alpha=0.25)
+            ax.legend(fontsize=9)
+        fig.savefig(
+            prefix.with_name(prefix.name + "_noise_comparison.png"), dpi=180
+        )
+        plt.close(fig)
+    fig, ax = plt.subplots(figsize=(10, 4.2), constrained_layout=True)
+    ax.plot(time, first, label="Prima onda selezionata", lw=1.0)
+    ax.plot(time, last, label="Ultima onda selezionata", lw=1.0, alpha=0.8)
+    ax.axvspan(
+        time[mask][0],
+        time[mask][-1],
+        color="tab:green",
+        alpha=0.15,
+        label="Finestra comune del confronto",
+    )
+    if noise_mask is not None:
+        ax.axvspan(
+            time[noise_mask][0],
+            time[noise_mask][-1],
+            color="tab:orange",
+            alpha=0.15,
+            label="Finestra di rumore",
+        )
+    ax.set_xlabel("Tempo nella forma d'onda [µs]")
+    ax.set_ylabel("Ampiezza del dato preprocessato")
+    ax.set_title("Controllo della finestra dell'arrivo diretto")
+    ax.grid(alpha=0.25)
+    ax.legend()
+    fig.savefig(prefix.with_name(prefix.name + "_window.png"), dpi=160)
+    plt.close(fig)

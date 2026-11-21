@@ -155,7 +155,7 @@ def validate_global_search(params):
 
 def _validate_runtime(params, wave_type):
     from lab_uw.execution.selection import validate as validate_adaptive
-    from lab_uw.data_io.data_io import validate_filter_cutoffs
+    from lab_uw.processing.filters import validate_filter_cutoffs
     from lab_uw.fd1d import (
         BoundaryCondition, ReceiverQuantity, SourceInjection,
     )

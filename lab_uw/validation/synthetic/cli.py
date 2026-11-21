@@ -22,10 +22,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from lab_uw.forward_modeling import UltrasonicModeler
-from lab_uw.spectral_diagnostics import (
-    compare_spectral_shapes,
-    plot_spectral_comparison,
-)
+from lab_uw.processing.spectra import compare_spectral_shapes  # noqa: E402
+from lab_uw.visualization.data import plot_spectral_comparison  # noqa: E402
 from lab_uw.validation.synthetic.models import (
     COMMON_PARAMETERS,
     apply_candidate,

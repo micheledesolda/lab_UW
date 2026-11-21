@@ -5,10 +5,13 @@ from __future__ import annotations
 from copy import deepcopy
 
 import numpy as np
+from scipy.signal.windows import tukey
 
 
 def sample_interval_mask(interval: np.ndarray, num_samples: int) -> np.ndarray:
-    """Return a record-length mask from either indices or a boolean mask."""
+    """Return a record-length mask from either indices or a boolean
+    mask.
+    """
     size = int(num_samples)
     if size < 1:
         raise ValueError("num_samples must be positive")
@@ -42,9 +45,12 @@ def direct_misfit_interval(
 ) -> np.ndarray:
     """Return one fixed window containing all plausible direct packets.
 
-    The bounds may span a homogeneous velocity search, but the returned data
-    samples are fixed for every candidate.  This avoids changing the objective
-    function merely because a trial model predicts a different travel time.
+    The bounds may span a homogeneous velocity search, but the returned
+    data
+    samples are fixed for every candidate.  This avoids changing the
+    objective
+    function merely because a trial model predicts a different travel
+    time.
     """
     time = np.asarray(observed_time, dtype=float).reshape(-1)
     if time.size < 2 or np.any(np.diff(time) <= 0):
@@ -55,7 +61,9 @@ def direct_misfit_interval(
         raise ValueError("padding_us cannot be negative")
 
     start = float(min(arrival_min_us, arrival_max_us) - padding_us)
-    stop = float(max(arrival_min_us, arrival_max_us) + stf_duration_us + padding_us)
+    stop = float(
+        max(arrival_min_us, arrival_max_us) + stf_duration_us + padding_us
+    )
     indices = np.flatnonzero((time >= start) & (time <= stop))
     if indices.size == 0:
         raise ValueError(
@@ -106,10 +114,7 @@ def noise_window(time, signal_mask, settings):
             )
         mask = (time >= start) & (time <= stop)
         origin = "explicit noise_window_us"
-    if (
-        np.count_nonzero(mask) < 3
-        or time[mask][-1] >= time[signal_mask][0]
-    ):
+    if np.count_nonzero(mask) < 3 or time[mask][-1] >= time[signal_mask][0]:
         raise ValueError(
             "La finestra di rumore deve avere almeno 3 campioni e"
             " precedere interamente l'arrivo diretto."
@@ -117,16 +122,25 @@ def noise_window(time, signal_mask, settings):
     return mask, origin
 
 
+def global_direct_window(time, assembly, params, predict_windows):
+    """Predict a global interval using the configured packet duration.
+    """
+    windows = predict_windows(
+        assembly,
+        params["velocity_initial_list"],
+        wave_type=assembly["wave_type"],
+    )
+    return direct_misfit_interval(
+        time,
+        arrival_min_us=windows["direct"][0],
+        arrival_max_us=windows["direct"][1],
+        stf_duration_us=float(params["misfit_duration_us"]),
+        padding_us=params["direct_window_padding_us"],
+    )
+
+
 def initial_gate_window(
-    rows,
-    time,
-    stf,
-    params,
-    assembly,
-    settings,
-    *,
-    update_assembly,
-    predict_windows
+    rows, time, params, assembly, settings, *, update_assembly, predict_windows
 ):
     explicit = settings.get("window_us")
     if explicit is not None:
@@ -147,24 +161,10 @@ def initial_gate_window(
         # Use the global window and the first acquisition geometry.
         reference_assembly = deepcopy(assembly)
         update_assembly(reference_assembly, rows[0])
-        windows = predict_windows(
-            reference_assembly,
-            params["velocity_initial_list"],
-            wave_type=reference_assembly["wave_type"],
+        indices = global_direct_window(
+            time, reference_assembly, params, predict_windows
         )
-        stf_time = np.asarray(
-            stf.metadata["time_ax_waveform"], dtype=float
-        )
-        mask = direct_misfit_interval(
-            time,
-            arrival_min_us=windows["direct"][0],
-            arrival_max_us=windows["direct"][1],
-            stf_duration_us=float(stf_time[-1] - stf_time[0]),
-            padding_us=params["direct_window_padding_us"],
-        )
-        mask = np.asarray(
-            sample_interval_mask(mask, len(time)), dtype=bool
-        )
+        mask = sample_interval_mask(indices, len(time))
         origin = (
             "initial global-search direct-arrival window of first selected"
             " acquisition"
@@ -215,3 +215,9 @@ def local_direct_window(
         padding_us=params["direct_window_padding_us"],
     )
     return indices, duration
+
+
+def taper_weights(samples, fraction):
+    """Return Tukey weights with the requested total tapered fraction.
+    """
+    return tukey(samples, alpha=fraction) if fraction else np.ones(samples)

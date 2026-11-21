@@ -7,10 +7,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-from scipy.signal.windows import tukey
 
 from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.inversion_windows import local_direct_window, noise_window
+from lab_uw.processing.windows import (
+    local_direct_window, noise_window, sample_interval_mask, taper_weights,
+)
 from lab_uw.inversion.parameters import settings as optimizer_settings
 
 # Scientific configuration SCHEMA ONLY. No numerical defaults.
@@ -333,12 +334,6 @@ def check_resume_identity(row, current):
     return fingerprint
 
 
-def _indices_to_mask(time, indices):
-    mask = np.zeros(len(time), dtype=bool)
-    mask[indices] = True
-    return mask
-
-
 def _masks(
     simulation,
     s,
@@ -371,9 +366,9 @@ def _masks(
             params,
             compute_travel_time,
         )
-        mask = _indices_to_mask(t, indices)
+        mask = sample_interval_mask(indices, len(t))
     else:
-        mask = _indices_to_mask(t, simulation.misfit_interval)
+        mask = sample_interval_mask(simulation.misfit_interval, len(t))
     if np.count_nonzero(mask) < s["minimum_signal_samples"]:
         raise ValueError("Adaptive signal window is too short")
     noise, _ = noise_window(
@@ -390,7 +385,7 @@ def _masks(
 
 def _weights(mask, taper):
     n = int(np.count_nonzero(mask))
-    return tukey(n, alpha=taper) if taper else np.ones(n)
+    return taper_weights(n, taper)
 
 
 def _levels(data, signal_mask, noise_mask, taper, energy_floor):

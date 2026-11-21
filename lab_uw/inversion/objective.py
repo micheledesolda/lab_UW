@@ -3,7 +3,7 @@
 from typing import Any, Dict, NamedTuple
 
 import numpy as np
-from scipy.signal.windows import tukey
+from lab_uw.processing.windows import taper_weights
 
 
 def _waveform_interval_indices(interval, size: int) -> np.ndarray:
@@ -76,11 +76,7 @@ def relative_waveform_objective(
 
     indices = _waveform_interval_indices(interval, observed.size)
 
-    weights = (
-        tukey(indices.size, alpha=taper)
-        if taper > 0.0
-        else np.ones(indices.size)
-    )
+    weights = taper_weights(indices.size, taper)
 
     data = weights * observed[indices]
     prediction = weights * predicted[indices]
@@ -569,9 +565,70 @@ def fit_density_trace_scale(
             observed_waveform, synthetic_waveform, misfit_interval
         )
     ii = _waveform_interval_indices(misfit_interval, len(observed_waveform))
-    weights = tukey(len(ii), alpha=float(taper_fraction))
+    weights = taper_weights(len(ii), float(taper_fraction))
     return fit_trace_scale(
         weights * np.asarray(observed_waveform)[ii],
         weights * np.asarray(synthetic_waveform)[ii],
         slice(None),
     )
+
+
+def noise_metrics(
+    a, b, signal_mask, noise_mask, signal_weights, noise_weights, gamma, taper
+):
+    names = (
+        "J_noise_relative",
+        "noise_relative_l2",
+        "signal_delta_energy",
+        "signal_energy_previous",
+        "noise_delta_energy",
+        "noise_energy_previous",
+        "noise_energy_current",
+        "J_noise_equivalent_signal_L2",
+        "signal_minus_noise_L2",
+        "difference_power_ratio",
+    )
+    result = dict.fromkeys(names)
+    result["noise_status"] = "disabled"
+    if noise_mask is None:
+        return result
+    if not all(
+        np.all(np.isfinite(x[m]))
+        for x in (a, b)
+        for m in (signal_mask, noise_mask)
+    ):
+        result["noise_status"] = "nonfinite_signal_or_noise"
+        return result
+    s0, s1 = signal_weights * a[signal_mask], signal_weights * b[signal_mask]
+    n0, n1 = noise_weights * a[noise_mask], noise_weights * b[noise_mask]
+    es, en0, en1 = float(s0 @ s0), float(n0 @ n0), float(n1 @ n1)
+    ds, dn = s1 - s0, n1 - n0
+    es_delta, en_delta = float(ds @ ds), float(dn @ dn)
+    result.update(
+        signal_delta_energy=es_delta,
+        signal_energy_previous=es,
+        noise_delta_energy=en_delta,
+        noise_energy_previous=en0,
+        noise_energy_current=en1,
+    )
+    if es <= 1e-30 or en0 <= 1e-30 or en1 <= 1e-30:
+        result["noise_status"] = "zero_signal_or_noise_energy"
+        return result
+    raw = relative_waveform_objective(
+        a, b, noise_mask, spectral_gamma=gamma, taper_fraction=taper
+    )
+    factor = float(signal_weights @ signal_weights) / float(
+        noise_weights @ noise_weights
+    )
+    equivalent = factor * en_delta / es
+    result.update(
+        J_noise_relative=float(raw["total"]),
+        noise_relative_l2=float(raw["relative_l2"]),
+        J_noise_equivalent_signal_L2=equivalent,
+        signal_minus_noise_L2=es_delta / es - equivalent,
+        difference_power_ratio=(
+            None if en_delta <= 1e-30 else es_delta / (factor * en_delta)
+        ),
+        noise_status="ok",
+    )
+    return result

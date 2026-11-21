@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from lab_uw.inversion_windows import sample_interval_mask
+from lab_uw.processing.windows import sample_interval_mask
 
 
 class DensityNormalizationIntervalTests(unittest.TestCase):

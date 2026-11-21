@@ -13,14 +13,17 @@ import traceback
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.fft import rfft, rfftfreq
-from scipy.signal import butter, sosfreqz
 from scipy.signal.windows import tukey
 
 from lab_uw.data_io.data_io import (
     MultiChannelUltrasonicDataHandler,
     UltrasonicDataHandler,
 )
-from lab_uw.inversion_windows import direct_misfit_interval
+from lab_uw.processing.filters import zero_phase_gain
+from lab_uw.processing.spectra import padded_fft_length
+from lab_uw.processing.windows import (
+    global_direct_window, sample_interval_mask,
+)
 from lab_uw.processing._memmap import release_mapped_pages
 from lab_uw.visualization.data import (
     DataPlotter,
@@ -131,27 +134,6 @@ def _prepare_full_record(uw, *, acquisition_time_unit):
     return UltrasonicDataHandler(data, metadata)
 
 
-def _filter_response(frequency_mhz, dt_us, options):
-    """Return the forward/backward filter gain on a MHz axis."""
-    if options['freq_min'] is None and options['freq_max'] is None:
-        return np.ones_like(frequency_mhz)
-    if options['freq_min'] is not None and options['freq_max'] is not None:
-        cutoff, kind = [options['freq_min'], options['freq_max']], "bandpass"
-    elif options['freq_min'] is not None:
-        cutoff, kind = options['freq_min'], "highpass"
-    else:
-        cutoff, kind = options['freq_max'], "lowpass"
-    sos = butter(
-        options['filter_order'],
-        cutoff,
-        btype=kind,
-        fs=1.0 / dt_us,
-        output="sos",
-    )
-    _, transfer = sosfreqz(sos, worN=frequency_mhz, fs=1.0 / dt_us)
-    return np.abs(transfer) ** 2
-
-
 def _block_rows(full_samples, nfft, options):
     if (
         not np.isfinite(options['processing_memory_mb'])
@@ -253,8 +235,7 @@ def _channel_products(
             )
         if not 0 <= taper_fraction <= 1:
             raise ValueError('spectral_taper_fraction must lie in [0, 1].')
-        padded_length = padding * 2 ** int(np.ceil(np.log2(samples)))
-        nfft = max(_MIN_FFT_LENGTH, padded_length)
+        nfft = padded_fft_length(samples, padding, _MIN_FFT_LENGTH)
         all_frequency = rfftfreq(nfft, d=float(full.metadata['sampling_rate']))
         frequency_limit = (
             all_frequency[-1]
@@ -618,8 +599,10 @@ def _render_products(
         show_filter = options['show_filter_response']
         gain = None
         if show_filter:
-            gain = _filter_response(
-                frequency, float(full.metadata['sampling_rate']), options
+            gain = zero_phase_gain(
+                frequency, float(full.metadata['sampling_rate']),
+                options['filter_order'], options['freq_min'],
+                options['freq_max'],
             )
         for row, index in enumerate(examples):
             phase = None
@@ -844,7 +827,6 @@ def inspect_experiment(
 def _window(
     paired,
     metadata,
-    stf,
     params,
     assembly,
     options,
@@ -879,23 +861,8 @@ def _window(
         update_assembly(
             assembly_dict=first, mech_data=next(paired.itertuples(index=False))
         )
-        windows = predict_windows(
-            first,
-            params['velocity_initial_list'],
-            wave_type=first['wave_type'],
-        )
-        source_time = np.asarray(stf.metadata['time_ax_waveform'])
-        mask = direct_misfit_interval(
-            time,
-            arrival_min_us=windows['direct'][0],
-            arrival_max_us=windows['direct'][1],
-            stf_duration_us=float(source_time[-1] - source_time[0]),
-            padding_us=params['direct_window_padding_us'],
-        )
-        if np.asarray(mask).dtype != bool:
-            selected = np.zeros(time.size, dtype=bool)
-            selected[mask] = True
-            mask = selected
+        indices = global_direct_window(time, first, params, predict_windows)
+        mask = sample_interval_mask(indices, time.size)
     selected = time[mask]
     if selected.size < 4:
         raise ValueError(
@@ -997,7 +964,6 @@ def inspect_selected(
     paired,
     observed_waveform_data,
     waveform_metadata,
-    stf_handler,
     params,
     assembly_dict,
     infile_path,
@@ -1037,7 +1003,6 @@ def inspect_selected(
     window = _window(
         paired,
         waveform_metadata,
-        stf_handler,
         params,
         assembly_dict,
         options,
