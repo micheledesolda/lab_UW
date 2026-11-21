@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import MultiChannelUltrasonicDataHandler, UltrasonicDataHandler
 from lab_uw.directory_manager import DirectoryManager
-from lab_uw.plotting import Plotter
+from lab_uw.visualization.data import DataPlotter, _release_mapped_pages
 
 MECHANICAL_INSPECTION_API = 1
 
@@ -365,7 +365,7 @@ def channel_products(full, window, examples, cache_parent, *, already_preprocess
                 pending_bytes += cache_bytes * len(indices) / count
                 if pending_bytes >= processing_memory_mb * 1024**2:
                     _release_disk_arrays(arrays)
-                    Plotter._release_mapped_pages(full.waveform_data)
+                    _release_mapped_pages(full.waveform_data)
                     pending_bytes = 0
                 del handler, complete, block, transformed, amp, raw
             _release_disk_arrays(arrays)
@@ -442,7 +442,7 @@ def process_channel(uw, infile_path, channel_name, *, plotter=None, output_dirs=
     # MECHANICAL_SELECTION_INSPECTION_V1: safe to call after a GUI selection.
     initial_figures = set(plt.get_fignums())
     if plotter is None:
-        plotter = Plotter(settings=plot_settings)
+        plotter = DataPlotter(settings=plot_settings)
     if output_dirs is None:
         raise ValueError('output_dirs must map figure categories to output folders.')
     selected = set(output_dirs).intersection(ALL_IMAGE_TYPES)
@@ -577,7 +577,7 @@ def main():
     inputs = manager.make_infile_path_list(machine_name, experiment_name, data_type=data_type)
     folders = manager.make_images_folders(machine_name, experiment_name, image_types)
     output_dirs = dict(zip(image_types, folders))
-    plotter = Plotter(settings=plot_settings)
+    plotter = DataPlotter(settings=plot_settings)
     failures = 0
     for infile_path in sorted(inputs):
         acquisition = uw = None

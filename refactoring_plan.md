@@ -266,9 +266,9 @@ Il tempo T_g=h1/c1+h2/c2 vincola una combinazione dei parametri: verifica l’in
 
 Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profili veri e ricostruiti su coordinate fisiche; errori per gouge; mappe di rilevabilità/localizzazione/risoluzione; dispersione e soluzioni equivalenti. Distingui banda non rilevata, eterogeneità rilevata ma parametri irrisolti, e parametri recuperabili secondo criteri dichiarati. I test software e un basso misfit non sostituiscono questa verifica.
 
-## 17. Prossimo intervento: Plotter e chiamanti diretti
+## 17. R020 — Plotter e chiamanti diretti
 
-**Stato:** specifica pronta per Codex locale; implementazione non attestata in questa base. Se il checkout contiene già il candidato, prosegui da quello dopo averne identificato lo stato.
+**Stato:** R020 chiuso dopo il superamento della revisione conclusiva.
 
 **Perimetro:** trasferisci il contenuto di plotting.py nelle destinazioni della sezione 5, integrando visualization/inversion.py esistente. Mantieni gli import pubblici Plotter/InteractivePlotter e una sola implementazione per operazione. Conserva anche metodi senza chiamanti e animazione.
 
@@ -279,3 +279,26 @@ Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profil
 **Verifiche:** Poetry e Agg; test grafici/import pertinenti; confronti prima/dopo dei prodotti trasferiti con stessi input e impostazioni, incluse opzioni disattivate; nessun ciclo nuovo; compatibilità della facciata e dei plotter personalizzati. Registra ciò che richiede prova interattiva o dati locali.
 
 **Consegna:** diff, responsabilità trasferite, chiamanti migrati, controlli con esito, limiti e scheda aggiornata. L’estrazione completa dei grafici autonomi e dell’API d’ispezione è il residuo successivo.
+
+### Esito del candidato
+
+- **Base.** Branch `refactor/continuous-development`, HEAD `23c52e913fcf682cc0d6475c1797d03b0996cef7`. Il piano operativo era già modificato e `crea_zip_lab_uw.sh` era non tracciato. Preservati entrambi, con il solo aggiornamento di questa sezione nel piano.
+- **Trasferimento.** I 29 metodi di `Plotter` sono distribuiti fra stile, dato, modelli e inversione, conservando i quattro helper d’inversione già presenti. Picking e relativi helper sono in `visualization/interactive.py`. La classe completa compone le tre famiglie di grafici. `lab_uw.plotting` è sostituito da una facciata di import compatibile con le classi e i pickle storici.
+- **Chiamanti.** Migrati forward, setup, utility di picking, ispezione standard, identificazione wavelet, script sorgente/ricevitore presente e test del modello. Gli accessi delle inversioni e dei backend dentini restano risolti sull’istanza `model.plotter`. L’ispezione meccanica usa il supporto condiviso per mappe e memmap e conserva il lookup del metodo sull’istanza. Nessuna correzione funzionale a grafici o calcolo scientifico.
+- **Controlli.** Con Poetry e Agg, 18 test superati. Confronto AST delle firme e dei 30 corpi trasferiti, dei due helper di picking e dei quattro helper d’inversione esistenti. Verificate annotazioni e assenza di cicli nella grafica. I replay base/candidato coincidono per 30 file, inclusi PNG, PDF e MP4, e per mappe aggregate, dati selezionati già preprocessati, opzioni disattivate, chiusura delle figure salvate e picking via eventi sintetici. Verificati deserializzazione storica e inoltro a un plotter personalizzato.
+- **Limiti e residuo.** Fixture sintetiche. Il picking è stato esercitato sotto Agg tramite eventi, senza prova con un backend desktop. Per l’import dello script di identificazione wavelet, sia la base sia il candidato richiedono esplicitamente TkAgg. Il controllo headless ha sostituito solo quella scelta del backend. Le inversioni e i backend dentini mantengono i chiamanti originali. L’estrazione dei grafici autonomi e dell’API d’ispezione resta un intervento successivo. Inventario, script, log e patch R020 in `/tmp/r020-check`.
+
+### Correzioni dopo la revisione
+
+- **P2, rilascio memmap.** Quando l’ispezione raggiunge il budget, il rilascio della matrice sorgente usa il metodo offerto dal `Plotter` dello script caricato tramite `script_path`. L’helper condiviso è il fallback e resta l’unica implementazione standard. Le due regressioni verificano il rilascio della matrice sorgente e il mantenimento della selezione preprocessata.
+- **P3, stile.** Azzerate le 156 segnalazioni nei cinque moduli nuovi. Sulle righe modificate dei file esistenti restano due E402 nello script wavelet, corrispondenti agli import della grafica eseguiti dopo la scelta anticipata di TkAgg. Il controllo li segnala senza soppressioni. Le 1.028 segnalazioni fuori dal diff restano fuori perimetro.
+- **Verifiche.** 20 test mirati superati con Poetry e Agg. Confronto AST con la base e con il candidato revisionato, isolando il lookup P2, il reflow delle docstring e la rinomina di due variabili locali. I replay prima/dopo coincidono per 30 artefatti. Verificate applicabilità della patch e corrispondenza del manifest. La suite completa della revisione precedente riportava gli stessi cinque fallimenti preesistenti su base e candidato; non è stata rieseguita dopo queste correzioni.
+
+### Chiusura
+
+- La revisione conclusiva ha confermato P2 e P3 risolti, 20 test mirati superati e 30 artefatti identici nel replay. Ha confermato i due E402 documentati per TkAgg e il confronto AST delle operazioni trasferite. I 18 percorsi coincidevano con il manifest approvato prima di aggiornare questa scheda. Il piano operativo preesistente è registrato separatamente nel commit `f92333460919d6cce2bc7b0e3e66497b71a25cd4`.
+- Le verifiche usano fixture sintetiche e picking tramite eventi sotto Agg. Restano fuori perimetro la prova desktop, i dati sperimentali e la validazione scientifica end-to-end delle inversioni e dei backend dentini. Restano documentati i cinque fallimenti storici comuni a base e candidato.
+
+## 18. R021 — Estrazione dell’API d’ispezione condivisa
+
+**Stato:** intervento successivo previsto. Implementazione da avviare separatamente.

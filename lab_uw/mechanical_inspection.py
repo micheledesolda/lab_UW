@@ -2,6 +2,7 @@
 from __future__ import annotations
 from copy import deepcopy
 import csv
+from functools import partial
 import hashlib
 import importlib.util
 import json
@@ -56,9 +57,14 @@ def _load_script(functions,options):
 
 
 def _overview(module,product,plotter,paired,output):
+    from .visualization.data import _bounded_map
+
     time=product['metadata']['time_ax_acquisition']
     trace_time=product['metadata']['time_ax_waveform']
-    values,xedges,yedges=plotter._bounded_map(product['filtered'],time,trace_time,signed=True)
+    pool_map = getattr(plotter, '_bounded_map', partial(_bounded_map, plotter))
+    values, xedges, yedges = pool_map(
+        product['filtered'], time, trace_time, signed=True
+    )
     fig,(stress,map_ax)=module.plt.subplots(2,1,sharex=True,figsize=(13,9),
         gridspec_kw={'height_ratios':[1,2]},layout='constrained')
     stress_column=next((c for c in ('shear_stress_MPa','shear_stress','shear') if c in paired),None)
@@ -164,6 +170,13 @@ def inspect_selected(functions,*,paired,observed_waveform_data,waveform_metadata
     rows=max(1,min(module.processing_block_rows,int(budget*1024**2//max(1,data.shape[1]*data.dtype.itemsize*2))))
     if rows<1:raise ValueError('processing_block_rows must be positive.')
     with TemporaryDirectory(prefix='selected_input_',dir=base) as temporary:
+        from .visualization.data import _release_mapped_pages
+
+        release_source_pages = getattr(
+            getattr(module, 'Plotter', None),
+            '_release_mapped_pages',
+            _release_mapped_pages,
+        )
         selected=np.lib.format.open_memmap(Path(temporary)/'input.npy',mode='w+',dtype=data.dtype,
                                            shape=(len(indices),data.shape[1]))
         handler=None
@@ -174,7 +187,8 @@ def inspect_selected(functions,*,paired,observed_waveform_data,waveform_metadata
                 pending_bytes+=(last-first)*data.shape[1]*data.dtype.itemsize
                 if pending_bytes>=budget*1024**2:
                     module._release_disk_arrays([selected])
-                    module.Plotter._release_mapped_pages(data);pending_bytes=0
+                    release_source_pages(data)
+                    pending_bytes = 0
             module._release_disk_arrays([selected])
             handler=module.UltrasonicDataHandler(selected,metadata)
             # Keep GUI figures and rcParams owned by the caller untouched.

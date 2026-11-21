@@ -17,7 +17,8 @@ from lab_uw.directory_manager import DirectoryManager
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler
 from lab_uw.data_io.schema import UWFrame
 from lab_uw.data_io.writers.hdf5_writer import write_stf_hdf5
-from lab_uw.plotting import InteractivePlotter, Plotter
+from lab_uw.visualization.data import DataPlotter
+from lab_uw.visualization.interactive import InteractivePlotter
 import pickle
 
 def pick_direct_arrival(observed_time: np.ndarray, waveform: np.ndarray) -> tuple[float, float]:
@@ -760,7 +761,7 @@ def main():
         )
 
         # Plot final reflection windows
-        plotter = Plotter()
+        plotter = DataPlotter()
         try:
             plotter.plot_reflection_windows(
                 observed_time=observed_time,

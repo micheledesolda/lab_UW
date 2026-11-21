@@ -4,7 +4,7 @@ import numpy as np
 import pickle
 from pathlib import Path
 from lab_uw.data_io.data_io import UltrasonicDataHandler
-from lab_uw.plotting import InteractivePlotter
+from lab_uw.visualization.interactive import InteractivePlotter
 
 def evaluate_snr(waveform_time,observed_waveform, signal_minimum_time):
     sure_noise_interval = np.where(waveform_time < signal_minimum_time)

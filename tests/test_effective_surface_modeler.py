@@ -122,7 +122,14 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         )
 
     def test_receiver_only_mode_matches_stored_wavefield(self):
+        class CustomPlotter:
+            def plot_simulation_waveform(self, **kwargs):
+                self.waveform = kwargs
+
         observed_time = np.arange(0.0, 7.0, 0.02)
+        assembly = dict(
+            _assembly(0.38), gouge_thickness_1=0.05, gouge_thickness_2=0.05,
+        )
         common = dict(
             geometry_type="dds",
             observed_time=observed_time,
@@ -132,7 +139,7 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
             minimum_velocity=0.30,
             maximum_velocity=0.57,
             maximum_damping=0.0002,
-            assembly_dict=_assembly(0.38),
+            assembly_dict=assembly,
             misfit_interval=np.flatnonzero(
                 (observed_time >= 3.0) & (observed_time <= 6.0)
             ),
@@ -145,13 +152,30 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
             normalize_waveform=False,
         )
 
-        stored = UltrasonicModeler()
-        stored.forward_simulation(store_wavefield=True, **common)
+        plotter = CustomPlotter()
+        stored = UltrasonicModeler(plotter=plotter)
+        stored.forward_simulation(
+            store_wavefield=True, enable_plotting=True,
+            plot_output_path=Path("fixture"), **common,
+        )
         streamed = UltrasonicModeler()
         streamed.forward_simulation(store_wavefield=False, **common)
 
         self.assertIsNotNone(stored.wavefield_forward)
         self.assertIsNone(streamed.wavefield_forward)
+        self.assertIs(stored.plotter, plotter)
+        self.assertIs(
+            plotter.waveform["sp_simulated"], stored.synthetic_waveform
+        )
+        self.assertIs(
+            plotter.waveform["sp_recorded"], common["observed_waveform"]
+        )
+        self.assertIs(
+            plotter.waveform["misfit_interval"], common["misfit_interval"]
+        )
+        self.assertEqual(
+            plotter.waveform["outfile_path"].parent, Path("fixture")
+        )
         np.testing.assert_allclose(
             streamed.synthetic_waveform,
             stored.synthetic_waveform,

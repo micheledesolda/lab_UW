@@ -11,7 +11,7 @@ import numpy as np
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler
 from lab_uw.forward_modeling import UltrasonicModeler
-from lab_uw.plotting import Plotter
+from lab_uw.visualization.inversion import InversionPlotter
 
 os.environ["MPLBACKEND"] = "Agg"
 os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
@@ -699,7 +699,7 @@ def process_waveform(
 
     scatter_title = f"Reference calibration objective vs parameters\n{outfile_name}"
     scatter_outpath = outdir_path_image / f"{outfile_name}_param_vs_objective.png"
-    plotter = Plotter()
+    plotter = InversionPlotter()
     plotter.plot_scatter_l2_vs_parameters(
         param_list=[
             ("Steel Velocity (cm/µs)", steel_sorted),

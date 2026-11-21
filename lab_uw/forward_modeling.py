@@ -25,7 +25,7 @@ from lab_uw.simulation_setup import (
     Receiver1D,
     SimulationTime,
 )
-from lab_uw.plotting import Plotter
+from lab_uw.visualization._plotter import Plotter
 from lab_uw.fd1d import (
     discrete_model_gradient_1d_kelvin_voigt,
     finite_difference_1d_kelvin_voigt,

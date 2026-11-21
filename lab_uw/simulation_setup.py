@@ -220,9 +220,9 @@ class VelocityModel1DBase(ABC):
         if outfile_path is None:
             outfile_path = self.outfile_path
 
-        from lab_uw.plotting import Plotter
+        from lab_uw.visualization.models import ModelPlotter
 
-        Plotter().plot_velocity_model(
+        ModelPlotter().plot_velocity_model(
             x=self.x,
             c=model,
             idx_dict=self.idx_dict,
@@ -984,9 +984,9 @@ class Source1D:
             spatial_function (np.ndarray): Spatial function values.
             outfile_path (str, optional): Path to save the plot.
         '''
-        from lab_uw.plotting import Plotter
+        from lab_uw.visualization.models import ModelPlotter
 
-        Plotter().plot_synthetic_spatial_function(
+        ModelPlotter().plot_synthetic_spatial_function(
             x=x,
             spatial_function=spatial_function,
             outfile_path=outfile_path
