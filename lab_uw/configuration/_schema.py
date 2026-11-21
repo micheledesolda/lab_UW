@@ -220,15 +220,15 @@ SECTIONS = {
             number="noise_end_us",
         ),
         "mechanical_selection_inspection": _fields(
-            boolean="enabled only save_pdf",
-            script="script_path",
+            boolean="enabled only save_pdf spectral_remove_mean",
             interval="window_us",
-            number="processing_memory_mb",
+            number="processing_memory_mb spectral_taper_fraction",
             optional_number="spectrum_max_mhz",
             optional_text="output_subdirectory",
             integer="""
                 processing_block_rows map_max_columns map_max_rows
                 number_of_example_waveforms number_of_overlay_waveforms dpi
+                spectral_zero_padding_factor
             """,
         ),
         "adaptive_noise_preselection": _fields(boolean="enabled export_only"),

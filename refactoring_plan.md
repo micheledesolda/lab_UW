@@ -74,8 +74,8 @@ Percorsi relativi a `lab_uw/`. Le destinazioni multiple indicano separazione del
 | `kinematic_velocity.py` | 321 | `analysis/kinematics.py; data_io/results.py` | Diagnostica basata su modelli propagati e riferimento globale. |
 | `spectral_diagnostics.py` | 167 | `analysis/spectra.py; visualization/data.py` | SpectralComparison e confronto separati dalla figura. |
 | `material_search_maps.py` | 388 | `analysis/search.py; visualization/inversion.py; data_io/results.py; workflows/analysis.py` | Tabella, interpolazione, lettura, figure e CLI distinti. |
-| `mechanical_inspection.py` | 188 | `workflows/inspection.py; processing/windows.py; visualization/data.py` | API condivisa al posto del caricamento dello script. |
-| `plotting.py` | 2018 | `visualization/_style.py, data.py, models.py, inversion.py e interactive.py` | Separare i prodotti mantenendo gli ingressi compatibili. |
+| `mechanical_inspection.py` | 188 | `workflows/inspection.py; visualization/data.py` | API condivisa in R021. Modulo originario eliminato. |
+| `plotting.py` | 2018 | `visualization/_style.py, data.py, models.py, inversion.py e interactive.py` | Grafici trasferiti in R020. Facciata eliminata in R021. |
 
 `configuration/`, `data_io/` e `validation/` sono sottopacchetti esistenti da conservare. `workflows/` compone gli usi; `processing/` contiene trasformazioni e selezione meccanica; `execution/` governa i record; `analysis/` produce quantità derivate; `visualization/` le rappresenta.
 
@@ -83,8 +83,8 @@ Percorsi relativi a `lab_uw/`. Le destinazioni multiple indicano separazione del
 
 | Ordine | Perimetro | Risultato richiesto |
 |---|---|---|
-| 1 | Plotter e chiamanti diretti | Prodotti grafici separati in visualization; facciata compatibile. Specifica nella sezione 17. |
-| 2 | Ispezione | Una API importabile usata dallo script autonomo e dal workflow inverso. |
+| 1 | Plotter e chiamanti diretti | R020 chiuso. Prodotti grafici separati in visualization. |
+| 2 | Ispezione | R021 integrato. API condivisa e blocco USER CONFIGURATION nello script autonomo. |
 | 3 | Policy e planner adattivo | Piano condiviso indipendente dai runner e validazione indipendente dall’esecuzione. |
 | 4 | Risultati, checkpoint e runner | Contratti persistenti condivisi; adaptive raccolti in execution; worker e restart coerenti. |
 | 5 | Preparazione DDS e mappe | prepare_dataset pubblico; esportatore corrente libero dalla riscrittura AST del principale. |
@@ -102,11 +102,11 @@ I ritiri confermati entrano nel perimetro pertinente. Le modifiche di formulazio
 | `visualization/inversion.py` | `plot_simulation_waveform`, `plot_l2_norm_vs_velocity`, `plot_original_vs_updated_stf`, `plot_boxplot_parameters`, `plot_histogram_l2_distribution`, `plot_scatter_l2_vs_parameters`, `misfit_map`; helper già presenti. |
 | `visualization/interactive.py` | `InteractivePlotter.manual_pick_arrival_times` e supporti del picking. |
 
-Mantieni `Plotter` e `InteractivePlotter` importabili da `lab_uw.plotting` con una facciata sottile. Le nuove implementazioni dipendono dal supporto condiviso, senza importare la facciata storica. Conserva impostazioni, firme, default, lookup dei metodi e uso di un plotter personalizzato.
+R020 ha introdotto la facciata di `lab_uw.plotting`. R021 la elimina e mantiene impostazioni, firme e lookup dei plotter nei chiamanti correnti.
 
-`_bounded_map`, estremi delle celle, aggregazione e rilascio delle pagine memmap sono supporti di rendering. `mechanical_inspection._overview` usa `_bounded_map`: migra anche questo contratto. Il picking restituisce una selezione; la persistenza dei pick appartiene al workflow/I/O.
+`_bounded_map`, estremi delle celle e aggregazione sono supporti di rendering. L’overview R021 riusa `_bounded_map`; elaborazione e grafica condividono il rilascio memmap. Il picking restituisce una selezione e la persistenza dei pick appartiene al workflow/I/O.
 
-I grafici autonomi rimasti in spectral_diagnostics, adaptive_diagnostics, wave_difference_preinversion, mechanical_inspection, density_inversion, source_gain_scan, material_search_maps e nel principale sono residui da migrare per famiglia. La loro estrazione completa segue il primo intervento su Plotter.
+I grafici autonomi rimasti in spectral_diagnostics, adaptive_diagnostics, wave_difference_preinversion, density_inversion, source_gain_scan, material_search_maps e nel principale sono residui da migrare per famiglia. La loro estrazione completa segue il primo intervento su Plotter.
 
 ## 6. Raccolta degli adaptive
 
@@ -130,8 +130,8 @@ Preselection importa oggi il planner dal runner indipendente, che richiama froze
 | Script | Collegamento da trattare | Destinazione o contratto |
 |---|---|---|
 | `local_optimization_FWI_velocity_1D.py` | Composizione DDS, callbacks via globals, worker e schema dei risultati. | workflows/dds, execution, inversion/global_search, results/checkpoints; conservare indici sync e rec_n. |
-| `visual_ispection_standard.py` | Ispezione autonoma; channel_products/process_channel riutilizzati dinamicamente. | workflows/inspection e visualization/data; conservare already_preprocessed e override P/S. |
-| `crea_mappa_simulazioni.py` | prepare_main riscrive process_uw_file e il main via AST ed esegue il risultato. | prepare_dataset condiviso e lettore risultati; conservare --config, --main alternativo/storico, hash e finestre del checkpoint. |
+| `visual_ispection_standard.py` | Ispezione autonoma con un blocco USER CONFIGURATION e chiamata all’API importabile. | workflows/inspection e visualization/data; conservare already_preprocessed e override P/S. |
+| `crea_mappa_simulazioni.py` | prepare_main riscrive process_uw_file e il main via AST ed esegue il risultato. | prepare_dataset condiviso e lettore risultati; conservare --config, hash e finestre dei checkpoint correnti. |
 | `mappe_profili_fwi.py` | Lettura diretta pickle/NPZ, profili e meccanica. | results, analysis/profiles e visualization/models; coordinate native, spessori e flag di valutazione. |
 | `identify_effective_source_wavelet.py` | Wavelet efficace, picking, riflessioni e prodotto HDF5/JSON. | workflows/calibration, sources e visualization; perimetro TSV ad angolo zero. |
 | `source_receiver_simulation_parameters_patched_v3.py` nello snapshot | Ricerca del riferimento, helper locali e avvio multiprocessing all’import. | workflows/calibration, inversion e visualization; verificare il nome effettivo nel checkout e conservare scala firmata/pesi per pacchetto. |
@@ -140,15 +140,15 @@ Preselection importa oggi il planner dal runner indipendente, che richiama froze
 | `phase_plot_and_stress-velocity-damping-proflies_ODE.py` | Lettura propria, funzionali, stima della rigidezza e ODE. | analysis/stress_drop e workflow dedicato; ipotesi e unità conservate. |
 | `analyze_pkl.py` | Analisi storica, percorsi personali e vecchio dict per record. | Recuperare gli output ancora richiesti, poi valutare ritiro dello script. |
 
-`mechanical_inspection._load_script` importa il programma di ispezione e ne modifica i globali. L’API condivisa deve permettere gli stessi prodotti sul dato già selezionato, senza riapplicare preprocessing o filtri.
+Il driver DDS passa dati già selezionati, metadati e opzioni proprie all’API di ispezione. Lo script autonomo configura la stessa API dal proprio blocco visibile.
 
-R019 condivide il resolver della configurazione con le mappe, ma conserva l’intercettazione AST. Migra l’esportatore corrente insieme alla preparazione DDS; isola un eventuale adattatore per main storici.
+R019 condivide il resolver della configurazione con le mappe, ma conserva l’intercettazione AST. Migra l’esportatore corrente insieme alla preparazione DDS, nel perimetro di compatibilità della sezione 11.
 
 ## 8. Dati, risultati e ripartenze
 
 - Riusa lettori, scrittori e schema in data_io. Porta le trasformazioni numeriche condivise in processing mantenendo unità, assi, canali, copie/mutazioni e ordine delle operazioni.
 - Esponi la preparazione DDS con tracce, meccanica associata, record, tempi, configurazione effettiva e provenienza; usa la stessa uscita per inversione, ispezione e mappe.
-- Consolida la lettura ripetuta dei pickle: stream di righe, vecchio dict per record e prodotto compatto richiedono adattatori espliciti di formato.
+- Consolida la lettura ripetuta dei pickle: mantieni gli adattatori richiesti dai percorsi correnti. I pickle storici possono essere rigenerati.
 - results definisce il prodotto d’analisi; checkpoints lo stato necessario alla ripartenza; execution/restart il protocollo di recupero.
 - Conserva ripartenza dal globale, dall’ultima locale e continuazione della stessa onda, finestre/scala salvate, riparazione della coda incompleta, cronologia, digest e revisioni dell’ottimizzatore richieste.
 - Mantieni in output coordinate, spessori, proprietà effettivamente invertite, provenienza della densità, modello d’origine e distinzione fra misfit valutato e modello riusato.
@@ -189,7 +189,7 @@ Conserva calibrazioni e relativo aggiunto legacy, densità opzionale, confronto 
 - Conserva forward/aggiunto, L-BFGS e salvaguardie, densità, bounds, coordinate costitutive e nodi aggiornabili. Gli alias temporanei devono avere una condizione di rimozione.
 - Conserva run_local_source_receiver_inversion e run_local_stf_inversion senza assumere separabili le risposte PZT.
 - Mantieni l’ispezione autonoma e quella del dato effettivamente invertito, senza doppio preprocessing.
-- Conserva comandi, risultati e contratti di pickle/import necessari ai checkpoint; verifica anche i plotter personalizzati.
+- Da R021, conserva comandi, risultati e checkpoint del repository corrente, compresi i plotter personalizzati. Il supporto a script esterni e pickle storici è fuori perimetro. Dopo la migrazione dei chiamanti interni elimina i moduli originari completamente trasferiti e le facciate esclusivamente storiche.
 - gouge_1_eta/gouge_2_eta indicano coordinate spaziali normalizzate; non sono automaticamente la viscosità.
 - kinematic_velocity confronta arrivi di modelli propagati con una famiglia omogenea a densità/damping globali fissati. Una misura diretta dai dati richiede un procedimento distinto.
 - Nello script ODE i funzionali attuali sono J0=∫1/mu dz, J1=∫nu/mu² dz, J2=∫nu*dmu_dt/mu³ dz, con mu=v² dopo conversione in cm/s. Preserva le formule nel trasferimento; l’interpretazione con densità libera richiede una scelta scientifica.
@@ -219,7 +219,7 @@ L’audit rileva quattro componenti cicliche di import, inclusi import locali: m
 | `visualization/inversion.py` | Helper di nomi/percorsi e storia del misfit presenti. Plotter resta da distribuire. |
 | `configuration/`, `configs/experiments/dds.json`, `docs/experiment_control.md` | Control file R019, resolver e documentazione presenti; mappe collegate al resolver. |
 
-Le estrazioni R003–R018 e le relative revisioni sono già documentate: parti dal loro risultato attuale. Nel registro disponibile R019 è candidato senza commit; verifica localmente la sua eventuale chiusura. Nessun nuovo refactoring è stato implementato nella ricognizione dei 35 moduli o in questa riscrittura del piano.
+Le estrazioni R003–R018 e le relative revisioni sono già documentate: parti dal loro risultato attuale. R019 e R020 sono chiusi. R021 è integrato. I 35 moduli originari restano il riferimento per il conteggio.
 
 ## 14. Esecuzione, verifica e registro locale
 
@@ -227,7 +227,7 @@ Le estrazioni R003–R018 e le relative revisioni sono già documentate: parti d
 2. Rileggi proprietari e chiamanti del solo perimetro; implementa senza cambiare silenziosamente formule o parametri.
 3. Esegui con Poetry i controlli pertinenti. Sintassi/import/stile verificano contratti software; confronti numerici, gradiente e convergenza si applicano alle operazioni scientifiche coinvolte.
 4. Rivedi il diff e i consumatori. Aggiungi regressioni solo per contratti rilevanti non coperti. Registra errori già presenti distinguendoli dalle regressioni.
-5. Consegna diff pronto per revisione, risultati e limiti. Registra revisione/commit soltanto quando effettivamente disponibili; un candidato non equivale a un intervento chiuso.
+5. Consegna diff pronto per revisione, risultati e limiti. Elenca i file originari eliminati e indica il numero residuo dei 35 moduli censiti nella radice di `lab_uw`. Registra revisione/commit soltanto quando effettivamente disponibili; un candidato non equivale a un intervento chiuso.
 
 Per ciascun nuovo intervento conserva una sola scheda breve: identificativo/stato; base; obiettivo e file; codice sostituito/rimosso; controlli con esito e limiti; revisione integrata; residuo successivo. A chiusura aggiorna stato, conteggi toccati e prossima azione. Evita di accumulare nel piano prompt passati, tentativi superati e log completi: usa Git e artefatti di verifica per il dettaglio storico.
 
@@ -301,4 +301,15 @@ Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profil
 
 ## 18. R021 — Estrazione dell’API d’ispezione condivisa
 
-**Stato:** intervento successivo previsto. Implementazione da avviare separatamente.
+**Stato:** R021 integrato su richiesta dopo le verifiche mirate. R020 resta chiuso.
+
+- **Base e stato iniziale.** Branch `refactor/continuous-development`, HEAD `1c7acefdec780745a577051aadd0bfbfa3be7e88`. Lo script ZIP era l’unico file già indicizzato e resta fuori perimetro.
+- **Uso autonomo.** Un unico blocco `USER CONFIGURATION` conserva i valori e le associazioni per canale della base. Finestre, filtro, limite spettrale, esempi, categorie, memoria ed esportazione sono modificabili direttamente nello script. La grafica condivide solo le impostazioni di presentazione.
+- **API.** `workflows/inspection.py` contiene il flusso e le funzioni private per calcolare i prodotti richiesti; `processing/_memmap.py` gestisce il rilascio condiviso; `visualization/data.py` rappresenta anche l’input dell’inversione. Le opzioni passano in dizionari espliciti e i prodotti temporanei appartengono al loro contesto. Il driver DDS conserva selezione, tempi sincronizzati e percorso senza secondo preprocessing.
+- **Rimozioni e correzioni funzionali.** Rimossi `lab_uw/plotting.py`, `lab_uw/mechanical_inspection.py`, il caricamento dinamico e la chiave `diagnostics.mechanical_selection_inspection.script_path`. Ritirati i soli test dei contratti storici soppressi. Il limite `spectrum_max_mhz` ora raggiunge davvero i grafici DDS. Se assente usa il cutoff DDS e se nullo Nyquist. Il canonico esplicita 8 MHz per preservare la vista effettiva precedente. La callback dell’overview consuma soltanto i prodotti richiesti. Il riepilogo sostituisce `visual_script` con `inspection_api`.
+- **Conteggio.** Moduli funzionali nella radice di `lab_uw`, escluso `__init__.py`: **35 → 33**. I due moduli rimossi appartenevano entrambi al censimento originario.
+- **Semplificazione del flusso.** Unificato il rendering degli esempi di traccia, delle mappe affini e del raccordo fra blocchi consecutivi. `process_channel` espone i passaggi principali. L’ispezione DDS separa scrittura del registro e durata della selezione memmap in helper privati dello stesso modulo. Sul dato già preprocessato riusa gli esempi e le loro ampiezze spettrali e omette la costruzione dei metadati del filtro per blocco. La sonda con un solo esempio spettrale registra due chiamate FFT prima e una dopo, con ampiezza, fase e frequenze identiche. Il replay del candidato prima e dopo l’ultima semplificazione coincide per 40 prodotti autonomi e 9 DDS.
+- **Bilancio della semplificazione.** `workflows/inspection.py` passa da 1.224 a 1.139 a 1.122 e poi a 1.149 righe dopo il chiarimento delle costanti e delle opzioni. Rispetto a R020 il saldo fisico è +648 per Python applicativo, +136 per i test, +32 per la documentazione e +3 per il JSON. Sugli stessi file il saldo dopo `ast.unparse(ast.parse(...))` è +18 per l’applicativo e +72 per i test. La normalizzazione rende confrontabile l’impaginazione e omette i commenti, conservando le docstring. I conteggi per file e la sonda FFT sono in `/tmp/r021-visible/misura`.
+- **Leggibilità e configurazione DDS.** La tupla delle categorie DDS precede le funzioni. Stime della memoria, tolleranze, lunghezza minima FFT e margini degli assi hanno nomi espliciti. Il control file espone i valori storici di rimozione media, taper e zero padding dell’ispezione. Il resolver ne valida i valori e l’API li inoltra ai soli prodotti spettrali, senza un secondo filtro sul percorso già preprocessato.
+- **Verifiche.** 75 test mirati superati con Poetry e Agg. Il controllo del blocco visibile confronta 27 impostazioni con la base. I test esercitano modifiche a filtro, finestre, limite spettrale, esempi e categorie, oltre a selezione DDS, `only` e rilascio delle risorse in errore. Replay prima/dopo di 24 prodotti autonomi e 9 DDS equivalenti a parità di opzioni, con la sola differenza di provenienza nel riepilogo. Zero segnalazioni di stile nei file nuovi e sulle righe modificate. Patch, manifest e log in `/tmp/r021-visible`.
+- **Limiti e residui.** Fixture sintetiche. Dati di laboratorio, picco di memoria e suite completa fuori dalle verifiche. La riorganizzazione degli adaptive e i grafici autonomi residui restano interventi separati.

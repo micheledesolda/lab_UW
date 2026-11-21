@@ -227,8 +227,11 @@
     "mechanical_selection_inspection": {
       "enabled": true,
       "only": false,
-      "script_path": null,
       "window_us": null,
+      "spectrum_max_mhz": 8.0,
+      "spectral_remove_mean": true,
+      "spectral_taper_fraction": 0.10,
+      "spectral_zero_padding_factor": 4,
       "save_pdf": false,
       "processing_memory_mb": 32,
       "processing_block_rows": 128,

@@ -90,7 +90,7 @@ def _read_field(value, kind, directory, field):
         return _grid(value, field)
     if value is None and (
         kind.startswith("optional_") or kind in (
-            "path", "interval", "selection", "script")
+            "path", "interval", "selection")
     ):
         return None
     if kind == "path" and _text(value):
@@ -101,8 +101,6 @@ def _read_field(value, kind, directory, field):
         for row in rows:
             _require(row, ("rho", "cs", "nu"), field)
         return rows
-    if kind == "script":
-        raise ValueError(f"{field}: only null is allowed in a control file")
     valid = (
         (kind == "boolean" and type(value) is bool)
         or (kind in ("integer", "optional_integer") and type(value) is int)
@@ -219,6 +217,20 @@ def _validate_runtime(params, wave_type):
                 "global_objective_taper_fraction"):
         if not 0 <= params.get(key, 0) <= 1:
             raise ValueError(f"{key} must be in [0, 1]")
+    inspection = params.get("mechanical_selection_inspection", {})
+    if "spectral_taper_fraction" in inspection and not (
+        0 <= inspection["spectral_taper_fraction"] <= 1
+    ):
+        raise ValueError(
+            "mechanical_selection_inspection.spectral_taper_fraction "
+            "must be in [0, 1]"
+        )
+    if ("spectral_zero_padding_factor" in inspection
+            and inspection["spectral_zero_padding_factor"] < 1):
+        raise ValueError(
+            "mechanical_selection_inspection.spectral_zero_padding_factor "
+            "must be positive"
+        )
     material_policy = validate_material(params)
     validate_adaptive(params)
     validate_global_search(params)

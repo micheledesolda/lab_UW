@@ -2212,12 +2212,19 @@ def process_uw_file(
             params=params, assembly_dict=assembly_dict, infile_path=infile_path)
         return
 
-    # MECHANICAL_SELECTION_VISUAL_HOOK_V1
-    from lab_uw.mechanical_inspection import inspect_selected
-    if inspect_selected(globals(), paired=paired,
-            observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
-            stf_handler=stf_handler, params=params, assembly_dict=assembly_dict,
-            infile_path=infile_path):
+    from lab_uw.workflows.inspection import inspect_selected
+
+    if inspect_selected(
+        paired=paired,
+        observed_waveform_data=observed_waveform_data,
+        waveform_metadata=waveform_metadata,
+        stf_handler=stf_handler,
+        params=params,
+        assembly_dict=assembly_dict,
+        infile_path=infile_path,
+        update_assembly=update_assembly_dict_with_mech_data,
+        predict_windows=predict_event_windows,
+    ):
         return
     # SUCCESSIVE_WAVES_PREINVERSION_V1
     from lab_uw.wave_difference_preinversion import compare_selected

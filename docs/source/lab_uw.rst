@@ -36,10 +36,10 @@ lab\_uw.forward\_modeling module
    :undoc-members:
    :show-inheritance:
 
-lab\_uw.plotting module
------------------------
+Ultrasonic inspection
+---------------------
 
-.. automodule:: lab_uw.plotting
+.. automodule:: lab_uw.workflows.inspection
    :members:
    :undoc-members:
    :show-inheritance:

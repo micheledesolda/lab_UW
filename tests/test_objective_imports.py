@@ -24,7 +24,7 @@ import sys
 from lab_uw.inversion import objective
 for prefix in (
     'lab_uw.forward_modeling', 'lab_uw.fd1d', 'lab_uw.simulation_setup',
-    'lab_uw.data_io', 'lab_uw.plotting', 'matplotlib',
+    'lab_uw.data_io', 'lab_uw.visualization', 'matplotlib',
 ):
     assert not any(name == prefix or name.startswith(prefix + '.')
                    for name in sys.modules), prefix

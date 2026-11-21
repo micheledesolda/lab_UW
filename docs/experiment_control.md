@@ -145,9 +145,26 @@ della base. I gruppi e le chiavi ammessi sono dichiarati in
   usa `local_continuations` accanto al pickle sorgente.
   Se omesso, `additional_iterations` vale 200. Usare solo
   checkpoint di fiducia. Il formato dei checkpoint resta invariato.
-- L’ispezione meccanica da JSON usa lo script standard. Il campo
-  `script_path` accetta solo `null`. L’eventuale hook Python degli
-  ingressi programmatici preesistenti resta disponibile.
+- L’ispezione meccanica usa la stessa API del programma autonomo e
+  riceve il dato già preprocessato e i record sincronizzati.
+  `diagnostics.mechanical_selection_inspection.script_path` è ritirata,
+  anche se valeva `null`. `only: true` termina il workflow dopo
+  l’ispezione. `spectrum_max_mhz` limita i prodotti spettrali in MHz.
+  Se omesso usa la frequenza di taglio DDS, mentre `null` usa
+  Nyquist. I valori superiori a Nyquist vengono limitati a Nyquist.
+  Il control file canonico imposta 8 MHz per riprodurre la vista
+  precedente. Quest’opzione è indipendente dal filtro e dalla finestra.
+  Per i soli spettri dell’ispezione DDS, `spectral_remove_mean`,
+  `spectral_taper_fraction` e `spectral_zero_padding_factor` controllano
+  la rimozione della media, la frazione Tukey in [0, 1] e il fattore
+  intero positivo di zero padding. Se omessi valgono `true`, 0,10 e 4.
+
+Per ispezionare nuove acquisizioni, modifica il blocco
+`USER CONFIGURATION` in `visual_ispection_standard.py` e avvia
+`poetry run python visual_ispection_standard.py`. Il blocco contiene
+finestre per canale, filtro, limite spettrale, esempi, categorie e
+opzioni di memoria ed esportazione. Le finestre sono espresse in µs,
+le frequenze in MHz e i tempi di acquisizione sono convertiti in secondi.
 
 ## API e salvataggio
 

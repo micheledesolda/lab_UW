@@ -80,7 +80,11 @@ def test_profiles_and_relative_paths(document, tmp_path):
         (("global_search", "teeth_bank_enabled"), True, "original FD"),
         (("restart", "local_restart", "enabled"), True, "reduce_factor"),
         (("diagnostics", "mechanical_selection_inspection", "script_path"),
-         "script.py", "script_path"),
+         None, "unknown keys"),
+        (("diagnostics", "mechanical_selection_inspection",
+          "spectral_taper_fraction"), 1.1, "spectral_taper_fraction"),
+        (("diagnostics", "mechanical_selection_inspection",
+          "spectral_zero_padding_factor"), 0, "spectral_zero_padding_factor"),
     ],
 )
 def test_invalid_control(document, tmp_path, path, value, message):

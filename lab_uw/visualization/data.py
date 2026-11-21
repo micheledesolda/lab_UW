@@ -1,34 +1,27 @@
 """Plots of experimental waveforms, spectra and reflection windows."""
 
 import gc
-import mmap
+from functools import partial
 from typing import List, Optional
 
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 
+from lab_uw.processing._memmap import release_mapped_pages
+
 from ._style import PlotStyle
 
 
-def _release_mapped_pages(array):
-    """Release read disk-cache pages on platforms supporting madvise."""
-    current = array
-    while current is not None:
-        if isinstance(current, np.memmap):
-            mapping = getattr(current, '_mmap', None)
-            if (
-                mapping is not None
-                and hasattr(mapping, 'madvise')
-                and hasattr(mmap, 'MADV_DONTNEED')
-            ):
-                try:
-                    current.flush()
-                    mapping.madvise(mmap.MADV_DONTNEED)
-                except (OSError, ValueError):
-                    pass
-            break
-        current = getattr(current, 'base', None)
+INSPECTION_PLOT_STYLE = {
+    "figure_size": (12, 7),
+    "fontsize_title": 32,
+    "fontsize_labels": 28,
+    "fontsize_ticks": 22,
+    "fontsize_legend": 20,
+    "line_width": 1.8,
+    "spectrum_dynamic_range_decades": 4.0,
+}
 
 
 def _bounded_map(self, values, x, y, *, signed):
@@ -86,7 +79,7 @@ def _bounded_map(self, values, x, y, *, signed):
 class DataPlotter(PlotStyle):
     """Render experimental data and waveform diagnostics."""
 
-    _release_mapped_pages = staticmethod(_release_mapped_pages)
+    _release_mapped_pages = staticmethod(release_mapped_pages)
     _bounded_map = _bounded_map
 
     def _style_data_axes(self, ax, title, xlabel, ylabel):
@@ -1020,3 +1013,151 @@ class DataPlotter(PlotStyle):
 
         fig.tight_layout(rect=[0, 0, 1, 0.92])
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
+
+
+def _plot_inversion_waveform(
+    plotter,
+    single_waveform,
+    single_waveform_filtered,
+    metadata,
+    freq_max=None,
+    outfile_path=None,
+    *,
+    title='',
+    highlight_window=None,
+    amplitude_ylim=None,
+):
+    fig, ax = plt.subplots(
+        figsize=plotter.settings['figure_size'], layout='constrained'
+    )
+    time = metadata['time_ax_waveform']
+    ax.plot(
+        time,
+        single_waveform,
+        label="Input dell'inversione",
+        linewidth=plotter.settings['line_width'],
+    )
+    if highlight_window is not None:
+        ax.axvspan(
+            *highlight_window, alpha=0.2, color=plotter.get_color('highlight')
+        )
+    plotter._style_data_axes(
+        ax,
+        title,
+        r'Time after trigger [$\mu$s]',
+        f"Amplitude [{metadata.get('amplitude_unit', 'a.u.')}]",
+    )
+    ax.set_xlim(time[0], time[-1])
+    if amplitude_ylim is not None:
+        ax.set_ylim(amplitude_ylim)
+    ax.legend(fontsize=plotter.settings['fontsize_legend'])
+    plotter.output_path_choice(fig=fig, outfile_path=outfile_path)
+
+
+def _plot_inversion_spectrum(
+    plotter,
+    signal_freqs,
+    amp_spectrum,
+    phase_spectrum,
+    filtered_amp_spectrum,
+    lowpass_filter,
+    freq_max,
+    outfile_path=None,
+    *,
+    title='',
+    amplitude_ylim=None,
+    amplitude_unit='a.u.',
+    **kwargs,
+):
+    fig, ax = plt.subplots(
+        figsize=plotter.settings['figure_size'], layout='constrained'
+    )
+    ax.plot(
+        signal_freqs,
+        filtered_amp_spectrum,
+        label="Input dell'inversione",
+        linewidth=plotter.settings['line_width'],
+    )
+    plotter._style_data_axes(
+        ax, title, 'Frequency [MHz]', f'Amplitude [{amplitude_unit}]'
+    )
+    ax.set_xlim(0, freq_max)
+    if amplitude_ylim is not None:
+        ax.set_ylim(amplitude_ylim)
+    ax.legend(fontsize=plotter.settings['fontsize_legend'])
+    plotter.output_path_choice(fig=fig, outfile_path=outfile_path)
+
+
+def plot_inspection_overview(product, plotter, paired, output):
+    """
+    Draw synchronized mechanical stress and the exact input traces.
+    """
+    time = product['metadata']['time_ax_acquisition']
+    trace_time = product['metadata']['time_ax_waveform']
+    pool_map = getattr(plotter, '_bounded_map', partial(_bounded_map, plotter))
+    values, xedges, yedges = pool_map(
+        product['filtered'], time, trace_time, signed=True
+    )
+    fig, (stress, map_ax) = plt.subplots(
+        2,
+        1,
+        sharex=True,
+        figsize=(13, 9),
+        gridspec_kw={'height_ratios': [1, 2]},
+        layout='constrained',
+    )
+    stress_column = next(
+        (
+            c
+            for c in ('shear_stress_MPa', 'shear_stress', 'shear')
+            if c in paired
+        ),
+        None,
+    )
+    if stress_column is None:
+        stress.text(
+            0.5,
+            0.5,
+            'Shear stress column unavailable',
+            transform=stress.transAxes,
+            ha='center',
+        )
+    else:
+        stress.plot(
+            time,
+            np.asarray(paired[stress_column], dtype=float),
+            color='black',
+            linewidth=1.5,
+        )
+    stress.set_ylabel('Shear stress [MPa]', fontsize=18)
+    stress.tick_params(labelsize=14)
+    stress.grid(alpha=0.2)
+    stress.set_title(
+        'Intervallo selezionato: stress e dati in ingresso all\'inversione',
+        fontsize=20,
+    )
+    peak = float(np.max(np.abs(values))) or 1.0
+    image = map_ax.pcolormesh(
+        xedges,
+        yedges,
+        values.T,
+        cmap='RdBu_r',
+        vmin=-peak,
+        vmax=peak,
+        shading='flat',
+        rasterized=True,
+    )
+    map_ax.set_ylabel(r'Time after trigger [$\mu$s]', fontsize=18)
+    map_ax.set_xlabel('Synchronized experiment time [s]', fontsize=18)
+    map_ax.tick_params(labelsize=14)
+    map_ax.ticklabel_format(axis='x', style='plain', useOffset=False)
+    map_ax.set_ylim(trace_time[0], trace_time[-1])
+    if len(time) > 1:
+        map_ax.set_xlim(time[0], time[-1])
+    color = fig.colorbar(image, ax=map_ax, pad=0.02)
+    color.set_label(
+        f"Amplitude [{product['metadata'].get('amplitude_unit', 'a.u.')}]",
+        fontsize=16,
+    )
+    color.ax.tick_params(labelsize=14)
+    plotter.output_path_choice(fig=fig, outfile_path=str(output))

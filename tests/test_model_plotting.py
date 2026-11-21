@@ -1,4 +1,3 @@
-import pickle
 import unittest
 
 import matplotlib.pyplot as plt
@@ -112,24 +111,6 @@ class ModelPlottingTests(unittest.TestCase):
         self.assertIn(r"c(x)", axis.get_ylabel())
         self.assertNotIn(r"cm$^2$", axis.get_ylabel())
         plt.close(figure)
-
-
-def test_legacy_plotter_pickle_lookups():
-    from lab_uw.plotting import InteractivePlotter, Plotter
-    from lab_uw.visualization._plotter import Plotter as CurrentPlotter
-    from lab_uw.visualization.interactive import (
-        InteractivePlotter as CurrentInteractivePlotter,
-    )
-
-    assert Plotter is CurrentPlotter
-    assert InteractivePlotter is CurrentInteractivePlotter
-    with plt.rc_context():
-        for cls in (Plotter, InteractivePlotter):
-            legacy_global = f"clab_uw.plotting\n{cls.__name__}\n.".encode()
-            assert pickle.loads(legacy_global) is cls
-            method = pickle.loads(pickle.dumps(cls()._bounded_map))
-            assert isinstance(method.__self__, cls)
-            assert method.__func__ is cls._bounded_map
 
 
 if __name__ == "__main__":
