@@ -10,7 +10,7 @@ from typing import Any, Dict, Tuple
 import numpy as np
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler
-from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.modeling.modeler import UltrasonicModeler
 from lab_uw.visualization.inversion import InversionPlotter
 
 os.environ["MPLBACKEND"] = "Agg"

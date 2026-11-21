@@ -156,12 +156,12 @@ def validate_global_search(params):
 def _validate_runtime(params, wave_type):
     from lab_uw.execution.selection import validate as validate_adaptive
     from lab_uw.processing.filters import validate_filter_cutoffs
-    from lab_uw.fd1d import (
+    from lab_uw.modeling.fd1d import (
         BoundaryCondition, ReceiverQuantity, SourceInjection,
     )
     from lab_uw.inversion.parameters import settings as validate_material
     from lab_uw.orchestration_restart import DEFAULT_ADDITIONAL_ITERATIONS
-    from lab_uw.simulation_setup import (
+    from lab_uw.modeling.operators import (
         SpatialBoundaryMode, SpatialNormalization,
     )
 

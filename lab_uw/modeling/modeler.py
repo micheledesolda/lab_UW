@@ -1,4 +1,5 @@
-# lab_uw/forward_modeling.py
+"""Stateful 1D simulation and inversion entry points."""
+
 import pathlib
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
 
@@ -9,57 +10,20 @@ from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
     _compute_waveform_misfit,
-    _waveform_interval_indices,
-    relative_waveform_objective,
-    fit_trace_scale,
-    fit_spectral_amplitude_scale,
-    compute_log_spectral_amplitude_misfit,
-    compute_combined_initial_model_misfit,
 )
-
-from lab_uw.simulation_setup import (
-    Grid1D,
-    VelocityModel1D_DDS,
-    VelocityModel1D_SingleBlock,
-    Source1D,
-    Receiver1D,
-    SimulationTime,
-)
-from lab_uw.visualization._plotter import Plotter
-from lab_uw.fd1d import (
-    discrete_model_gradient_1d_kelvin_voigt,
-    finite_difference_1d_kelvin_voigt,
-    finite_difference_1d_receiver_trace,
-    interpolation_adjoint,
-    receiver_adjoint,
-    sample_receiver,
-)
-from lab_uw.processing.windows import sample_interval_mask
 from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.forward import propagate_receiver_trace
-from lab_uw.modeling.legacy_adjoint import (
-    compute_halfgrid_coefficients as compute_halfgrid_coefficients,
-    apply_halfgrid_operator as apply_halfgrid_operator,
-    residual_to_simulation_time as residual_to_simulation_time,
-    build_adjoint_data_gradient as build_adjoint_data_gradient,
-    discrete_adjoint_1D_kelvin_voigt as discrete_adjoint_1D_kelvin_voigt,
-    compute_forward_halfgrid_terms as compute_forward_halfgrid_terms,
-    compute_adjoint_halfgrid_terms as compute_adjoint_halfgrid_terms,
-    halfgrid_to_nodal_gradient as halfgrid_to_nodal_gradient,
-    compute_discrete_gradients_velocity_damping
-    as compute_discrete_gradients_velocity_damping,
+from lab_uw.modeling.geometry import (
+    VelocityModel1D_DDS,
+    VelocityModel1D_SingleBlock,
 )
+from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.operators import Receiver1D, Source1D
 from lab_uw.processing.spectra import compare_arrival_spectra
-from lab_uw.visualization.data import plot_spectral_comparison
-
+from lab_uw.processing.windows import sample_interval_mask
 from lab_uw.visualization import inversion as inversion_plots
-
-# Preserve imports from the original module.
-_filename_decimal = inversion_plots._filename_decimal
-_local_inversion_plot_paths = inversion_plots._local_inversion_plot_paths
-_plot_local_misfit_history = inversion_plots._plot_local_misfit_history
-shrink_grid_if_gouge_shrinks = geometry.shrink_grid_if_gouge_shrinks
-select_cross_talk_candidate = medium_properties.select_cross_talk_candidate
+from lab_uw.visualization._plotter import Plotter
+from lab_uw.visualization.data import plot_spectral_comparison
 
 
 class _FDPreparation(NamedTuple):
@@ -94,7 +58,8 @@ class _FDPreparation(NamedTuple):
 
 class UltrasonicModeler:
     """
-    Class for simulating ultrasonic wave propagation under different 1D geometries:
+    Class for simulating ultrasonic wave propagation under different 1D
+    geometries:
      - "dds": double-direct-shear geometry (two gouge layers)
      - "block": single-block geometry
     """
@@ -149,7 +114,7 @@ class UltrasonicModeler:
         SimulationTime,
         Grid1D,
         Source1D,
-        Receiver1D
+        Receiver1D,
     ]:
         """Simulate the receiver trace and publish the forward results.
 
@@ -172,6 +137,7 @@ class UltrasonicModeler:
 
         # STEEL_REFERENCE_AMPLITUDE_V1
         from lab_uw.source_amplitude import bind_forward
+
         if bind_forward(self, locals()):
             normalize_waveform = False
 
@@ -184,11 +150,13 @@ class UltrasonicModeler:
             )
         if teeth_continuous_options is not None:
             from lab_uw.teeth_continuous import forward_with_continuous
+
             return forward_with_continuous(self, locals())
         self.teeth_continuous_options = None
         self.teeth_continuous_metadata = None
         if teeth_bank_options is not None:
             from lab_uw.teeth_bank_search import forward_with_bank
+
             return forward_with_bank(self, locals())
         self.teeth_bank_options = None
 
@@ -227,12 +195,14 @@ class UltrasonicModeler:
                 )
         if source_injection is None:
             source_injection = (
-                "body_force" if embedding_mode == "effective_surface"
+                "body_force"
+                if embedding_mode == "effective_surface"
                 else "legacy_increment"
             )
         if receiver_quantity is None:
             receiver_quantity = (
-                "velocity" if embedding_mode == "effective_surface"
+                "velocity"
+                if embedding_mode == "effective_surface"
                 else "displacement"
             )
         if points_per_wavelength is None:
@@ -276,7 +246,9 @@ class UltrasonicModeler:
             observed_time=observed_time,
             source_spatial_function=prepared.source_handler.spatial_function,
             source_time_function=prepared.source_handler.time_function,
-            receiver_spatial_function=prepared.receiver_handler.spatial_function,
+            receiver_spatial_function=(
+                prepared.receiver_handler.spatial_function
+            ),
             velocity_model=prepared.velocity_model,
             damping_model=prepared.damping_model,
             density_model=prepared.density_model,
@@ -295,8 +267,6 @@ class UltrasonicModeler:
             normalization_interval=normalization_interval,
             spectral_gamma=spectral_gamma,
             objective_taper_fraction=objective_taper_fraction,
-            get_fit_trace_scale=lambda: fit_trace_scale,
-            get_waveform_objective=lambda: relative_waveform_objective,
         )
         self.synthetic_waveform = compared.synthetic_waveform
         self.raw_synthetic_waveform = compared.raw_synthetic_waveform
@@ -330,17 +300,6 @@ class UltrasonicModeler:
                 misfit_interval=misfit_interval,
                 outfile_path=plot_output_path,
             )
-
-        # if make_movie:
-        #     self.plotter.make_movie_from_simulation(
-        #         outfile_path=movie_output_path,
-        #         x=prepared.grid_handler.spatial_axis,
-        #         t=prepared.simulation_time,
-        #         sp_field=wavefield_forward,
-        #         sp_recorded=simulated_waveform,
-        #         sample_dimensions=self.sample_dimensions,
-        #         idx_dict=idx_dict,
-        #     )
 
         return (
             compared.synthetic_waveform,
@@ -376,16 +335,20 @@ class UltrasonicModeler:
         # Resolve the transducer perturbations and source multiplier.
         if montecarlo:
             spreading_factor_transmitter = montecarlo.get(
-                "spreading_factor_transmitter", 0.1)
+                "spreading_factor_transmitter", 0.1
+            )
             spreading_factor_receiver = montecarlo.get(
-                "spreading_factor_receiver", 0.1)
+                "spreading_factor_receiver", 0.1
+            )
             position2edge_transmitter = montecarlo.get(
-                "position2edge_transmitter", 0.0)
+                "position2edge_transmitter", 0.0
+            )
             position2edge_receiver = montecarlo.get(
                 "position2edge_receiver", 0.0
             )
             radius_factor_transmitter = montecarlo.get(
-                "radius_factor_transmitter", 1.0)
+                "radius_factor_transmitter", 1.0
+            )
             radius_factor_receiver = montecarlo.get(
                 "radius_factor_receiver", 1.0
             )
@@ -394,14 +357,15 @@ class UltrasonicModeler:
         else:
             spreading_factor_transmitter = 0.1
             spreading_factor_receiver = 0.1
-            position2edge_transmitter = 0.  # -0.5
-            position2edge_receiver = 0.  # -0.5
+            position2edge_transmitter = 0.0  # -0.5
+            position2edge_receiver = 0.0  # -0.5
             radius_factor_transmitter = 1
             radius_factor_receiver = 1
             multiplier_STF = 1
 
         source_receiver_config = (
-            {} if source_receiver_config is None
+            {}
+            if source_receiver_config is None
             else dict(source_receiver_config)
         )
         if embedding_mode == "effective_surface":
@@ -426,13 +390,16 @@ class UltrasonicModeler:
         spatial_boundary_mode = source_receiver_config.get(
             "spatial_boundary_mode", default_boundary_mode
         )
-        source_amplitude = float(source_receiver_config.get(
-            "source_amplitude", multiplier_STF))
+        source_amplitude = float(
+            source_receiver_config.get("source_amplitude", multiplier_STF)
+        )
 
         # Bind the assembly fields needed by the builders.
         self.wave_type = assembly_dict["wave_type"]
         self.sample_dimensions = assembly_dict["sample_dimensions"]
-        self.transmitter_position = assembly_dict.get("transmitter_position", 0.0)
+        self.transmitter_position = assembly_dict.get(
+            "transmitter_position", 0.0
+        )
         self.receiver_position = assembly_dict.get("receiver_position", 0.0)
 
         # For either "dds" or "block", we retrieve pzt and pla widths:
@@ -453,7 +420,7 @@ class UltrasonicModeler:
             side2_params = None
             pzt_layer_width = assembly_dict["pzt_layer_width"]
             pla_layer_width = assembly_dict["pla_layer_width"]
-            maximum_damping = 0.
+            maximum_damping = 0.0
 
         else:
             raise ValueError(f"Unknown geometry_type: {self.geometry_type}.")
@@ -466,7 +433,7 @@ class UltrasonicModeler:
             cmin=minimum_velocity,
             fmax=frequency_cutoff,
             grid_len=total_length,
-            ppt=self.points_per_wavelength
+            ppt=self.points_per_wavelength,
         )
         spatial_axis = grid_handler.spatial_axis
         dx = grid_handler.dx
@@ -477,7 +444,7 @@ class UltrasonicModeler:
             observed_time=observed_time,
             dx=dx,
             max_velocity=maximum_velocity,
-            max_alpha=maximum_damping
+            max_alpha=maximum_damping,
         )
         simulation_time = sim_time_handler.simulation_time
         dt = sim_time_handler.dt
@@ -515,7 +482,8 @@ class UltrasonicModeler:
             )
         self.transmitter_position_relative = float(
             source_receiver_config.get(
-                "source_position_cm", default_source_position)
+                "source_position_cm", default_source_position
+            )
         )
         source_handler = operators.build_source(
             stf_handler=stf_handler,
@@ -546,7 +514,8 @@ class UltrasonicModeler:
             )
         self.receiver_position_relative = float(
             source_receiver_config.get(
-                "receiver_position_cm", default_receiver_position)
+                "receiver_position_cm", default_receiver_position
+            )
         )
         receiver_handler = operators.build_receiver(
             spatial_axis=spatial_axis,
@@ -587,18 +556,27 @@ class UltrasonicModeler:
         frequency_min_mhz: float = 0.5,
         frequency_max_mhz: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Write the two spectral comparisons for the final direct arrival.
+        """Write the two spectral comparisons for the final direct
+        arrival.
 
-        The first compares the effective STF with the recorded direct packet.
-        The second compares recorded and simulated direct packets on exactly
+        The first compares the effective STF with the recorded direct
+        packet.
+        The second compares recorded and simulated direct packets on
+        exactly
         the same time samples used by the waveform misfit.
         """
         observed_time = np.asarray(self.observed_time, dtype=float).reshape(-1)
         observed = np.asarray(self.observed_waveform, dtype=float).reshape(-1)
-        synthetic = np.asarray(self.synthetic_waveform, dtype=float).reshape(-1)
-        direct_mask = sample_interval_mask(self.misfit_interval, observed_time.size)
+        synthetic = np.asarray(self.synthetic_waveform, dtype=float).reshape(
+            -1
+        )
+        direct_mask = sample_interval_mask(
+            self.misfit_interval, observed_time.size
+        )
         if np.count_nonzero(direct_mask) < 4:
-            raise ValueError("the direct-arrival interval needs at least four samples")
+            raise ValueError(
+                "the direct-arrival interval needs at least four samples"
+            )
 
         direct_time = observed_time[direct_mask]
         recorded_direct = observed[direct_mask]
@@ -606,7 +584,9 @@ class UltrasonicModeler:
         stf_time = np.asarray(
             self.stf_handler.metadata["time_ax_waveform"], dtype=float
         ).reshape(-1)
-        stf_waveform = np.asarray(self.stf_handler.waveform_data, dtype=float).reshape(-1)
+        stf_waveform = np.asarray(
+            self.stf_handler.waveform_data, dtype=float
+        ).reshape(-1)
 
         observed_nyquist = 0.5 / float(np.median(np.diff(direct_time)))
         stf_nyquist = 0.5 / float(np.median(np.diff(stf_time)))
@@ -620,9 +600,13 @@ class UltrasonicModeler:
             )
 
         stf_vs_recorded, recorded_vs_simulated = compare_arrival_spectra(
-            stf_time, stf_waveform, direct_time, recorded_direct,
+            stf_time,
+            stf_waveform,
+            direct_time,
+            recorded_direct,
             simulated_direct,
-            frequency_min_mhz=minimum, frequency_max_mhz=maximum,
+            frequency_min_mhz=minimum,
+            frequency_max_mhz=maximum,
         )
 
         if output_directory is not None:
@@ -651,11 +635,15 @@ class UltrasonicModeler:
             )
 
         self.spectral_shape_distance = recorded_vs_simulated.shape_distance
-        self.stf_recorded_spectral_shape_distance = stf_vs_recorded.shape_distance
+        self.stf_recorded_spectral_shape_distance = (
+            stf_vs_recorded.shape_distance
+        )
         self.spectral_diagnostics = {
             "frequency_min_mhz": minimum,
             "frequency_max_mhz": maximum,
-            "recorded_vs_simulated_distance": recorded_vs_simulated.shape_distance,
+            "recorded_vs_simulated_distance": (
+                recorded_vs_simulated.shape_distance
+            ),
             "stf_vs_recorded_distance": stf_vs_recorded.shape_distance,
         }
         return dict(self.spectral_diagnostics)
@@ -669,7 +657,8 @@ class UltrasonicModeler:
         equal_segment_weight: bool = False,
         eps: float = 1e-12,
     ) -> float:
-        """Return the relative squared L2 and spectral-shape objective total.
+        """Return the relative squared L2 and spectral-shape objective
+        total.
 
         The input traces must be one-dimensional and the same length.
         The window may be a slice, a boolean mask or an array of
@@ -689,64 +678,62 @@ class UltrasonicModeler:
             misfit_interval,
             equal_segment_weight=equal_segment_weight,
             eps=eps,
-            get_interval_indices=lambda: _waveform_interval_indices,
-            get_waveform_objective=lambda: relative_waveform_objective,
         )
 
-    def compute_amplitude_and_phase_spectrum(self, 
-                                    observed_time     : np.ndarray,
-                                    synthetic_waveform: np.ndarray,
-                                    ) -> tuple:
-            
-            n_samples = len(observed_time)
-            dt = observed_time[1]-observed_time[0]
-            self.frequencies = np.fft.rfftfreq(n_samples, d=dt)
-
-            # Compute the FFT along the sample axis
-            fft_data = np.fft.rfft(synthetic_waveform)
-
-            # Compute amplitude and phase
-            self.amplitude_spectrum = np.abs(fft_data)
-            self.phase_spectrum = np.angle(fft_data)
-
-            return self.frequencies, self.amplitude_spectrum, self.phase_spectrum
-
     def _require_legacy_adjoint_configuration(self) -> None:
-        """Prevent use of the old adjoint with a different forward operator."""
+        """Prevent use of the old adjoint with a different forward
+        operator.
+        """
         if getattr(self, "teeth_bank_options", None) is not None:
-            raise NotImplementedError("The P2 bank forward has no verified multimodal adjoint")
+            raise NotImplementedError(
+                "The P2 bank forward has no verified multimodal adjoint"
+            )
         incompatible = []
         if self.boundary_condition != "legacy_fixed":
-            incompatible.append(f"boundary_condition={self.boundary_condition!r}")
+            incompatible.append(
+                f"boundary_condition={self.boundary_condition!r}"
+            )
         if self.source_injection != "legacy_increment":
             incompatible.append(f"source_injection={self.source_injection!r}")
         if self.receiver_quantity != "displacement":
-            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
+            incompatible.append(
+                f"receiver_quantity={self.receiver_quantity!r}"
+            )
         if incompatible:
             details = ", ".join(incompatible)
             raise NotImplementedError(
                 "The current local adjoint is defined only for the historical "
-                "fixed-end, displacement-increment/displacement-sampling operator. "
+                "fixed-end, displacement-increment/displacement-sampling "
+                "operator. "
                 f"The forward run used {details}. Validate or calibrate this "
-                "configuration with the deterministic reference-block workflow "
+                "configuration with the deterministic reference-block "
+                "workflow "
                 "instead of invoking the legacy adjoint."
             )
 
     def _require_local_model_adjoint_configuration(self) -> None:
-        """Accept only model inversions whose discrete adjoint is verified."""
+        """Accept only model inversions whose discrete adjoint is
+        verified.
+        """
         if getattr(self, "teeth_bank_options", None) is not None:
-            raise NotImplementedError("The P2 bank forward is currently limited to global search")
+            raise NotImplementedError(
+                "The P2 bank forward is currently limited to global search"
+            )
         if self.embedding_mode == "legacy_stack":
             self._require_legacy_adjoint_configuration()
             return
 
         incompatible = []
         if self.boundary_condition != "free":
-            incompatible.append(f"boundary_condition={self.boundary_condition!r}")
+            incompatible.append(
+                f"boundary_condition={self.boundary_condition!r}"
+            )
         if self.source_injection != "body_force":
             incompatible.append(f"source_injection={self.source_injection!r}")
         if self.receiver_quantity != "velocity":
-            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
+            incompatible.append(
+                f"receiver_quantity={self.receiver_quantity!r}"
+            )
         if self.absorbing:
             incompatible.append("absorbing=True")
         if incompatible:
@@ -755,7 +742,7 @@ class UltrasonicModeler:
                 "calibrated free/body_force/velocity operator; got "
                 + ", ".join(incompatible)
             )
-        
+
     def run_local_inversion(
         self,
         n_iterations: int,
@@ -763,11 +750,11 @@ class UltrasonicModeler:
         dc_threshold: float = 0,
         da_max_start: float = 0,
         da_threshold: float = 0,
-        dw_max_start: float = 0,   # ignored in this fixed-source version
-        dw_threshold: float = 0,   # ignored in this fixed-source version
-        stf_duration: float = 4,   # unused here, kept for signature compatibility
-        ds_max_start: float = 0,   # ignored in this fixed-source version
-        ds_threshold: float = 0,   # ignored in this fixed-source version
+        dw_max_start: float = 0,  # ignored in this fixed-source version
+        dw_threshold: float = 0,  # ignored in this fixed-source version
+        stf_duration: float = 4,  # unused by fixed-source inversion
+        ds_max_start: float = 0,  # ignored in this fixed-source version
+        ds_threshold: float = 0,  # ignored in this fixed-source version
         reduce_factor: float = 2,
         misfit_threshold: float = 1.0e-8,
         normalize_waveform: bool = True,
@@ -827,21 +814,6 @@ class UltrasonicModeler:
             movie_output_path=movie_output_path,
             retain_wavefield=retain_wavefield,
             plot_name_prefix=plot_name_prefix,
-            get_propagator=lambda: pseudospectral_1D_damped,
-            get_build_adjoint_data_gradient=lambda: build_adjoint_data_gradient,
-            get_compute_discrete_gradients_velocity_damping=lambda: compute_discrete_gradients_velocity_damping,
-            get_discrete_adjoint_1D_kelvin_voigt=lambda: discrete_adjoint_1D_kelvin_voigt,
-            get_discrete_model_gradient_1d_kelvin_voigt=lambda: discrete_model_gradient_1d_kelvin_voigt,
-            get_finite_difference_1d_receiver_trace=lambda: finite_difference_1d_receiver_trace,
-            get_fit_trace_scale=lambda: fit_trace_scale,
-            get_geometry=lambda: geometry,
-            get_interpolation_adjoint=lambda: interpolation_adjoint,
-            get_inversion_plots=lambda: inversion_plots,
-            get_receiver_adjoint=lambda: receiver_adjoint,
-            get_relative_waveform_objective=lambda: relative_waveform_objective,
-            get_residual_to_simulation_time=lambda: residual_to_simulation_time,
-            get_sample_receiver=lambda: sample_receiver,
-            get_select_cross_talk_candidate=lambda: select_cross_talk_candidate,
         )
 
     # ------------------------------------------------------------------
@@ -852,7 +824,7 @@ class UltrasonicModeler:
         dw_threshold: float = 0,
         ds_max_start: float = 0,
         ds_threshold: float = 0,
-        stf_duration: float = 4.0,          # [µs]
+        stf_duration: float = 4.0,  # [µs]
         reduce_factor: float = 2.0,
         misfit_threshold: float = 1.0,
         normalize_waveform: bool = False,
@@ -879,8 +851,6 @@ class UltrasonicModeler:
 
         return instrument_response.run_local_source_receiver_inversion(
             self,
-            get_propagator=lambda: pseudospectral_1D_damped,
-            get_compute_misfit=lambda: self.compute_misfit,
             n_iterations=n_iterations,
             dw_max_start=dw_max_start,
             dw_threshold=dw_threshold,
@@ -901,7 +871,7 @@ class UltrasonicModeler:
         n_iterations: int,
         dw_max_start: float = 0,
         dw_threshold: float = 0,
-        stf_duration: float = 4.0,   # [µs]
+        stf_duration: float = 4.0,  # [µs]
         reduce_factor: float = 2.0,
         misfit_threshold: float = 1.0,
         normalize_waveform: bool = False,
@@ -928,8 +898,6 @@ class UltrasonicModeler:
 
         return instrument_response.run_local_stf_inversion(
             self,
-            get_propagator=lambda: pseudospectral_1D_damped,
-            get_compute_misfit=lambda: self.compute_misfit,
             n_iterations=n_iterations,
             dw_max_start=dw_max_start,
             dw_threshold=dw_threshold,
@@ -944,176 +912,3 @@ class UltrasonicModeler:
             plot_output_path=plot_output_path,
             movie_output_path=movie_output_path,
         )
-
-def pseudospectral_1D_damped(
-    num_x: int,
-    delta_x: float,
-    num_t: int,
-    delta_t: float,
-    source_spatial_function: np.ndarray,
-    source_time_function: np.ndarray,
-    velocity_model: np.ndarray,
-    damping_model: np.ndarray = None,
-    density_model: np.ndarray = None,
-    absorbing: bool = False,
-    N_pad: int = 200,
-    boundary_condition: Optional[str] = None,
-    boundary_impedance: Optional[float | Sequence[float]] = None,
-    source_injection: str = "legacy_increment",
-):
-    """
-    Backward-compatible alias for the finite-difference propagator.
-
-    The historical public name is retained because the local DDS inversion
-    methods still call it.  It was never a pseudospectral implementation.
-    Unless new options are supplied, this wrapper reproduces the old source
-    increment and endpoint treatment exactly.
-    """
-    if boundary_condition is None:
-        boundary_condition = "absorbing" if absorbing else "legacy_fixed"
-
-    return finite_difference_1d_kelvin_voigt(
-        num_x=num_x,
-        delta_x=delta_x,
-        num_t=num_t,
-        delta_t=delta_t,
-        source_spatial_function=source_spatial_function,
-        source_time_function=source_time_function,
-        velocity_model=velocity_model,
-        damping_model=damping_model,
-        density_model=density_model,
-        boundary_condition=boundary_condition,
-        boundary_impedance=boundary_impedance,
-        source_injection=source_injection,
-        n_pad=N_pad,
-    )
-
-#########################################################################
-# ------------------------------------------------------------------
-# Helper: 2‑nd derivative via *pre‑tabulated* spectral multiplier
-# ------------------------------------------------------------------
-def compute_time_derivatives(wavefield_out, delta_t):
-    """
-    Returns wavefield_tt of shape (num_t, num_x), 
-    where wavefield_tt[i, j] ~ second derivative in time of the wavefield.
-    """
-    num_t, num_x = wavefield_out.shape
-    wavefield_tt = np.zeros_like(wavefield_out)
-    
-    for ix in range(num_x):
-        # 1) Take a first derivative in time
-        # 2) Then a second derivative in time
-        first_derivative = np.gradient(wavefield_out[:, ix], delta_t)
-        second_derivative = np.gradient(first_derivative, delta_t)
-        
-        wavefield_tt[:, ix] = second_derivative
-    
-    return wavefield_tt
-
-########################################
-# JIT KERNEL FOR FASTER COMPUTATION
-#######################################
-try:
-    from numba import njit, prange
-except ImportError:  # Numba is an optional accelerator, not a runtime requirement.
-    def njit(*decorator_args, **decorator_kwargs):
-        if decorator_args and callable(decorator_args[0]) and len(decorator_args) == 1:
-            return decorator_args[0]
-
-        def decorate(function):
-            return function
-
-        return decorate
-
-    prange = range
-# ------------------------------------------------------------
-# Spatial Laplacian  ∂²u/∂x²   (shape = (num_t, num_x))
-# ------------------------------------------------------------
-@njit(parallel=True, fastmath=True)
-def compute_laplacian(u: np.ndarray, dx: float) -> np.ndarray:
-    """
-    Second spatial derivative for each time slice.
-    """
-    nt, nx = u.shape
-    coeff  = 1.0 / (dx * dx)
-    out    = np.empty_like(u)
-
-    for it in prange(nt):                     # ← parallel over time
-        # Dirichlet copy boundaries (cheap and OK for FWI)
-        out[it, 0]      = 0.0
-        out[it, nx - 1] = 0.0
-        for ix in range(1, nx - 1):
-            out[it, ix] = (u[it, ix + 1] - 2.0 * u[it, ix] + u[it, ix - 1]) * coeff
-    return out
-
-
-# ------------------------------------------------------------
-# Time derivative of Laplacian  ∂/∂t (∂²u/∂x²)
-# ------------------------------------------------------------
-@njit(parallel=True, fastmath=True)
-def compute_dt_laplacian(lap: np.ndarray, dt: float) -> np.ndarray:
-    """
-    First‑order time derivative (central differences) of a (num_t, num_x) array.
-    """
-    nt, nx = lap.shape
-    coeff  = 1.0 / (2.0 * dt)
-    out    = np.empty_like(lap)
-
-    for ix in prange(nx):                     # ← parallel over space
-        out[0, ix]       = 0.0
-        out[nt - 1, ix]  = 0.0
-        for it in range(1, nt - 1):
-            out[it, ix] = (lap[it + 1, ix] - lap[it - 1, ix]) * coeff
-    return out
-
-@njit(parallel=True, fastmath=True)
-def compute_dx(u: np.ndarray, dx: float) -> np.ndarray:
-    nt, nx = u.shape
-    coeff = 1.0 / (2.0 * dx)
-    out = np.empty_like(u)
-    for it in prange(nt):
-        out[it, 0] = 0.0
-        out[it, nx-1] = 0.0
-        for ix in range(1, nx-1):
-            out[it, ix] = (u[it, ix+1] - u[it, ix-1]) * coeff
-    return out
-
-@njit(parallel=True, fastmath=True)
-def compute_dt(u: np.ndarray, dt: float) -> np.ndarray:
-    nt, nx = u.shape
-    coeff = 1.0 / (2.0 * dt)
-    out = np.empty_like(u)
-    for ix in prange(nx):
-        out[0, ix] = 0.0
-        out[nt-1, ix] = 0.0
-        for it in range(1, nt-1):
-            out[it, ix] = (u[it+1, ix] - u[it-1, ix]) * coeff
-    return out
-
-##############################################
-# BOUNDARY CONDITION
-##############################################
-def extend_model(original_model, N_pad):
-    """
-    Extend a 1D array 'original_model' by N_pad on each side
-    by simply copying boundary values. 
-    """
-    N = len(original_model)
-    N_ext = N + 2*N_pad
-    extended = np.zeros(N_ext)
-    
-    # Fill interior
-    extended[N_pad:N_pad+N] = original_model[:]
-    
-    # Left padding
-    for i in range(N_pad):
-        extended[N_pad - 1 - i] = original_model[0]  # copy left boundary value
-    
-    # Right padding
-    for i in range(N_pad):
-        extended[N_pad+N + i] = original_model[-1]   # copy right boundary value
-    
-    return extended
-
-def sigmoid(z):
-    return 1/(1 + np.exp(-z))

@@ -228,8 +228,6 @@ def _compare_forward_trace(
     normalization_interval,
     spectral_gamma,
     objective_taper_fraction,
-    get_fit_trace_scale,
-    get_waveform_objective,
 ) -> _ForwardTraceComparison:
     """Compare traces on the misfit window after optional amplitude fit.
 
@@ -248,14 +246,14 @@ def _compare_forward_trace(
             if normalization_interval is None
             else normalization_interval
         )
-        scale = get_fit_trace_scale()(
+        scale = fit_trace_scale(
             observed_waveform=observed_waveform,
             synthetic_waveform=synthetic_waveform,
             misfit_interval=scale_interval,
         )
         synthetic_waveform *= scale
 
-    objective = get_waveform_objective()(
+    objective = relative_waveform_objective(
         observed_waveform,
         synthetic_waveform,
         misfit_interval,
@@ -276,14 +274,11 @@ def _compute_waveform_misfit(
     *,
     equal_segment_weight: bool,
     eps: float,
-    get_interval_indices,
-    get_waveform_objective,
 ) -> float:
     """Evaluate relative squared L2 plus the spectral-shape penalty.
 
     Equal segment weighting averages the full objective of each
-    contiguous
-    block. Resolve the evaluator for each objective call.
+    contiguous block.
     """
 
     def _split_into_segments(idxs: np.ndarray) -> list[np.ndarray]:
@@ -297,7 +292,7 @@ def _compute_waveform_misfit(
     if synthetic_waveform.size != observed_waveform.size:
         raise ValueError(
             "Synthetic and observed waveforms must have same length")
-    idx = get_interval_indices()(
+    idx = _waveform_interval_indices(
         misfit_interval,
         observed_waveform.size,
     )
@@ -306,7 +301,7 @@ def _compute_waveform_misfit(
         values = []
         for segment in _split_into_segments(idx):
             values.append(
-                get_waveform_objective()(
+                relative_waveform_objective(
                     observed_waveform,
                     synthetic_waveform,
                     segment,
@@ -317,7 +312,7 @@ def _compute_waveform_misfit(
         return float(np.mean(values))
 
     return float(
-        get_waveform_objective()(
+        relative_waveform_objective(
             observed_waveform,
             synthetic_waveform,
             idx,

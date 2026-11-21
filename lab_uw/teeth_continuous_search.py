@@ -27,7 +27,7 @@ def _initialize(context):
     _WORKER=dict(context,provider=ContinuousMatrixProvider(context['options'],context['rows'],context['mode']))
 
 def _model(context,provider,index,plot=False):
-    from .forward_modeling import UltrasonicModeler
+    from .modeling.modeler import UltrasonicModeler
     row=context['rows'][index];mode=context['mode'];params=context['params']
     options=dict(context['options'],backend=provider.backend,_bank=provider,material_index=index)
     assembly=candidate_assembly(context['assembly'],row,mode,options)

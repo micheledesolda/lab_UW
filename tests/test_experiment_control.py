@@ -368,7 +368,7 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
                                    backend, window):
     import lab_uw
     from lab_uw import teeth_bank_search as bank, teeth_continuous_search
-    from lab_uw.forward_modeling import UltrasonicModeler
+    from lab_uw.modeling.modeler import UltrasonicModeler
 
     document["local_inversion"]["run_local_inversion"] = False
     document["local_inversion"]["adaptive_inversion"]["enabled"] = False

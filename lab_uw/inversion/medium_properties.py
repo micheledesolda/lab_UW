@@ -6,6 +6,27 @@ from typing import Any, Dict, Optional
 import matplotlib.pyplot as plt
 import numpy as np
 
+from lab_uw.inversion.objective import (
+    fit_trace_scale,
+    relative_waveform_objective,
+)
+from lab_uw.modeling import geometry
+from lab_uw.modeling.fd1d import (
+    discrete_model_gradient_1d_kelvin_voigt,
+    finite_difference_1d_kelvin_voigt,
+    finite_difference_1d_receiver_trace,
+    interpolation_adjoint,
+    receiver_adjoint,
+    sample_receiver,
+)
+from lab_uw.modeling.legacy_adjoint import (
+    build_adjoint_data_gradient,
+    compute_discrete_gradients_velocity_damping,
+    discrete_adjoint_1D_kelvin_voigt,
+    residual_to_simulation_time,
+)
+from lab_uw.visualization import inversion as inversion_plots
+
 
 def select_cross_talk_candidate(
     current_misfit: float,
@@ -103,22 +124,6 @@ def run_medium_properties_inversion(
     movie_output_path: Optional[str] = "simulation_movie.mp4",
     retain_wavefield: bool = True,
     plot_name_prefix: Optional[str] = None,
-    *,
-    get_propagator,
-    get_build_adjoint_data_gradient,
-    get_compute_discrete_gradients_velocity_damping,
-    get_discrete_adjoint_1D_kelvin_voigt,
-    get_discrete_model_gradient_1d_kelvin_voigt,
-    get_finite_difference_1d_receiver_trace,
-    get_fit_trace_scale,
-    get_geometry,
-    get_interpolation_adjoint,
-    get_inversion_plots,
-    get_receiver_adjoint,
-    get_relative_waveform_objective,
-    get_residual_to_simulation_time,
-    get_sample_receiver,
-    get_select_cross_talk_candidate,
 ) -> None:
     """Update the modeler with the accepted material model.
 
@@ -194,7 +199,7 @@ def run_medium_properties_inversion(
         self.local_density_bounds_g_cm3 = self.optimization_policy[
             "density_bounds_g_cm3"
         ]
-    fit_local_scale = get_fit_trace_scale()
+    fit_local_scale = fit_trace_scale
     if invert_density:
         from functools import partial
         from lab_uw.inversion.objective import fit_density_trace_scale
@@ -218,7 +223,7 @@ def run_medium_properties_inversion(
         new_src_sp,
         new_rcv_sp,
         removed_idx,
-    ) = get_geometry().shrink_grid_if_gouge_shrinks(
+    ) = geometry.shrink_grid_if_gouge_shrinks(
         assembly_dict=self.assembly_dict,
         idx_dict=self.velocity_model_handler.idx_dict,
         spatial_axis=self.grid_handler.spatial_axis,
@@ -246,7 +251,6 @@ def run_medium_properties_inversion(
     # ------------------------------------------------------------------
     # 1) RE-BIND ALL locals AFTER SHRINK
     # ------------------------------------------------------------------
-    absorbing = self.absorbing
 
     observed_time = self.observed_time
     observed_waveform = self.observed_waveform
@@ -339,10 +343,10 @@ def run_medium_properties_inversion(
             strategy=update_strategy,
             dc=dc_max_start,
             da=da_max_start,
-            objective=get_relative_waveform_objective(),
+            objective=relative_waveform_objective,
         )
         return
-    initial_wavefield_forward = get_propagator()(
+    initial_wavefield_forward = finite_difference_1d_kelvin_voigt(
         num_x=num_x,
         delta_x=delta_x,
         num_t=num_t,
@@ -352,13 +356,12 @@ def run_medium_properties_inversion(
         velocity_model=initial_velocity_model,
         damping_model=initial_damping_model,
         density_model=best_density_model,
-        absorbing=absorbing,
         boundary_condition=self.boundary_condition,
         boundary_impedance=self.boundary_impedance,
         source_injection=self.source_injection,
     )
 
-    initial_simulated_waveform = get_sample_receiver()(
+    initial_simulated_waveform = sample_receiver(
         initial_wavefield_forward,
         initial_receiver_spatial_function,
         quantity=self.receiver_quantity,
@@ -413,7 +416,7 @@ def run_medium_properties_inversion(
                 )
             else:
                 reference_scale = best_trace_scale
-            reference_misfit = get_relative_waveform_objective()(
+            reference_misfit = relative_waveform_objective(
                 reference_obs, initial_synthetic_waveform * reference_scale,
                 misfit_interval, spectral_gamma=spectral_gamma,
                 taper_fraction=objective_taper_fraction)['total']
@@ -442,7 +445,7 @@ def run_medium_properties_inversion(
             }
     initial_synthetic_waveform *= best_trace_scale
 
-    best_objective = get_relative_waveform_objective()(
+    best_objective = relative_waveform_objective(
         observed_waveform,
         initial_synthetic_waveform,
         misfit_interval,
@@ -608,7 +611,7 @@ def run_medium_properties_inversion(
         else:
             trace_scale = 1.0
         synthetic_waveform *= trace_scale
-        objective = get_relative_waveform_objective()(
+        objective = relative_waveform_objective(
             observed_waveform,
             synthetic_waveform,
             misfit_interval,
@@ -620,7 +623,7 @@ def run_medium_properties_inversion(
     def _evaluate_receiver_only_candidate(
         velocity_model, damping_model, candidate_density=None
     ):
-        simulated_waveform = get_finite_difference_1d_receiver_trace()(
+        simulated_waveform = finite_difference_1d_receiver_trace(
             num_x=num_x,
             delta_x=delta_x,
             num_t=num_t,
@@ -645,7 +648,7 @@ def run_medium_properties_inversion(
     def _evaluate_full_candidate(
         velocity_model, damping_model, candidate_density=None
     ):
-        wavefield = get_propagator()(
+        wavefield = finite_difference_1d_kelvin_voigt(
             num_x=num_x,
             delta_x=delta_x,
             num_t=num_t,
@@ -659,12 +662,11 @@ def run_medium_properties_inversion(
                 if candidate_density is None
                 else candidate_density
             ),
-            absorbing=absorbing,
             boundary_condition=self.boundary_condition,
             boundary_impedance=self.boundary_impedance,
             source_injection=self.source_injection,
         )
-        simulated_waveform = get_sample_receiver()(
+        simulated_waveform = sample_receiver(
             wavefield,
             best_receiver_spatial_function,
             quantity=self.receiver_quantity,
@@ -770,7 +772,7 @@ def run_medium_properties_inversion(
             # ----------------------------------------------------------
             # DATA RESIDUAL ON OBSERVED GRID
             # ----------------------------------------------------------
-            objective_with_gradient = get_relative_waveform_objective()(
+            objective_with_gradient = relative_waveform_objective(
                 observed_waveform,
                 best_synthetic_waveform,
                 misfit_interval,
@@ -790,19 +792,19 @@ def run_medium_properties_inversion(
                 # Exact transpose of both interpolation and velocity
                 # receiver sampling, followed by reverse differentiation
                 # of the free-boundary leapfrog recurrence.
-                trace_gradient_sim = get_interpolation_adjoint()(
+                trace_gradient_sim = interpolation_adjoint(
                     simulation_time,
                     observed_time,
                     trace_gradient_obs,
                 )
-                dJdu = get_receiver_adjoint()(
+                dJdu = receiver_adjoint(
                     trace_gradient_sim,
                     best_receiver_spatial_function,
                     quantity=self.receiver_quantity,
                     delta_t=delta_t,
                 )
                 material_gradient_result = (
-                    get_discrete_model_gradient_1d_kelvin_voigt()(
+                    discrete_model_gradient_1d_kelvin_voigt(
                         wavefield=best_wavefield_forward,
                         wavefield_gradient=dJdu,
                         velocity_model=best_velocity_model,
@@ -828,16 +830,16 @@ def run_medium_properties_inversion(
                     ) = material_gradient_result
                 del material_gradient_result
             else:
-                residual_sim = get_residual_to_simulation_time()(
+                residual_sim = residual_to_simulation_time(
                     observed_time=observed_time,
                     simulation_time=simulation_time,
                     observed_residual=trace_gradient_obs,
                 )
-                dJdu = get_build_adjoint_data_gradient()(
+                dJdu = build_adjoint_data_gradient(
                     residual_sim=residual_sim,
                     receiver_spatial_function=best_receiver_spatial_function,
                 )
-                adjoint_wavefield = get_discrete_adjoint_1D_kelvin_voigt()(
+                adjoint_wavefield = discrete_adjoint_1D_kelvin_voigt(
                     dJdu=dJdu,
                     velocity_model=best_velocity_model,
                     damping_model=best_damping_model,
@@ -845,7 +847,7 @@ def run_medium_properties_inversion(
                     delta_t=delta_t,
                 )
                 gradient_vel, gradient_damp = (
-                    get_compute_discrete_gradients_velocity_damping()(
+                    compute_discrete_gradients_velocity_damping(
                         wavefield_forward=best_wavefield_forward,
                         adjoint_wavefield=adjoint_wavefield,
                         velocity_model=best_velocity_model,
@@ -1032,7 +1034,7 @@ def run_medium_properties_inversion(
                         candidate_results["joint"][2][2]["total"]
                     )
 
-                selection = get_select_cross_talk_candidate()(
+                selection = select_cross_talk_candidate(
                     current_misfit=best_misfit,
                     velocity_only_misfit=velocity_only_misfit,
                     damping_only_misfit=damping_only_misfit,
@@ -1242,7 +1244,7 @@ def run_medium_properties_inversion(
 
         damping_label = str(
             round(self.average_gouge_damping, 5)).replace(".", ",")
-        native_best_trace = get_sample_receiver()(
+        native_best_trace = sample_receiver(
             best_wavefield_forward, best_receiver_spatial_function,
             quantity=self.receiver_quantity, delta_t=delta_t, delta_x=delta_x,
             velocity_model=best_velocity_model,
@@ -1251,7 +1253,7 @@ def run_medium_properties_inversion(
         )
         update_model_kinematics(self, native_trace=native_best_trace)
         velocity_label = filename_label(self)
-        misfit_label = get_inversion_plots()._filename_decimal(best_misfit, 4)
+        misfit_label = inversion_plots._filename_decimal(best_misfit, 4)
         label = (
             f"_{velocity_label}_damping_{damping_label}"
             f"_FWI_misfit_{misfit_label}"
@@ -1268,7 +1270,7 @@ def run_medium_properties_inversion(
             waveform_output_path,
             velocity_model_output_path,
             damping_model_output_path,
-        ) = get_inversion_plots()._local_inversion_plot_paths(
+        ) = inversion_plots._local_inversion_plot_paths(
             record_output_directory,
             label,
             name_prefix=plot_name_prefix,
@@ -1294,7 +1296,7 @@ def run_medium_properties_inversion(
             quantity="damping",
         )
 
-        get_inversion_plots()._plot_local_misfit_history(
+        inversion_plots._plot_local_misfit_history(
             self.local_inversion_history,
             record_output_directory /
             f"{waveform_output_path.name}_misfit_vs_iterations.png",
@@ -1343,7 +1345,6 @@ def reuse_material_model(
     require_unit_scale(sim, scale)
     require_unit_scale(sim, getattr(sim, "reference_trace_scale", None))
 
-    from lab_uw.fd1d import finite_difference_1d_receiver_trace
     from .kinematics import update_model_kinematics
 
     if scale is None:

@@ -16,7 +16,7 @@ import hashlib
 import json
 import numpy as np
 from scipy.optimize import brentq
-from lab_uw.fd1d import finite_difference_1d_receiver_trace
+from lab_uw.modeling.fd1d import finite_difference_1d_receiver_trace
 
 GROOVES = {
     "groove_sb1": "side_block_1",

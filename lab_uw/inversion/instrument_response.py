@@ -1,12 +1,9 @@
 """Calibrate a model with prepared instrument operators.
 
-The caller validates the forward configuration and supplies late lookups
-for the propagator and misfit evaluator. The model remains the mutable
-context for handler updates, plotting and publication of the best
-result.
+The caller validates the forward configuration. The model holds the
+handlers, plotter and best result.
 """
 
-from collections.abc import Callable
 from typing import Optional
 
 import matplotlib.pyplot as plt
@@ -14,6 +11,7 @@ import numpy as np
 
 from lab_uw.inversion.objective import fit_trace_scale
 from lab_uw.modeling import geometry
+from lab_uw.modeling.fd1d import finite_difference_1d_kelvin_voigt
 from lab_uw.modeling.legacy_adjoint import (
     build_adjoint_data_gradient,
     discrete_adjoint_1D_kelvin_voigt,
@@ -64,8 +62,6 @@ def _shrink_calibration_grid(model):
 def run_local_source_receiver_inversion(
     model,
     *,
-    get_propagator: Callable[[], Callable[..., np.ndarray]],
-    get_compute_misfit: Callable[[], Callable[..., float]],
     n_iterations: int,
     dw_max_start: float = 0,
     dw_threshold: float = 0,
@@ -145,7 +141,7 @@ def run_local_source_receiver_inversion(
     # ------------------------------------------------------------------
     # 3) INITIAL FORWARD + MISFIT
     # ------------------------------------------------------------------
-    initial_wavefield_forward = get_propagator()(
+    initial_wavefield_forward = finite_difference_1d_kelvin_voigt(
         num_x=num_x,
         delta_x=delta_x,
         num_t=num_t,
@@ -154,7 +150,8 @@ def run_local_source_receiver_inversion(
         source_time_function=initial_source_time_function,
         velocity_model=fixed_velocity_model,
         damping_model=fixed_damping_model,
-        absorbing=absorbing,
+        boundary_condition="absorbing" if absorbing else "legacy_fixed",
+        source_injection="legacy_increment",
     )
 
     initial_simulated_waveform = np.sum(
@@ -180,7 +177,7 @@ def run_local_source_receiver_inversion(
     else:
         fixed_trace_scale = 1.0
 
-    initial_misfit = get_compute_misfit()(
+    initial_misfit = model.compute_misfit(
         observed_waveform=observed_waveform,
         synthetic_waveform=initial_synthetic_waveform,
         misfit_interval=misfit_interval
@@ -356,7 +353,7 @@ def run_local_source_receiver_inversion(
         # ------------------------------------------------------------------
         # FORWARD MODEL WITH UPDATED SOURCE / RECEIVER
         # ------------------------------------------------------------------
-        wavefield_forward_updated = get_propagator()(
+        wavefield_forward_updated = finite_difference_1d_kelvin_voigt(
             num_x=num_x,
             delta_x=delta_x,
             num_t=num_t,
@@ -365,7 +362,8 @@ def run_local_source_receiver_inversion(
             source_time_function=updated_source_time_function,
             velocity_model=fixed_velocity_model,
             damping_model=fixed_damping_model,
-            absorbing=absorbing
+            boundary_condition="absorbing" if absorbing else "legacy_fixed",
+            source_injection="legacy_increment",
         )
 
         updated_simulated_waveform = np.sum(
@@ -381,7 +379,7 @@ def run_local_source_receiver_inversion(
         if normalize_waveform:
             updated_synthetic_waveform *= fixed_trace_scale
 
-        updated_misfit = get_compute_misfit()(
+        updated_misfit = model.compute_misfit(
             observed_waveform=observed_waveform,
             synthetic_waveform=updated_synthetic_waveform,
             misfit_interval=misfit_interval
@@ -472,8 +470,6 @@ def run_local_source_receiver_inversion(
 def run_local_stf_inversion(
     model,
     *,
-    get_propagator: Callable[[], Callable[..., np.ndarray]],
-    get_compute_misfit: Callable[[], Callable[..., float]],
     n_iterations: int,
     dw_max_start: float = 0,
     dw_threshold: float = 0,
@@ -533,7 +529,7 @@ def run_local_stf_inversion(
     # ------------------------------------------------------------------
     # 3) INITIAL FORWARD + MISFIT
     # ------------------------------------------------------------------
-    initial_wavefield_forward = get_propagator()(
+    initial_wavefield_forward = finite_difference_1d_kelvin_voigt(
         num_x=num_x,
         delta_x=delta_x,
         num_t=num_t,
@@ -542,7 +538,8 @@ def run_local_stf_inversion(
         source_time_function=initial_source_time_function,
         velocity_model=fixed_velocity_model,
         damping_model=fixed_damping_model,
-        absorbing=absorbing,
+        boundary_condition="absorbing" if absorbing else "legacy_fixed",
+        source_injection="legacy_increment",
     )
 
     initial_simulated_waveform = np.sum(
@@ -565,7 +562,7 @@ def run_local_stf_inversion(
     else:
         fixed_trace_scale = 1.0
 
-    initial_misfit = get_compute_misfit()(
+    initial_misfit = model.compute_misfit(
         observed_waveform=observed_waveform,
         synthetic_waveform=initial_synthetic_waveform,
         misfit_interval=misfit_interval,
@@ -679,7 +676,7 @@ def run_local_stf_inversion(
         # ------------------------------------------------------------------
         # FORWARD MODEL WITH UPDATED STF
         # ------------------------------------------------------------------
-        wavefield_forward_updated = get_propagator()(
+        wavefield_forward_updated = finite_difference_1d_kelvin_voigt(
             num_x=num_x,
             delta_x=delta_x,
             num_t=num_t,
@@ -688,7 +685,8 @@ def run_local_stf_inversion(
             source_time_function=updated_source_time_function,
             velocity_model=fixed_velocity_model,
             damping_model=fixed_damping_model,
-            absorbing=absorbing,
+            boundary_condition="absorbing" if absorbing else "legacy_fixed",
+            source_injection="legacy_increment",
         )
 
         updated_simulated_waveform = np.sum(
@@ -704,7 +702,7 @@ def run_local_stf_inversion(
         if normalize_waveform:
             updated_synthetic_waveform *= fixed_trace_scale
 
-        updated_misfit = get_compute_misfit()(
+        updated_misfit = model.compute_misfit(
             observed_waveform=observed_waveform,
             synthetic_waveform=updated_synthetic_waveform,
             misfit_interval=misfit_interval,

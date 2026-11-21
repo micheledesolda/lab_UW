@@ -21,7 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.processing.spectra import compare_spectral_shapes  # noqa: E402
 from lab_uw.visualization.data import plot_spectral_comparison  # noqa: E402
 from lab_uw.validation.synthetic.models import (

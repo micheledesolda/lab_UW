@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from lab_uw.fd1d import (
+from lab_uw.modeling.fd1d import (
     discrete_model_gradient_1d_kelvin_voigt,
     finite_difference_1d_kelvin_voigt,
     interpolation_adjoint,

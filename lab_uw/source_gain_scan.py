@@ -56,7 +56,7 @@ def score_gains(observed, prediction, interval, gains, *, gamma=1., taper=0.):
 
 
 def _worker(task):
-    from .forward_modeling import UltrasonicModeler
+    from .modeling.modeler import UltrasonicModeler
     i, arguments, gains, gamma, taper = task
     model = UltrasonicModeler()
     model.forward_simulation(**arguments)

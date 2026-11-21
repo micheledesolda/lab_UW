@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from lab_uw.fd1d import (
+from lab_uw.modeling.fd1d import (
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
     sample_receiver,

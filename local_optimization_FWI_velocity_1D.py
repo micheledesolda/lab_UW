@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, MechanicalDataHandler
 from lab_uw.directory_manager import DirectoryManager
-from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
     direct_misfit_interval,

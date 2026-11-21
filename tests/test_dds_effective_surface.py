@@ -2,13 +2,10 @@ import unittest
 
 import numpy as np
 
-from lab_uw.fd1d import finite_difference_1d_receiver_trace
-from lab_uw.simulation_setup import (
-    Grid1D,
-    Receiver1D,
-    Source1D,
-    VelocityModel1D_DDS,
-)
+from lab_uw.modeling.fd1d import finite_difference_1d_receiver_trace
+from lab_uw.modeling.geometry import VelocityModel1D_DDS
+from lab_uw.modeling.grid import Grid1D
+from lab_uw.modeling.operators import Receiver1D, Source1D
 
 
 class DDSEffectiveSurfaceTests(unittest.TestCase):

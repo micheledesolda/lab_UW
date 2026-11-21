@@ -1,13 +1,869 @@
 """Geometry updates for the one-dimensional model grid."""
 
-from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import (
+    Any,
+    Dict,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 import numpy as np
 
-from lab_uw.simulation_setup import (
-    VelocityModel1D_DDS,
-    VelocityModel1D_SingleBlock,
-)
+
+class VelocityModel1DBase(ABC):
+    """Build material fields on a grid in cm.
+
+    The region indices select nodes of x. At each node, velocity is in
+    cm/µs, Kelvin–Voigt damping in cm²/µs and density in g/cm³ when
+    supplied in physical units.
+    """
+
+    def __init__(
+        self,
+        x: np.ndarray,
+        sample_dimensions: Tuple[float, ...],
+        pzt_layer_width: float,
+        pla_layer_width: float,
+        pzt_velocity: float,
+        pla_velocity: float,
+        outfile_path: Optional[Path] = None,
+    ):
+        self.x = x
+        self.sample_dimensions = sample_dimensions
+
+        self.pzt_layer_width = float(pzt_layer_width)
+        self.pla_layer_width = float(pla_layer_width)
+
+        self.pzt_velocity = float(pzt_velocity)
+        self.pla_velocity = float(pla_velocity)
+
+        self.outfile_path = outfile_path
+
+        self.layer_starts: Optional[np.ndarray] = None
+        self.idx_dict: Dict[str, np.ndarray] = {}
+        self.velocity_array: Optional[np.ndarray] = None
+        self.damping_array: Optional[np.ndarray] = None
+        self.density_array: Optional[np.ndarray] = None
+
+    @abstractmethod
+    def build_velocity_model(self):
+        pass
+
+    @abstractmethod
+    def compute_layer_positions(self):
+        pass
+
+    @abstractmethod
+    def define_region_indices(self):
+        pass
+
+    @abstractmethod
+    def initialize_velocity_array(self):
+        pass
+
+    @abstractmethod
+    def assign_velocities(self):
+        pass
+
+    @abstractmethod
+    def apply_smoothing_between(self):
+        pass
+
+    def assign_constant_velocity(self, region_name: str, velocity: float):
+        """
+        Assign a uniform velocity to 'region_name' if it exists in
+        self.idx_dict.
+        """
+        indices = self.idx_dict.get(region_name, [])
+        if indices.size:
+            self.velocity_array[indices] = velocity
+
+    def _smooth_velocity_interface(
+        self,
+        region_from,
+        region_to,
+        n_smooth,
+        vel_from,
+        vel_to,
+    ):
+        if region_from not in self.idx_dict or region_to not in self.idx_dict:
+            return
+        idx_from = np.sort(self.idx_dict[region_from])
+        idx_to = np.sort(self.idx_dict[region_to])
+        if idx_from.size == 0 or idx_to.size == 0:
+            return
+        tail_size = min(n_smooth, idx_from.size)
+        head_size = min(n_smooth, idx_to.size)
+        boundary = np.concatenate([idx_from[-tail_size:], idx_to[:head_size]])
+        if boundary.size >= 2:
+            self.velocity_array[boundary] = np.linspace(
+                vel_from, vel_to, boundary.size
+            )
+
+    def plot(
+        self,
+        model,
+        outfile_path: Optional[str] = None,
+        quantity: str = "velocity",
+    ):
+        if outfile_path is None:
+            outfile_path = self.outfile_path
+
+        from lab_uw.visualization.models import ModelPlotter
+
+        ModelPlotter().plot_velocity_model(
+            x=self.x,
+            c=model,
+            idx_dict=self.idx_dict,
+            dx=self.x[1] - self.x[0],
+            pzt_layer_width=self.pzt_layer_width,
+            pla_layer_width=self.pla_layer_width,
+            outfile_path=outfile_path,
+            quantity=quantity,
+        )
+
+
+class VelocityModel1D_SingleBlock(VelocityModel1DBase):
+    """
+    Single-block 1D velocity model:
+      PLA -> PZT -> BLOCK -> PZT -> PLA
+    with the 'apply_smoothing(region_from, region_to, n_smooth)'
+    approach.
+    """
+
+    def __init__(
+        self,
+        x: np.ndarray,
+        sample_dimensions: Tuple[float],
+        x_transmitter: float,
+        x_receiver: float,
+        pzt_layer_width: float,
+        pla_layer_width: float,
+        block_velocity: float,
+        pzt_velocity: float,
+        pla_velocity: float,
+        plotting: bool = False,
+        outfile_path: Optional[Path] = None,
+        block_density: float = 1.0,
+        pzt_density: float = 1.0,
+        pla_density: float = 1.0,
+    ):
+
+        super().__init__(
+            x=x,
+            sample_dimensions=sample_dimensions,
+            pzt_layer_width=pzt_layer_width,
+            pla_layer_width=pla_layer_width,
+            pzt_velocity=pzt_velocity,
+            pla_velocity=pla_velocity,
+            outfile_path=outfile_path,
+        )
+
+        self.block_velocity = float(block_velocity)
+        self.block_density = float(block_density)
+        self.pzt_density = float(pzt_density)
+        self.pla_density = float(pla_density)
+        self.x_transmitter = x_transmitter
+        self.x_receiver = x_receiver
+        self.plotting = plotting
+        self.velocity_array: np.ndarray = None
+        self.damping_array: np.ndarray = None
+        self.density_array: np.ndarray = None
+
+        # Build the model
+        self.build_velocity_model()
+
+    def build_velocity_model(self):
+        """
+        Master method that calls all steps in order.
+        """
+        self.compute_layer_positions()
+        self.define_region_indices()
+        self.initialize_velocity_array()
+        self.assign_velocities()
+
+        # Patch final index if needed
+        if len(self.x) > 1:
+            self.velocity_array[-1] = self.velocity_array[-2]
+
+        self.initialize_damping_array()
+        self.initialize_density_array()
+        self.assign_densities()
+
+    def compute_layer_positions(self):
+        """
+        [PLA, PZT, BLOCK, PZT, PLA].
+        Possibly adjust block length by x_transmitter/x_receiver if
+        desired.
+        """
+        if len(self.sample_dimensions) != 1:
+            raise ValueError(
+                "Expected exactly 1 item in sample_dimensions for "
+                "single-block model."
+            )
+
+        block_total_length = self.sample_dimensions[0]
+        # block_length = block_total_length - (self.x_transmitter +
+        # self.x_receiver)
+        block_length = block_total_length
+
+        self.layer_thicknesses = [
+            self.pla_layer_width,
+            self.pzt_layer_width,
+            block_length,
+            self.pzt_layer_width,
+            self.pla_layer_width,
+        ]
+        self.layer_starts = np.concatenate(
+            ([0.0], np.cumsum(self.layer_thicknesses))
+        )
+
+    def define_region_indices(self):
+        x = self.x
+        regions = ["pla_1", "pzt_1", "block", "pzt_2", "pla_2"]
+        self.idx_dict.clear()
+        for i, region in enumerate(regions):
+            start = self.layer_starts[i]
+            end = self.layer_starts[i + 1]
+            idx = np.where((x >= start) & (x <= end))[0]
+            self.idx_dict[region] = idx
+
+    def initialize_velocity_array(self):
+        self.velocity_array = self.block_velocity * np.ones_like(self.x)
+
+    def initialize_damping_array(self):
+        self.damping_array = np.zeros_like(self.x)
+
+    def initialize_density_array(self):
+        self.density_array = self.block_density * np.ones_like(self.x)
+
+    def assign_densities(self):
+        density_map = {
+            "pla_1": self.pla_density,
+            "pzt_1": self.pzt_density,
+            "block": self.block_density,
+            "pzt_2": self.pzt_density,
+            "pla_2": self.pla_density,
+        }
+        for region, density in density_map.items():
+            indices = self.idx_dict.get(region, np.array([], dtype=int))
+            self.density_array[indices] = density
+        if len(self.x) > 1:
+            self.density_array[-1] = self.density_array[-2]
+
+    def assign_velocities(self):
+        self.assign_constant_velocity("pla_1", self.pla_velocity)
+        self.assign_constant_velocity("pzt_1", self.pzt_velocity)
+        self.assign_constant_velocity("block", self.block_velocity)
+        self.assign_constant_velocity("pzt_2", self.pzt_velocity)
+        self.assign_constant_velocity("pla_2", self.pla_velocity)
+
+        # Patch final index if needed
+        if len(self.x) > 1:
+            self.velocity_array[-1] = self.velocity_array[-2]
+
+    def apply_smoothing_between(
+        self, region_from: str, region_to: str, n_smooth: int
+    ):
+        """Smooth the interface with the block's nominal velocities."""
+        region_velocity_map = {
+            "pla_1": self.pla_velocity,
+            "pzt_1": self.pzt_velocity,
+            "block": self.block_velocity,
+            "pzt_2": self.pzt_velocity,
+            "pla_2": self.pla_velocity,
+        }
+
+        vel_from = region_velocity_map.get(region_from)
+        vel_to = region_velocity_map.get(region_to)
+        if vel_from is None or vel_to is None:
+            return
+        self._smooth_velocity_interface(
+            region_from, region_to, n_smooth, vel_from, vel_to
+        )
+
+
+class VelocityModel1D_DDS(VelocityModel1DBase):
+    """
+    A 1D velocity model for a double-direct-shear (DDS) test sample
+    that includes grooves, gouge layers, side blocks, central block,
+    etc.
+
+    Legacy layer layout (from left to right):
+        1.  pla_1
+        2.  pzt_1
+        3.  side_block_1
+        4.  groove_sb1
+        5.  gouge_1
+        6.  groove_cb1
+        7.  central_block
+        8.  groove_cb2
+        9.  gouge_2
+        10. groove_sb2
+        11. side_block_2
+        12. pzt_2
+        13. pla_2
+
+    The lengths of each region come from `sample_dimensions` and the
+    various
+    groove/gouge offsets. At the end, we optionally apply smoothing
+    between
+    two specific boundaries, in the same style as the single-block
+    approach.
+    """
+
+    def __init__(
+        self,
+        x: np.ndarray,
+        sample_dimensions: Tuple[float, float, float, float, float],
+        x_transmitter: float,
+        x_receiver: float,
+        pzt_layer_width: float,
+        pla_layer_width: float,
+        h_groove_side: float,
+        h_groove_central: float,
+        block_velocity: float,
+        # Gouge velocity can be a tuple of floats or arrays:
+        # (gouge_1_vel, gouge_2_vel)
+        gouge_velocity: Union[
+            Tuple[float, float], Tuple[np.ndarray, np.ndarray]
+        ],
+        gouge_damping: Union[
+            Tuple[float, float], Tuple[np.ndarray, np.ndarray]
+        ],
+        pzt_velocity: float,
+        pla_velocity: float,
+        outfile_path: Optional[Path] = None,
+        plotting: bool = False,
+        include_transducer_layers: bool = True,
+        block_density: Union[float, Dict[str, float]] = 1.0,
+        gouge_density: Tuple[float, float] = (1.0, 1.0),
+        pzt_density: float = 1.0,
+        pla_density: float = 1.0,
+    ):
+        super().__init__(
+            x=x,
+            sample_dimensions=sample_dimensions,
+            pzt_layer_width=pzt_layer_width,
+            pla_layer_width=pla_layer_width,
+            pzt_velocity=pzt_velocity,
+            pla_velocity=pla_velocity,
+            outfile_path=outfile_path,
+        )
+
+        if isinstance(block_velocity, dict):
+            self.block_velocity_side1 = float(block_velocity["side1"])
+            self.block_velocity_central = float(block_velocity["central"])
+            self.block_velocity_side2 = float(block_velocity["side2"])
+            self.h_groove_side = h_groove_side
+            self.h_groove_central = h_groove_central
+        else:
+            self.block_velocity_side1 = float(block_velocity)
+            self.block_velocity_central = float(block_velocity)
+            self.block_velocity_side2 = float(block_velocity)
+
+        if isinstance(block_density, dict):
+            self.block_density_side1 = float(block_density["side1"])
+            self.block_density_central = float(block_density["central"])
+            self.block_density_side2 = float(block_density["side2"])
+        else:
+            self.block_density_side1 = float(block_density)
+            self.block_density_central = float(block_density)
+            self.block_density_side2 = float(block_density)
+        self.gouge_density = tuple(float(value) for value in gouge_density)
+        self.pzt_density = float(pzt_density)
+        self.pla_density = float(pla_density)
+        density_values = (
+            self.block_density_side1,
+            self.block_density_central,
+            self.block_density_side2,
+            *self.gouge_density,
+            self.pzt_density,
+            self.pla_density,
+        )
+        if any(
+            (not np.isfinite(value)) or value <= 0 for value in density_values
+        ):
+            raise ValueError(
+                "all material densities must be finite and positive"
+            )
+
+        self.gouge_velocity = gouge_velocity  # (gouge_1, gouge_2)
+        self.gouge_damping = gouge_damping
+        self.pzt_velocity = pzt_velocity
+        self.pla_velocity = pla_velocity
+
+        self.outfile_path = outfile_path
+        self.plotting = plotting
+        self.include_transducer_layers = bool(include_transducer_layers)
+
+        # Internals
+        self.layer_thicknesses = []
+        self.layer_starts: np.ndarray = None
+        self.idx_dict = {}
+        self.velocity_array: np.ndarray = None
+        self.damping_array: np.ndarray = None
+        self.density_array: np.ndarray = None
+
+        self.build_velocity_model()
+
+    def build_velocity_model(self):
+        """
+        Master method that calls all steps in order.
+        """
+        self.compute_layer_positions()
+        self.define_region_indices()
+        self.initialize_velocity_array()
+        self.assign_velocities()
+
+        # Patch final index if needed
+        if len(self.x) > 1:
+            self.velocity_array[-1] = self.velocity_array[-2]
+
+        self.initialize_damping_array()
+        self.assign_damping()
+        self.initialize_density_array()
+        self.assign_densities()
+
+        if len(self.x) > 1:
+            self.density_array[-1] = self.density_array[-2]
+
+    def compute_layer_positions(self):
+        """
+        Calculate thicknesses for the 13 sub-layers:
+          [pla_1, pzt_1, side_block_1, groove_sb1, gouge_1,
+           groove_cb1, central_block, groove_cb2, gouge_2,
+           groove_sb2, side_block_2, pzt_2, pla_2]
+        Then compute their cumulative starts in `self.layer_starts`.
+        """
+        (
+            side_block_1_total,
+            gouge_1_length,
+            central_block_total,
+            gouge_2_length,
+            side_block_2_total,
+        ) = self.sample_dimensions
+
+        # Subtract the groove heights from each block portion
+        side_block_1 = side_block_1_total - self.h_groove_side
+        side_block_2 = side_block_2_total - self.h_groove_side
+        central_block = central_block_total - 2.0 * self.h_groove_central
+
+        mechanical_names = [
+            "side_block_1",
+            "groove_sb1",
+            "gouge_1",
+            "groove_cb1",
+            "central_block",
+            "groove_cb2",
+            "gouge_2",
+            "groove_sb2",
+            "side_block_2",
+        ]
+        mechanical_thicknesses = [
+            side_block_1,
+            self.h_groove_side,
+            gouge_1_length,
+            self.h_groove_central,
+            central_block,
+            self.h_groove_central,
+            gouge_2_length,
+            self.h_groove_side,
+            side_block_2,
+        ]
+
+        if self.include_transducer_layers:
+            self.layer_names = [
+                "pla_1",
+                "pzt_1",
+                *mechanical_names,
+                "pzt_2",
+                "pla_2",
+            ]
+            self.layer_thicknesses = [
+                self.pla_layer_width,
+                self.pzt_layer_width,
+                *mechanical_thicknesses,
+                self.pzt_layer_width,
+                self.pla_layer_width,
+            ]
+        else:
+            # The effective STF already contains both transducers and
+            # their
+            # couplings.  The numerical domain therefore starts and ends
+            # at
+            # the external steel faces.
+            self.layer_names = mechanical_names
+            self.layer_thicknesses = mechanical_thicknesses
+
+        # Now get cumulative starts
+        self.layer_starts = np.concatenate(
+            ([0.0], np.cumsum(self.layer_thicknesses))
+        )
+
+    def define_region_indices(self):
+        """
+        Fill self.idx_dict with each region's x-indices.
+        The region names must match the order used in
+        compute_layer_positions().
+        """
+        x = self.x
+        region_names = self.layer_names
+        self.idx_dict.clear()
+
+        for i, region in enumerate(region_names):
+            start = self.layer_starts[i]
+            end = self.layer_starts[i + 1]
+            if self.include_transducer_layers:
+                # Preserve the historical interface ownership exactly.
+                indices = np.where((x >= start) & (x <= end))[0]
+            elif i == len(region_names) - 1:
+                indices = np.where((x >= start) & (x <= end))[0]
+            else:
+                # Effective-surface regions are disjoint.  This is
+                # required
+                # for unambiguous gradients and thickness updates.
+                indices = np.where((x >= start) & (x < end))[0]
+            self.idx_dict[region] = indices
+
+        # Keep a stable public schema for plotting and legacy callers.
+        for region in ("pla_1", "pzt_1", "pzt_2", "pla_2"):
+            self.idx_dict.setdefault(region, np.array([], dtype=int))
+
+    def initialize_velocity_array(self):
+        self.velocity_array = self.block_velocity_side1 * np.ones_like(self.x)
+
+    def assign_velocities(self):
+        if self.include_transducer_layers:
+            self.assign_constant_velocity('pla_1', self.pla_velocity)
+            self.assign_constant_velocity('pzt_1', self.pzt_velocity)
+
+        # Explicit block assignments
+        self.assign_constant_velocity(
+            'side_block_1', self.block_velocity_side1
+        )
+        self.assign_constant_velocity(
+            'central_block', self.block_velocity_central
+        )
+        self.assign_constant_velocity(
+            'side_block_2', self.block_velocity_side2
+        )
+
+        # Grooves: ramp between the *correct* adjacent block and gouge
+        self.assign_groove_velocity(
+            'groove_sb1',
+            self.gouge_velocity[0],
+            is_start=True,
+            block_velocity=self.block_velocity_side1,
+        )
+
+        self.assign_groove_velocity(
+            'groove_cb1',
+            self.gouge_velocity[0],
+            is_start=False,
+            block_velocity=self.block_velocity_central,
+        )
+
+        self.assign_groove_velocity(
+            'groove_cb2',
+            self.gouge_velocity[1],
+            is_start=True,
+            block_velocity=self.block_velocity_central,
+        )
+
+        self.assign_groove_velocity(
+            'groove_sb2',
+            self.gouge_velocity[1],
+            is_start=False,
+            block_velocity=self.block_velocity_side2,
+        )
+
+        self.assign_gouge_velocity('gouge_1', self.gouge_velocity[0])
+        self.assign_gouge_velocity('gouge_2', self.gouge_velocity[1])
+
+        if self.include_transducer_layers:
+            self.assign_constant_velocity('pzt_2', self.pzt_velocity)
+            self.assign_constant_velocity('pla_2', self.pla_velocity)
+
+    def initialize_damping_array(self):
+        '''
+        Initialize the velocity model with default velocities.
+        '''
+        self.damping_array = np.zeros_like(self.x)
+
+    def initialize_density_array(self):
+        self.density_array = self.block_density_side1 * np.ones_like(self.x)
+
+    def assign_densities(self):
+        if self.include_transducer_layers:
+            self.assign_constant_density("pla_1", self.pla_density)
+            self.assign_constant_density("pzt_1", self.pzt_density)
+
+        self.assign_constant_density("side_block_1", self.block_density_side1)
+        self.assign_constant_density(
+            "central_block", self.block_density_central
+        )
+        self.assign_constant_density("side_block_2", self.block_density_side2)
+        self.assign_groove_density(
+            "groove_sb1",
+            self.gouge_density[0],
+            is_start=True,
+            block_density=self.block_density_side1,
+        )
+        self.assign_constant_density("gouge_1", self.gouge_density[0])
+        self.assign_groove_density(
+            "groove_cb1",
+            self.gouge_density[0],
+            is_start=False,
+            block_density=self.block_density_central,
+        )
+        self.assign_groove_density(
+            "groove_cb2",
+            self.gouge_density[1],
+            is_start=True,
+            block_density=self.block_density_central,
+        )
+        self.assign_constant_density("gouge_2", self.gouge_density[1])
+        self.assign_groove_density(
+            "groove_sb2",
+            self.gouge_density[1],
+            is_start=False,
+            block_density=self.block_density_side2,
+        )
+
+        if self.include_transducer_layers:
+            self.assign_constant_density("pzt_2", self.pzt_density)
+            self.assign_constant_density("pla_2", self.pla_density)
+
+    def assign_damping(self):
+        """Assign gouge damping and ramp through adjacent grooves."""
+
+        self.assign_groove_damping(
+            'groove_sb1', self.gouge_damping[0], is_start=True
+        )
+
+        self.assign_gouge_damping('gouge_1', self.gouge_damping[0])
+
+        self.assign_groove_damping(
+            'groove_cb1', self.gouge_damping[0], is_start=False
+        )
+
+        self.assign_gouge_damping('gouge_2', self.gouge_damping[1])
+
+        self.assign_groove_damping(
+            'groove_cb2', self.gouge_damping[1], is_start=True
+        )
+
+        self.assign_groove_damping(
+            'groove_sb2', self.gouge_damping[1], is_start=False
+        )
+
+    def assign_constant_velocity(self, region_name: str, velocity: float):
+        """Assign a constant velocity to a DDS region."""
+        indices = self.idx_dict.get(region_name, [])
+        self.velocity_array[indices] = velocity
+
+    def assign_constant_density(self, region_name: str, density: float):
+        indices = self.idx_dict.get(region_name, np.array([], dtype=int))
+        self.density_array[indices] = float(density)
+
+    def assign_groove_density(
+        self,
+        region_name: str,
+        adjacent_density: float,
+        is_start: bool,
+        block_density: float,
+    ):
+        """Linearly mix density through the finite-width groove ramp."""
+        indices = self.idx_dict.get(region_name, np.array([], dtype=int))
+        if not indices.size:
+            return
+        start = float(block_density) if is_start else float(adjacent_density)
+        end = float(adjacent_density) if is_start else float(block_density)
+        self.density_array[indices] = np.linspace(start, end, indices.size)
+
+    def assign_gouge_velocity(
+        self, region_name: str, gouge_velocity: Union[float, np.ndarray]
+    ):
+        """Assign a scalar or nodal velocity profile to one gouge."""
+        self._assign_gouge_profile(
+            region_name, self.velocity_array, gouge_velocity, "velocity"
+        )
+
+    def assign_gouge_damping(
+        self, region_name: str, gouge_damping: Union[float, np.ndarray]
+    ):
+        """Assign a scalar or nodal damping profile to one gouge."""
+        self._assign_gouge_profile(
+            region_name, self.damping_array, gouge_damping, "damping"
+        )
+
+    def _assign_gouge_profile(self, region_name, field, profile, quantity):
+        indices = self.idx_dict.get(region_name, [])
+        if not indices.size:
+            return
+        if isinstance(profile, np.ndarray) and len(profile) != len(indices):
+            raise ValueError(
+                f"Length of gouge_{quantity} does not match the size of "
+                f"{region_name} region."
+            )
+        field[indices] = profile
+
+    def assign_groove_velocity(
+        self,
+        region_name: str,
+        adjacent_velocity: Union[float, np.ndarray],
+        is_start: bool,
+        block_velocity=None,
+    ):
+        """
+        Same logic as your working version, but physically-motivated
+        mapping:
+        - build a linear fill fraction f across the groove
+        - mix stiffness mu = v^2 linearly: mu = (1-f)*mu_start +
+        f*mu_end
+        - recover v = sqrt(mu)
+
+        This is still a 1D effective model, but avoids the less-physical
+        'linear v' ramp.
+        """
+        block_velocity = (
+            float(self.block_velocity_side1)
+            if block_velocity is None
+            else float(block_velocity)
+        )
+
+        indices = self.idx_dict.get(region_name, [])
+        if not indices.size:
+            return
+
+        groove_length = len(indices)
+        if groove_length == 1:
+            v_adj = (
+                adjacent_velocity[0]
+                if isinstance(adjacent_velocity, np.ndarray)
+                else float(adjacent_velocity)
+            )
+            self.velocity_array[indices] = v_adj
+            return
+
+        v_adj_end = (
+            float(adjacent_velocity[-1])
+            if isinstance(adjacent_velocity, np.ndarray)
+            else float(adjacent_velocity)
+        )
+        v_adj_start = (
+            float(adjacent_velocity[0])
+            if isinstance(adjacent_velocity, np.ndarray)
+            else float(adjacent_velocity)
+        )
+
+        start_vel = block_velocity if is_start else v_adj_end
+        end_vel = v_adj_start if is_start else block_velocity
+
+        # ---- same orientation as np.linspace(start, end) ----
+        f = np.linspace(0.0, 1.0, groove_length)
+
+        # stiffness-like mixing (density-normalized): mu = v^2
+        mu_start = start_vel * start_vel
+        mu_end = end_vel * end_vel
+        mu_eff = (1.0 - f) * mu_start + f * mu_end
+
+        self.velocity_array[indices] = np.sqrt(mu_eff)
+
+    def assign_groove_damping(
+        self,
+        region_name: str,
+        adjacent_damping: Union[float, np.ndarray],
+        is_start: bool,
+    ):
+        """
+        Same logic as your working version, but consistent mixture model
+        for Kelvin–Voigt nu.
+        Assumes block damping baseline is 0 (your current convention).
+        If you want nonzero block damping, set nu_block accordingly.
+        """
+        indices = self.idx_dict.get(region_name, [])
+        if not indices.size:
+            return
+
+        groove_length = len(indices)
+        if groove_length == 1:
+            nu_adj = (
+                adjacent_damping[0]
+                if isinstance(adjacent_damping, np.ndarray)
+                else float(adjacent_damping)
+            )
+            self.damping_array[indices] = nu_adj
+            return
+
+        start_damp = (
+            0.0
+            if is_start
+            else float(
+                adjacent_damping[-1]
+                if isinstance(adjacent_damping, np.ndarray)
+                else adjacent_damping
+            )
+        )
+        end_damp = (
+            float(
+                adjacent_damping[0]
+                if isinstance(adjacent_damping, np.ndarray)
+                else adjacent_damping
+            )
+            if is_start
+            else 0.0
+        )
+
+        f = np.linspace(0.0, 1.0, groove_length)
+
+        # linear mixture for nu
+        self.damping_array[indices] = (1.0 - f) * start_damp + f * end_damp
+
+    def apply_smoothing_between(
+        self, region_from: str, region_to: str, n_smooth: int
+    ):
+        """
+        Smooth the boundary transition from `region_from` to
+        `region_to`.
+        This is exactly the single-block style:
+
+         1) region_velocity_map: region -> float velocity
+         2) tail indices from region_from, head indices from region_to
+         3) linear ramp from velocity_from -> velocity_to
+        """
+
+        # 1) We define a map from each region to a single float velocity
+        #    for boundary smoothing. If a region uses array velocities,
+        #    we can put None or skip it.
+        region_velocity_map = {
+            "pla_1": self.pla_velocity,
+            "pzt_1": self.pzt_velocity,
+            "side_block_1": self.block_velocity_side1,
+            "groove_sb1": self.block_velocity_side1,
+            "groove_cb1": self.block_velocity_central,
+            "central_block": self.block_velocity_central,
+            "groove_cb2": self.block_velocity_central,
+            "groove_sb2": self.block_velocity_side2,
+            "side_block_2": self.block_velocity_side2,
+            "pzt_2": self.pzt_velocity,
+            "pla_2": self.pla_velocity,
+        }
+
+        vel_from = region_velocity_map.get(region_from)
+        vel_to = region_velocity_map.get(region_to)
+        if not all(isinstance(v, (int, float)) for v in (vel_from, vel_to)):
+            return
+        self._smooth_velocity_interface(
+            region_from, region_to, n_smooth, vel_from, vel_to
+        )
 
 
 class _MaterialModel(NamedTuple):

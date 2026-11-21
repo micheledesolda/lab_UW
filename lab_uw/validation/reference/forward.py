@@ -24,13 +24,14 @@ from typing import Any, Literal, Optional
 
 import numpy as np
 
-from lab_uw.fd1d import (
+from lab_uw.modeling.fd1d import (
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
     sample_receiver,
 )
 from lab_uw.validation.reference.case import ReferenceCase
-from lab_uw.simulation_setup import Grid1D, Receiver1D, SimulationTime, Source1D
+from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.operators import Receiver1D, Source1D
 
 
 EmbeddingMode = Literal["free_steel", "full_area_pzt_stack"]

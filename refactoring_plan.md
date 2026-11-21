@@ -158,7 +158,7 @@ R023 separa validazione e coordinate in `inversion/parameters.py` e motore in `i
 
 La ricerca del passo con Armijo e la cache dei trial sono condivise. La proiezione accoppiata, le coordinate, i fattori storici e il restart della densità variabile restano espliciti.
 
-In simulation_setup restano le classi Grid1D/SimulationTime, VelocityModel1D e Source1D/Receiver1D. I builder sono già in modeling/geometry e operators. Le due create_spatial_function hanno corpo AST identico: una primitiva comune è candidata dopo confronto dei contratti. Tieni insieme kernel FD, ricevitore, trasposte e gradiente discreto.
+R025 colloca griglia e asse temporale in `modeling/grid.py`, materiali e contrazione in `modeling/geometry.py`, sorgente e ricevitore in `modeling/operators.py`. Il kernel FD resta insieme a campionamento, trasposte e gradiente discreto. L’aggiunto legacy resta separato.
 
 Separa scattering, provider e ricerca dei dentini; forward_with_bank e temporal_trace appartengono al diretto. Nel checkout completo verifica import e risorse models. La configurazione P2 attuale richiede run_local_inversion=False: l’aggiunto multimodale non è implementato.
 
@@ -168,7 +168,7 @@ L’assenza di riferimenti vale per lo snapshot censito. Verifica gli usi richie
 
 | Candidato | Evidenza e condizione |
 |---|---|
-| Sette helper finali di forward_modeling: compute_time_derivatives, compute_laplacian, compute_dt_laplacian, compute_dx, compute_dt, extend_model, sigmoid. | Nessun riferimento interno; verificare API esterne. Sono distinti da FD e aggiunto legacy attivi. |
+| Sette helper finali di forward_modeling: compute_time_derivatives, compute_laplacian, compute_dt_laplacian, compute_dx, compute_dt, extend_model, sigmoid. | Ritirati in R025 dopo verifica dei consumatori interni. FD e aggiunto legacy attivi conservati. |
 | Prime definizioni di material_optimizer.policy_digest, policy_changes e make_optimizer; prima material_parameters.policy_changes. | Eliminate in R023; la composizione effettiva di policy e coordinate è mantenuta in una sola sede. |
 | adaptive_diagnostics.reusable_step_limits; source_amplitude.preprocess_dds; teeth_continuous_search._edges. | Nessun utilizzatore interno rilevato; valutare ritiro del solo helper. |
 | utils.pick_arrival_times. | Chiama load_UW_data, assente dal data handler attuale; migrare al caricatore corrente se serve ancora. |
@@ -351,7 +351,7 @@ seguenti, salvo migrazione di import quando necessaria.
 | Area | Moduli originari | Confine e sedi da riusare |
 | --- | --- | --- |
 | R024, chiuso | `signal_processing`, `inversion_windows`, `wave_difference_preinversion`, `spectral_diagnostics` | Filtri, finestre e spettri in `processing`, confronto in `inversion/objective.py`, figure in `visualization/data.py` e composizione in `workflows`. |
-| R025, previsto | `simulation_setup`, `forward_modeling`, `fd1d` | Griglia, operatori e kernel già divisi tra radice e `modeling`. Riutilizzare geometria, diretto e aggiunto esistenti. Verificare le API di simulazione usate tanto dal driver quanto dagli ingressi di calibrazione e dai dentini. |
+| R025, chiuso | `simulation_setup`, `forward_modeling`, `fd1d` | Geometria, griglia, operatori e kernel in `modeling`. Il modeler lega stato e ingressi pubblici, mentre obiettivo, ottimizzazione e calibrazione sono in `inversion`. |
 | R026, previsto | `source_amplitude`, `source_gain_scan` | Separare I/O e provenienza STF dal profilo dei guadagni. Riutilizzare `validation/reference`, obiettivo e grafici. Le regole di scala raggiungono forward, gate e checkpoint. |
 | R027, previsto | `orchestration_selection`, `orchestration_restart` | Confini tra validazione pura, scelta meccanica con picking, associazione temporale e ripristino. Riutilizzare `execution/selection.py` e i proprietari I/O e visualizzazione prima di estrarre altro. |
 | R028, previsto | `directory_manager`, `utils` | Percorsi e naming usati dagli ingressi autonomi e dal driver. Distribuire SNR, picking, I/O e helper numerici ai proprietari effettivi. Evitare un secondo contenitore di utilità. |
@@ -364,7 +364,18 @@ seguenti, salvo migrazione di import quando necessaria.
 - **Ritiri.** Rimossi i quattro moduli originari. Il filtro FFT/Hann, la derivata FFT e gli altri helper di `SignalProcessor` non avevano consumatori applicativi. Ritirati i test esclusivi della classe.
 - **Verifiche rieseguite in revisione.** 25 test mirati con Poetry e Agg. La sonda base/candidato con durate globale, locale e STF distinte ha confermato il cambio della finestra automatica, la precedenza degli intervalli espliciti e il rifiuto del checkpoint quando cambia la finestra di preselezione a parità di record selezionati. Artefatti in `/tmp/r024-review.lhcP0H`.
 - **Evidenze consultate e limiti.** Log dei 99 test d’implementazione, degli import, del control file e dello stile. Il replay conferma l’equivalenza dei percorsi con finestre esplicite sui 42 prodotti (24 dell’ispezione autonoma, 9 DDS e 9 del confronto tra acquisizioni). Comprende anche i confronti numerici per le tre modalità Butterworth e per gli spettri. Le fixture sono sintetiche, la copertura dei dentini si limita agli import e le run di laboratorio restano fuori verifica. Artefatti in `/tmp/r024`.
-- **Censimento finale.** Aggiunti quattro moduli applicativi e rimossi quattro dalla radice. Restano **14 dei 35 originari**, di cui cinque dentini. R025–R028 restano da avviare.
+- **Censimento alla chiusura.** Aggiunti quattro moduli applicativi e rimossi quattro dalla radice. Restavano **14 dei 35 originari**, di cui cinque dentini.
+
+### R025 — Geometria, operatori e simulazione 1D
+
+- **Base e stato.** Revisione conclusiva superata e R025 chiuso sul branch `refactor/continuous-development` da `a2e56957f1861fed4fe25f121ae8f07c4512e0d0`. Fuori dal delta la personalizzazione preesistente di `output` nel control file DDS.
+- **Responsabilità.** `grid.py` discretizza spazio e tempo. `geometry.py` possiede le classi dei materiali, le interfacce e la contrazione dei due gouge. `operators.py` costruisce pesi e STF interpolata. `fd1d.py` conserva stencil, campionamento e gradiente discreto. `forward.py` compone propagazione e interpolazione, anche per la traccia ricostruita al restart. `modeler.py` conserva stato, API del modello e dispatch di grafici e inversioni. I calcoli inversi dipendono direttamente dai proprietari in `inversion` e `modeling`.
+- **Accorpamenti e ritiri.** Una sola costruzione dei pesi spaziali, una sola rampa di smoothing delle interfacce, una sola assegnazione dei profili scalari o nodali dei gouge e coefficienti costitutivi alle facce condivisi fra stencil, stabilità e gradiente. L’alias `pseudospectral_1D_damped` delegava già alle differenze finite ed è rimosso insieme agli helper orfani. Il kernel mantiene il caso elastico a damping nullo, Kelvin–Voigt e le convenzioni a densità uniforme o variabile. Conservati aggiunto legacy e ingressi di calibrazione STF/sorgente/ricevitore. Nessuna correzione numerica intenzionale.
+- **Migrazione.** Driver DDS e ricerche, calibrazione, validatori sintetico e di riferimento, restart, source gain scan e import locali dei due percorsi dentini. Gli algoritmi dentini restano identici.
+- **Rieseguito in revisione.** 80 esiti base/candidato identici per contorni, densità, damping, campo, campionamento e supporti ai bordi. Un ciclo di salvataggio e ripartenza con il candidato ha conservato scala e finestra, verificato il misfit iniziale e scritto un checkpoint separato dopo un’iterazione accettata. Evidenze in `/tmp/r025-review.trXwwG`.
+- **Evidenze consultate.** Log dei 118 test mirati con Poetry e Agg e confronto dei 186 output numerici dei due alberi. Il replay copre geometrie, contrazione, operatori, trial elastico e Kelvin–Voigt, gradienti, inversione DDS ed entrambe le calibrazioni legacy. Evidenze in `/tmp/r025`.
+- **Limite preesistente al bordo.** Su griglia 0–1,50 cm con passo 0,05 cm, posizione 1,46 cm, raggio 3 ed estensione zero, `legacy_odd` produce un operatore nullo e lo rifiuta per sorgente e ricevitore. Sulla stessa fixture `truncate` produce pesi finiti e non nulli. Modalità e default conservati.
+- **Limiti e censimento.** Equivalenza verificata con fixture sintetiche. Restano fuori run di laboratorio, ricerche complete, esercizio numerico dei dentini, animazioni e pickle delle sedi rimosse. Tre moduli applicativi aggiunti e tre rimossi dalla radice senza facciate. Restano **11 dei 35 originari**.
 
 ### R027 — Selezione e ripartenza
 

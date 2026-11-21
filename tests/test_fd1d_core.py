@@ -2,13 +2,14 @@ import unittest
 
 import numpy as np
 
-from lab_uw.fd1d import (
+from lab_uw.modeling.fd1d import (
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
     receiver_field,
     sample_receiver,
 )
-from lab_uw.simulation_setup import Grid1D, Receiver1D, SimulationTime
+from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.operators import Receiver1D
 from lab_uw.validation.reference.convergence import phase_velocity_ratio_at_fmax
 
 

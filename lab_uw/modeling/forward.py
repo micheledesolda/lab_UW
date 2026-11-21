@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from lab_uw.fd1d import (
+from lab_uw.modeling.fd1d import (
     BoundaryCondition,
     ReceiverQuantity,
     SourceInjection,

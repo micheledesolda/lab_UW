@@ -1,11 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 
 
-from lab_uw.forward_modeling import UltrasonicModeler
+from lab_uw.modeling.modeler import UltrasonicModeler
 from lab_uw.inversion.objective import fit_trace_scale
 from lab_uw.visualization.inversion import (
     _filename_decimal,
@@ -39,6 +41,71 @@ def _assembly(gouge_velocity):
 
 
 class EffectiveSurfaceModelerTests(unittest.TestCase):
+    def test_legacy_calibrations_keep_forward_and_adjoint_connected(self):
+        observed_time = np.arange(0.0, 6.0, 0.035)
+        stf_time = np.arange(0.0, 0.9, 0.015)
+        pulse = np.sin(10 * stf_time) * np.exp(-5 * stf_time)
+        assembly = dict(
+            wave_type="_p", sample_dimensions=[0.8],
+            pzt_layer_width=0.07, pla_layer_width=0.07,
+            velocity_p=0.55, pzt_velocity_p=0.41, pla_velocity_p=0.27,
+        )
+        plotter = Mock(spec=["plot_simulation_waveform"])
+
+        def simulate(scale, observed, output=None):
+            model = UltrasonicModeler(plotter=plotter)
+            model.forward_simulation(
+                geometry_type="block",
+                observed_time=observed_time,
+                observed_waveform=observed,
+                stf_handler=SimpleNamespace(
+                    metadata={"time_ax_waveform": stf_time},
+                    waveform_data=scale * pulse,
+                ),
+                frequency_cutoff=2.0,
+                minimum_velocity=0.27,
+                maximum_velocity=0.55,
+                assembly_dict=assembly,
+                misfit_interval=np.flatnonzero(
+                    (observed_time >= 1.0) & (observed_time <= 4.0)
+                ),
+                points_per_wavelength=8,
+                source_receiver_config=dict(
+                    spatial_boundary_mode="truncate",
+                    source_position_cm=0.12, receiver_position_cm=0.96,
+                    interpolation_radius_cells=4,
+                ),
+                normalize_waveform=False,
+                enable_plotting=output is not None,
+                plot_output_path=output,
+            )
+            return model
+
+        with tempfile.TemporaryDirectory() as directory:
+            truth = simulate(1.1, np.zeros_like(observed_time), directory)
+        plotter.plot_simulation_waveform.assert_called_once()
+        plotter.reset_mock()
+
+        for method, controls in (
+            ("run_local_stf_inversion", {}),
+            ("run_local_source_receiver_inversion",
+             dict(ds_max_start=0.0001, ds_threshold=1e-12)),
+        ):
+            with self.subTest(method=method):
+                model = simulate(1.0, truth.synthetic_waveform)
+                original = model.source_handler.time_function.copy()
+                initial = model.misfit
+                getattr(model, method)(
+                    n_iterations=1, dw_max_start=0.001, dw_threshold=1e-12,
+                    stf_duration=0.9, misfit_threshold=0.0,
+                    enable_plotting=False, **controls,
+                )
+                self.assertLess(model.misfit, initial)
+                self.assertFalse(np.array_equal(
+                    model.source_handler.time_function, original
+                ))
+        self.assertEqual(plotter.mock_calls, [])
+
     def test_local_plots_stay_inside_record_directory(self):
         record_directory = Path("images/005_reload_ss_1_P_rec_n_322414")
         local_directory = record_directory / "local_inversion"

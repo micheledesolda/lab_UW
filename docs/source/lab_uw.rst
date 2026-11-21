@@ -28,13 +28,23 @@ lab\_uw.directory\_manager module
    :undoc-members:
    :show-inheritance:
 
-lab\_uw.forward\_modeling module
---------------------------------
+1D modeling
+-----------
 
-.. automodule:: lab_uw.forward_modeling
+.. automodule:: lab_uw.modeling.modeler
    :members:
-   :undoc-members:
-   :show-inheritance:
+
+.. automodule:: lab_uw.modeling.geometry
+   :members:
+
+.. automodule:: lab_uw.modeling.grid
+   :members:
+
+.. automodule:: lab_uw.modeling.operators
+   :members:
+
+.. automodule:: lab_uw.modeling.fd1d
+   :members:
 
 Ultrasonic inspection
 ---------------------
@@ -52,13 +62,6 @@ lab\_uw.signal\_processing module
    :undoc-members:
    :show-inheritance:
 
-lab\_uw.simulation\_setup module
---------------------------------
-
-.. automodule:: lab_uw.simulation_setup
-   :members:
-   :undoc-members:
-   :show-inheritance:
 
 
 ---------------

@@ -126,7 +126,9 @@ def temporal_trace(bank, index, observed_time, stf_time, stf_waveform, lengths, 
     return raw[::oversampling], source, tt, metadata
 
 def forward_with_bank(model, args):
-    from .simulation_setup import Grid1D, VelocityModel1D_DDS, Source1D, Receiver1D
+    from .modeling.geometry import VelocityModel1D_DDS
+    from .modeling.grid import Grid1D
+    from .modeling.operators import Source1D, Receiver1D
     from .inversion.objective import fit_trace_scale, relative_waveform_objective
     args = dict(args)
     args['source_amplitude'] = float((args.get('source_receiver_config') or {}).get('source_amplitude', 1.))
@@ -198,7 +200,7 @@ def _maps(rows, outdir):
     return plot_teeth_maps(rows, outdir)
 
 def search_bank_global(observed_waveform, waveform_metadata, outfile_name, stf_handler, params, assembly_dict):
-    from .forward_modeling import UltrasonicModeler
+    from .modeling.modeler import UltrasonicModeler
     validate_configuration(params)
     options = dict(params['teeth_bank']); bank = P2MatrixBank(options['directory'],
                        frequency_interpolation=options.get('frequency_interpolation', 'linear'))

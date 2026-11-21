@@ -73,39 +73,33 @@ def merge_iteration_history(previous, current):
 def _model_trace(simulation) -> np.ndarray:
     """Recompute a trace with the same FD operator, source and receiver.
     """
-    from . import fd1d, forward_modeling
+    from .modeling.forward import propagate_receiver_trace
 
     model = simulation.velocity_model_handler
     clock = simulation.sim_time_handler
-    field = forward_modeling.pseudospectral_1D_damped(
+    boundary = simulation.boundary_condition
+    if boundary is None:
+        boundary = "absorbing" if simulation.absorbing else "legacy_fixed"
+    trace, _ = propagate_receiver_trace(
         num_x=simulation.grid_handler.total_grid_points,
-        delta_x=simulation.grid_handler.dx,
+        dx=simulation.grid_handler.dx,
         num_t=clock.num_t,
-        delta_t=clock.dt,
+        dt=clock.dt,
+        simulation_time=clock.simulation_time,
+        observed_time=simulation.observed_time,
         source_spatial_function=simulation.source_handler.spatial_function,
         source_time_function=simulation.source_handler.time_function,
+        receiver_spatial_function=simulation.receiver_handler.spatial_function,
         velocity_model=model.velocity_array,
         damping_model=model.damping_array,
         density_model=model.density_array,
-        absorbing=simulation.absorbing,
-        boundary_condition=simulation.boundary_condition,
+        boundary_condition=boundary,
         boundary_impedance=simulation.boundary_impedance,
         source_injection=simulation.source_injection,
+        receiver_quantity=simulation.receiver_quantity,
+        store_wavefield=True,
     )
-    trace = fd1d.sample_receiver(
-        field,
-        simulation.receiver_handler.spatial_function,
-        quantity=simulation.receiver_quantity,
-        delta_t=clock.dt,
-        delta_x=simulation.grid_handler.dx,
-        velocity_model=model.velocity_array,
-        damping_model=model.damping_array,
-        density_model=model.density_array,
-    )
-    del field
-    return np.interp(
-        simulation.observed_time, clock.simulation_time, trace
-    ) * float(simulation.reference_trace_scale)
+    return trace * float(simulation.reference_trace_scale)
 
 
 def _restore_runtime(simulation, state, observed, observed_time):
