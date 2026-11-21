@@ -14,7 +14,7 @@ forward solver must receive the latter.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -427,3 +427,18 @@ def load_reference_case(
     )
     case.validate()
     return case
+
+
+def truncate_case(case, duration_us):
+    """Crop the reference wavelet before fitting the gain."""
+    duration = float(duration_us)
+    if not np.isfinite(duration) or duration <= 0:
+        raise ValueError('--source-duration-us deve essere positivo e finito.')
+    mask = case.wavelet_time_relative_us <= duration + 1.0e-12
+    if np.count_nonzero(mask) < 3:
+        raise ValueError('Durata troppo breve per calibrare la sorgente.')
+    return replace(
+        case,
+        wavelet_time_absolute_us=case.wavelet_time_absolute_us[mask].copy(),
+        wavelet_waveform=case.wavelet_waveform[mask].copy(),
+    )

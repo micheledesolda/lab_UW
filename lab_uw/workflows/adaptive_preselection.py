@@ -238,7 +238,7 @@ def select_and_export(
         a = deepcopy(assembly_dict)
         update_assembly(assembly_dict=a, mech_data=row)
         assembly_by_record.append(a)
-    from lab_uw.source_amplitude import validate_handler
+    from lab_uw.data_io.calibrated_source import validate_handler
 
     calibration = validate_handler(stf_handler)
     metadata = dict(

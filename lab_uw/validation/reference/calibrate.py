@@ -9,6 +9,7 @@ parameters or amplitude.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from dataclasses import asdict, fields, replace
 from itertools import product
 import json
@@ -17,6 +18,9 @@ from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
 
+from lab_uw.data_io.calibrated_source import (
+    PRODUCT, arrays, wave_type, write_source,
+)
 from lab_uw.validation.reference.case import ReferenceCase, load_reference_case
 from lab_uw.validation.reference.forward import (
     ReferenceForwardConfig,
@@ -368,6 +372,80 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"evaluated {result['candidate_count']} deterministic candidates")
     print(f"wrote {args.output_json}")
     return 0
+
+
+def export_reference_source(
+    path, *, case, geometry, config, score, provenance=None
+):
+    """Bake the direct-packet steel gain into the exported wavelet."""
+    expected = {
+        'embedding_mode': 'free_steel',
+        'boundary_condition': 'free',
+        'source_injection': 'body_force',
+        'receiver_quantity': 'velocity',
+        'receiver_normalization': 'sum',
+        'spatial_boundary_mode': 'truncate',
+        'source_inset_cm': 0.0,
+        'receiver_inset_cm': 0.0,
+        'source_extension_cm': 0.0,
+        'receiver_extension_cm': 0.0,
+    }
+    for key, value in expected.items():
+        if getattr(config, key) != value:
+            raise ValueError(
+                f'Calibrazione trasferibile al DDS richiede {key}={value!r}.'
+            )
+    if config.resolved_source_normalization() != 'integral':
+        raise ValueError(
+            'La sorgente body_force deve avere '
+            'normalizzazione spaziale integral.'
+        )
+    gain = float(config.source_amplitude) * float(score.amplitude_scale)
+    if not np.isfinite(gain) or gain <= 0:
+        raise ValueError(
+            'Guadagno di riferimento non positivo: '
+            'controllare polarità e arrivo diretto.'
+        )
+    time, waveform = arrays(
+        case.wavelet_time_relative_us, gain * case.wavelet_waveform
+    )
+    meta = {
+        'schema': 1,
+        'product_type': PRODUCT,
+        'wave_type': wave_type(geometry.wave_type),
+        'reference_case': case.stem,
+        'reference_gain': gain,
+        'reference_trace_scale': float(score.amplitude_scale),
+        'reference_source_amplitude': float(config.source_amplitude),
+        'frequency_min_mhz': case.filter_freqmin_mhz,
+        'frequency_max_mhz': case.filter_freqmax_mhz,
+        'duration_us': float(time[-1]),
+        'units': {'time': 'us', 'length': 'cm'},
+        'geometry': asdict(geometry),
+        'reference_forward': asdict(config),
+        'operator': {
+            'source_injection': 'body_force',
+            'receiver_quantity': 'velocity',
+            'boundary_condition': 'free',
+            'source_normalization': 'integral',
+            'receiver_normalization': 'sum',
+            'spatial_boundary_mode': 'truncate',
+            'interpolation_radius_cells': int(
+                config.interpolation_radius_cells
+            ),
+        },
+        'filter_order': (provenance or {}).get('filter_order'),
+        'wavelet_filter_mode': case.wavelet_filter_mode,
+        'reference_observed_sha256': hashlib.sha256(
+            np.asarray(case.observed_waveform, dtype='<f8').tobytes()
+        ).hexdigest(),
+        'provenance': provenance or {},
+    }
+    if meta['frequency_min_mhz'] is None or meta['frequency_max_mhz'] is None:
+        raise ValueError(
+            'Per esportare specificare entrambi i limiti della banda filtrata.'
+        )
+    return write_source(path, time, waveform, meta)
 
 
 if __name__ == "__main__":

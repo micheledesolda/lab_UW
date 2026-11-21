@@ -246,7 +246,7 @@ def resume_identity(
         configuration["preselection_digest"] = resume_fingerprint(plan)
     # Store plain JSON data, independently of the runtime containers.
     configuration = json.loads(json.dumps(configuration, default=encode))
-    from lab_uw.source_amplitude import validate_handler
+    from lab_uw.data_io.calibrated_source import validate_handler
 
     calibration = validate_handler(stf)
     if calibration is not None:

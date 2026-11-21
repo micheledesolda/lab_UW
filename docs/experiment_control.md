@@ -102,6 +102,32 @@ nel profilo. Il filtro calibrato conserva ordine e frequenze del riferimento,
 con la verifica dei metadati al caricamento. Troncamento STF, misfit
 globale e finestra locale restano indipendenti. Per la finestra locale
 `"stf"` usa la durata effettiva della STF, come prima.
+`diagnostics.source_gain_scan` abilita una diagnostica DDS separata che
+richiede la sorgente di riferimento calibrata, il backend FD e
+`source_amplitude: 1`. La sorgente esportata dal riferimento include il
+guadagno stimato sull’arrivo diretto in acciaio. Nei percorsi DDS ordinari
+il sintetico mantiene scala 1. Le risposte di sorgente e ricevitore sono
+identificabili qui come risposta effettiva complessiva.
+
+La scansione seleziona `record_numbers` (`null` usa il primo record valido),
+propaga una volta per tripla velocità–damping–densità e valuta ogni
+`gain_values` sulla risposta unitaria scalata. Il minimo è diagnostico e
+non viene applicato alle inversioni successive. `window_us` prevale se
+esplicita. Da R026, `null` usa la finestra globale con
+`misfit_duration_us`, indipendente dalla durata della STF.
+`velocity_points` e `damping_points` sottocampionano le rispettive griglie
+di impedenza. Le griglie esplicite `velocity_values_cm_us`,
+`damping_values_cm2_us` e `density_values_g_cm3` possono sostituirle.
+`points_per_wavelength` prevale sulla risoluzione della ricerca di
+impedenza. `export_only` salva gli ingressi senza propagare.
+`plot_maps: false` conserva NPZ e tabelle e disattiva i grafici.
+Le destinazioni di input e risultato includono un prefisso dell’identità
+registrata nell’NPZ. Per il risultato contano gli argomenti effettivi dei
+trial, inclusi materiali e limiti di velocità usati per spazio e tempo.
+Una richiesta di mappe distingue il relativo insieme di prodotti.
+Un NPZ con identità uguale viene riusato. Identità assente o diversa
+blocca la pubblicazione su un percorso occupato.
+
 `mechanical_selection.time_interval_s: null` consente di riusare la
 selezione salvata o di sceglierla interattivamente durante la run.
 

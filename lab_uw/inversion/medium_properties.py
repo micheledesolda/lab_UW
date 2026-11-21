@@ -28,6 +28,18 @@ from lab_uw.modeling.legacy_adjoint import (
 from lab_uw.visualization import inversion as inversion_plots
 
 
+def _require_unit_scale(model, scale):
+    if (
+        getattr(model, 'source_calibration', None) is not None
+        and scale is not None
+        and float(scale) != 1.
+    ):
+        raise ValueError(
+            'Sorgente già calibrata: un secondo trace_scale altererebbe '
+            'la calibrazione.'
+        )
+
+
 def select_cross_talk_candidate(
     current_misfit: float,
     velocity_only_misfit: Optional[float],
@@ -142,9 +154,8 @@ def run_medium_properties_inversion(
     """
 
     # STEEL_REFERENCE_AMPLITUDE_V1
-    from lab_uw.source_amplitude import require_unit_scale
     if getattr(self, "source_calibration", None) is not None:
-        require_unit_scale(self, fixed_trace_scale)
+        _require_unit_scale(self, fixed_trace_scale)
         amplitude_scale_mode = "fixed"
         fixed_trace_scale = 1.0
         normalize_waveform = False
@@ -1340,10 +1351,9 @@ def reuse_material_model(
     """
 
     # STEEL_REFERENCE_AMPLITUDE_V1
-    from lab_uw.source_amplitude import require_unit_scale
 
-    require_unit_scale(sim, scale)
-    require_unit_scale(sim, getattr(sim, "reference_trace_scale", None))
+    _require_unit_scale(sim, scale)
+    _require_unit_scale(sim, getattr(sim, "reference_trace_scale", None))
 
     from .kinematics import update_model_kinematics
 

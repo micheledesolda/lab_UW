@@ -1,10 +1,12 @@
 """Stateful 1D simulation and inversion entry points."""
 
+from copy import deepcopy
 import pathlib
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from lab_uw.data_io.calibrated_source import validate_handler
 from lab_uw.data_io.data_io import UltrasonicDataHandler
 from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
@@ -135,10 +137,21 @@ class UltrasonicModeler:
         require the field must use ``store_wavefield=True``.
         """
 
-        # STEEL_REFERENCE_AMPLITUDE_V1
-        from lab_uw.source_amplitude import bind_forward
-
-        if bind_forward(self, locals()):
+        self.source_calibration = deepcopy(validate_handler(stf_handler))
+        if self.source_calibration is not None:
+            operators.validate_calibrated_operator(
+                self.source_calibration, embedding_mode=embedding_mode,
+                polarization=assembly_dict["wave_type"],
+                frequency_cutoff=frequency_cutoff,
+                boundary_condition=boundary_condition,
+                source_injection=source_injection,
+                receiver_quantity=receiver_quantity, absorbing=absorbing,
+                boundary_impedance=boundary_impedance,
+                source_receiver_config=source_receiver_config,
+                montecarlo=montecarlo,
+            )
+            self.reference_trace_scale = 1.
+            self.amplitude_scale_mode = "fixed"
             normalize_waveform = False
 
         if (

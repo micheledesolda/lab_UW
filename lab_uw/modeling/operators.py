@@ -6,6 +6,8 @@ from typing import Any, Literal, Mapping, Optional
 
 import numpy as np
 
+from lab_uw.data_io.calibrated_source import wave_type
+
 SpatialNormalization = Literal["legacy_peak", "sum", "l1", "l2", "integral"]
 SpatialBoundaryMode = Literal["legacy_odd", "truncate"]
 
@@ -414,3 +416,86 @@ def build_receiver(
     )
     receiver.create_spatial_function(spatial_axis=spatial_axis, dx=dx)
     return receiver
+
+
+def validate_calibrated_operator(
+    meta,
+    *,
+    embedding_mode,
+    polarization,
+    frequency_cutoff,
+    boundary_condition,
+    source_injection,
+    receiver_quantity,
+    absorbing,
+    boundary_impedance,
+    source_receiver_config,
+    montecarlo,
+):
+    """Check the forward operator against the calibrated STF."""
+    if embedding_mode != 'effective_surface':
+        raise ValueError(
+            'La sorgente calibrata richiede embedding_mode=effective_surface.'
+        )
+    if wave_type(polarization) != meta['wave_type']:
+        raise ValueError(
+            'Polarizzazione del DDS diversa dalla sorgente calibrata.'
+        )
+    if not np.isclose(float(frequency_cutoff), meta['frequency_max_mhz']):
+        raise ValueError(
+            'Cutoff del forward diverso dalla calibrazione della sorgente.'
+        )
+    for key, value in (
+        ('boundary_condition', boundary_condition),
+        ('source_injection', source_injection),
+        ('receiver_quantity', receiver_quantity),
+    ):
+        if value not in (None, meta['operator'][key]):
+            raise ValueError(
+                f'Operatore {key} incompatibile con la sorgente calibrata.'
+            )
+    if absorbing or boundary_impedance is not None:
+        raise ValueError(
+            'Condizioni al contorno incompatibili con la sorgente calibrata.'
+        )
+    cfg = source_receiver_config or {}
+    mc = montecarlo or {}
+    if (
+        float(cfg.get('source_amplitude', mc.get('multiplier_STF', 1.0)))
+        != 1.0
+    ):
+        raise ValueError(
+            'Il guadagno è già nella sorgente calibrata: '
+            'source_amplitude deve essere 1.'
+        )
+    expected = {
+        'source_normalization': cfg.get('spatial_normalization', 'integral'),
+        'receiver_normalization': 'sum',
+        'spatial_boundary_mode': 'truncate',
+        'interpolation_radius_cells': meta['operator'][
+            'interpolation_radius_cells'
+        ],
+    }
+    for key, default in expected.items():
+        if cfg.get(key, default) != meta['operator'][key]:
+            raise ValueError(f'{key} diverso da quello della calibrazione.')
+    radius = int(meta['operator']['interpolation_radius_cells'])
+    for key in ('source_radius_cells', 'receiver_radius_cells'):
+        if (
+            int(cfg.get(key, cfg.get('interpolation_radius_cells', 4)))
+            != radius
+        ):
+            raise ValueError(f'{key} diverso da quello della calibrazione.')
+    for key in ('source_extension_cm', 'receiver_extension_cm'):
+        if float(cfg.get(key, 0.0)) != 0.0:
+            raise ValueError(
+                f'{key} deve essere zero per la calibrazione sulle facce.'
+            )
+    if (
+        float(cfg.get('source_position_cm', 0.0)) != 0.0
+        or 'receiver_position_cm' in cfg
+    ):
+        raise ValueError(
+            'La calibrazione usa le facce esterne: rimuovere '
+            'gli override di posizione.'
+        )

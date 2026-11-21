@@ -899,7 +899,7 @@ def _build_local_result_row(
     # LOCAL_MATERIAL_COORDINATES_V1_RESULT
     from lab_uw.inversion.parameters import annotate_result
     annotate_result(result_row, simulation)
-    from lab_uw.source_amplitude import annotate_source
+    from lab_uw.data_io.calibrated_source import annotate_source
     annotate_source(result_row, getattr(simulation, "stf_handler", None))
     from lab_uw.execution.reuse import annotate_result as annotate_reuse
     annotate_reuse(result_row, simulation)
@@ -998,7 +998,7 @@ def _restore_local_continuation_state(
 ) -> Dict[str, Any]:
     """Restore a compact lane checkpoint into a fresh worker-local model."""
 
-    from lab_uw.source_amplitude import require_checkpoint_source
+    from lab_uw.data_io.calibrated_source import require_checkpoint_source
     require_checkpoint_source(simulation, continuation_state)
 
 
@@ -1651,7 +1651,7 @@ def _rebuild_simulation_from_saved_row(
 ) -> tuple[Dict[str, Any], UltrasonicModeler]:
     """Rebuild a lightweight modeler and inject a legacy saved model."""
 
-    from lab_uw.source_amplitude import require_saved_source
+    from lab_uw.data_io.calibrated_source import require_saved_source
     require_saved_source(global_row, stf_handler)
     require_saved_source(saved_row, stf_handler)
 
@@ -2235,11 +2235,19 @@ def process_uw_file(
 
     # SOURCE_GAIN_SCAN_V2_STAGE
     if params.get("source_gain_scan", {}).get("enabled", False):
-        from lab_uw.source_gain_scan import run_selected
-        run_selected(globals(), paired=paired,
-            observed_waveform_data=observed_waveform_data,
+        from lab_uw.workflows.calibration import run_source_gain_scan
+
+        run_source_gain_scan(
+            paired=paired, observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata, stf_handler=stf_handler,
-            params=params, assembly_dict=assembly_dict, infile_path=infile_path)
+            params=params, assembly_dict=assembly_dict,
+            infile_path=infile_path,
+            update_assembly=update_assembly_dict_with_mech_data,
+            predict_windows=predict_event_windows,
+            build_material=_assembly_with_common_gouge_material,
+            velocity_limits=_simulation_velocity_limits,
+            resolve_worker_count=resolve_worker_count,
+        )
         return
 
     from lab_uw.workflows.inspection import inspect_selected
@@ -2756,7 +2764,7 @@ def process_uw_file(
                 )
 
                 # STEEL_REFERENCE_AMPLITUDE_V1
-                from lab_uw.source_amplitude import annotate_source
+                from lab_uw.data_io.calibrated_source import annotate_source
                 annotate_source(global_row, stf_handler)
                 adaptive_fingerprint = annotate_global(
                     global_row, paired_rows, waveform_metadata, stf_handler,
@@ -4922,7 +4930,7 @@ if __name__ == "__main__":
     # read the STF saved under /stf/width250_volt70/cycle_000000/source_waveform
     # STEEL_REFERENCE_AMPLITUDE_V1
     if polarization.get('calibrated_source_path'):
-        from lab_uw.source_amplitude import load_source
+        from lab_uw.data_io.calibrated_source import load_source
         stf_handler = load_source(polarization['calibrated_source_path'],
             expected_wave_type=wave_type, frequency_min=params['frequency_min'],
             frequency_max=params['frequency_cutoff'])

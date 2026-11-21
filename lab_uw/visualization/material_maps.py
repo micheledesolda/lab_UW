@@ -703,3 +703,133 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _save_gain_figure(fig, path):
+    try:
+        _save_figure(fig, path, dpi=200, facecolor="white")
+    finally:
+        plt.close(fig)
+
+
+def gain_scan_figure_paths(output, gains):
+    """Return the per-gain paths followed by the density summary."""
+    maps = output / 'maps_by_gain'
+    per_gain = [
+        maps / (f'{index:03d}_a_{gain:.8g}'.replace('.', 'p') + '.png')
+        for index, gain in enumerate(gains)
+    ]
+    return per_gain, output / 'gain_density_summary.png'
+
+
+def plot_gain_scan(
+    c, nu, rho, gains, J, density_profile, minima, output, context
+):
+    from matplotlib.colors import SymLogNorm, LogNorm
+    from matplotlib.ticker import MaxNLocator, LogLocator, NullFormatter
+
+    # All maps use native candidate nodes and a COMMON colour scale.
+    deltas = J - np.min(J, axis=(0, 1, 2), keepdims=True)
+    positive = deltas[deltas > 1e-14]
+    vmax = max(float(np.max(positive)) if positive.size else 1.0, 1e-12)
+    width = max(
+        float(np.percentile(positive, 2)) if positive.size else vmax,
+        vmax * 1e-8,
+    )
+    norm = SymLogNorm(linthresh=width, vmin=0.0, vmax=vmax, base=10)
+    map_paths, summary_path = gain_scan_figure_paths(output, gains)
+    map_paths[0].parent.mkdir(exist_ok=True)
+    for ia, (a, path) in enumerate(zip(gains, map_paths, strict=True)):
+        slab = deltas[..., ia]
+        best = minima[ia]
+        fig, axes = plt.subplots(
+            1, 3, figsize=(13.5, 4.1), layout='constrained'
+        )
+        panels = [
+            (
+                c * 1e4,
+                rho * 1e3,
+                slab.min(axis=1).T,
+                'Velocity [m/s]',
+                r'Density [kg/m$^3$]',
+                best['velocity_cm_us'] * 1e4,
+                best['density_g_cm3'] * 1e3,
+            ),
+            (
+                nu * 100,
+                rho * 1e3,
+                slab.min(axis=0).T,
+                r'Kinematic damping [m$^2$/s]',
+                r'Density [kg/m$^3$]',
+                best['damping_cm2_us'] * 100,
+                best['density_g_cm3'] * 1e3,
+            ),
+            (
+                c * 1e4,
+                nu * 100,
+                slab.min(axis=2).T,
+                'Velocity [m/s]',
+                r'Kinematic damping [m$^2$/s]',
+                best['velocity_cm_us'] * 1e4,
+                best['damping_cm2_us'] * 100,
+            ),
+        ]
+        for ax, (xx, yy, zz, xl, yl, bx, by) in zip(axes, panels):
+            mesh = ax.pcolormesh(
+                xx, yy, zz, shading='nearest', cmap='viridis_r', norm=norm
+            )
+            ax.scatter(
+                [bx],
+                [by],
+                marker='*',
+                s=115,
+                facecolor='#f7c95a',
+                edgecolor='black',
+                linewidth=0.6,
+            )
+            ax.set(xlabel=xl, ylabel=yl)
+            ax.xaxis.set_major_locator(MaxNLocator(4))
+            ax.yaxis.set_major_locator(MaxNLocator(5))
+            ax.ticklabel_format(style='plain', useOffset=False)
+        fig.colorbar(
+            mesh, ax=axes, label=r'$\Delta J=J-J_{\min}(a)$; common scale'
+        )
+        fig.suptitle(
+            f'{context}   |   a={a:.6g}   |   Jmin={best["misfit"]:.6g}   |   '
+            f'rho at minimum={best["density_g_cm3"]*1000:.0f} kg/m³',
+            fontsize=11,
+        )
+        _save_gain_figure(fig, path)
+    R = density_profile
+    positive = R[R > 0]
+    low = max(float(positive.min()) if positive.size else 1e-12, 1e-12)
+    high = max(float(R.max()), low * 1.001)
+    fig, axes = plt.subplots(1, 2, figsize=(10.7, 4.1), layout='constrained')
+    mesh = axes[0].pcolormesh(
+        gains,
+        rho * 1e3,
+        np.maximum(R, low),
+        shading='nearest',
+        norm=LogNorm(low, high),
+        cmap='viridis_r',
+    )
+    axes[0].set(
+        xscale='log',
+        xlabel='Fixed source gain a',
+        ylabel=r'Density [kg/m$^3$]',
+    )
+    fig.colorbar(mesh, ax=axes[0], label=r'$\min_{c,\nu} J$')
+    axes[1].plot(
+        gains, [r['density_g_cm3'] * 1000 for r in minima], 'o-', ms=3
+    )
+    axes[1].set(
+        xscale='log',
+        xlabel='Fixed source gain a',
+        ylabel=r'Density at minimum [kg/m$^3$]',
+    )
+    for ax in axes:
+        ax.xaxis.set_major_locator(LogLocator(base=10, numticks=5))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+    axes[1].grid(alpha=0.2)
+    fig.suptitle(context)
+    _save_gain_figure(fig, summary_path)

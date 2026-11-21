@@ -256,7 +256,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     document, tmp_path, monkeypatch, capsys, case, message,
 ):
     import local_optimization_FWI_velocity_1D as driver
-    from lab_uw import source_amplitude
+    from lab_uw.data_io import calibrated_source
     from lab_uw.execution import selection
     from lab_uw.configuration import experiment
     from lab_uw.directory_manager import ProjectPaths
@@ -285,7 +285,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
         (driver.UltrasonicDataHandler, "read_tsv"),
         (driver.MechanicalDataHandler, "find_and_load"),
         (driver.BlockMetadataHandler, "load_blocks_metadata"),
-        (source_amplitude, "load_source"),
+        (calibrated_source, "load_source"),
         (ProjectPaths, "list_files"),
         (selection, "prepare_params"),
         (experiment, "save_effective_configuration"),

@@ -292,7 +292,7 @@ def _run_one(args: argparse.Namespace, *, provenance: Optional[dict] = None) -> 
     )
     # STEEL_REFERENCE_AMPLITUDE_V1
     if args.source_duration_us is not None:
-        from lab_uw.source_amplitude import truncate_case
+        from lab_uw.validation.reference.case import truncate_case
         case = truncate_case(case, args.source_duration_us)
     result = run_reference_forward(case, geometry, config)
     validation_orders = reliable_packet_orders(
@@ -354,7 +354,9 @@ def _run_one(args: argparse.Namespace, *, provenance: Optional[dict] = None) -> 
     }
     # STEEL_REFERENCE_AMPLITUDE_V1
     if args.source_duration_us is not None:
-        from lab_uw.source_amplitude import export_reference_source
+        from lab_uw.validation.reference.calibrate import (
+            export_reference_source,
+        )
         source_path = args.output_prefix.with_suffix(".source.npz")
         calibration = export_reference_source(source_path, case=case, geometry=geometry,
             config=config, score=score, provenance={
