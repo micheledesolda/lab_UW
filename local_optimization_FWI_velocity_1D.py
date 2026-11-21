@@ -33,13 +33,20 @@ from lab_uw.inversion_windows import (
     direct_misfit_interval,
     sample_interval_mask,
 )
-from lab_uw.impedance_search import material_candidates
-from lab_uw.gouge_thickness import (
+from lab_uw.inversion.candidates import (  # noqa: E402
+    build_constant_time_contrast_candidates,
     build_constant_total_thickness_candidates,
+    build_joint_constant_time_candidates,
+    material_candidates,
     select_thickness_minimum,
 )
-from lab_uw.joint_kinematic import build_joint_constant_time_candidates
-from lab_uw.velocity_contrast import build_constant_time_contrast_candidates
+from lab_uw.inversion.search_profiles import joint_misfit_grid  # noqa: E402
+from lab_uw.visualization.material_maps import (  # noqa: E402
+    plot_density_search,
+    plot_gouge_thickness_search,
+    plot_joint_kinematic_search,
+    plot_velocity_contrast_search,
+)
 from lab_uw.utils import evaluate_snr
 
 from lab_uw.orchestration_selection import (
@@ -886,10 +893,10 @@ def _build_local_result_row(
     )
     result_row["local_stopping"] = deepcopy(getattr(simulation, "local_stop_diagnostics", None))
     # KINEMATIC_VELOCITY_LABEL_V1
-    from lab_uw.kinematic_velocity import result_fields
+    from lab_uw.inversion.kinematics import result_fields
     result_row.update(result_fields(simulation))
     # LOCAL_MATERIAL_COORDINATES_V1_RESULT
-    from lab_uw.material_parameters import annotate_result
+    from lab_uw.inversion.parameters import annotate_result
     annotate_result(result_row, simulation)
     from lab_uw.source_amplitude import annotate_source
     annotate_source(result_row, getattr(simulation, "stf_handler", None))
@@ -2899,29 +2906,26 @@ def _legacy_simulation_velocity_limits(
     return minimum, maximum
 
 
-def velocity_contrast_search_run(args):
-    """Evaluate one constant-travel-time ``c1/c2`` contrast candidate."""
+def _evaluate_candidate_grid(worker, candidates, params):
+    workers = resolve_worker_count(
+        params, "global_search_workers", len(candidates)
+    )
+    if workers == 1:
+        return [worker(args) for args in candidates]
+    with Pool(processes=workers) as pool:
+        return pool.map(worker, candidates)
 
-    (
-        candidate,
-        observed_waveform,
-        observed_time,
-        stf_handler,
-        misfit_interval,
-        params,
-        assembly_dict,
-        fixed_damping,
-        plot_output_path,
-        enable_plotting,
-    ) = args
 
-    assembly_candidate = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
-        assembly_dict,
-        (
-            candidate["gouge_velocity_1"],
-            candidate["gouge_velocity_2"],
-        ),
-        (fixed_damping, fixed_damping),
+def _forward_geometry_trial(
+    assembly_candidate, observed_waveform, observed_time, stf_handler,
+    misfit_interval, params, fixed_damping, points_per_wavelength,
+    plot_output_path, enable_plotting, *, normalize_over_misfit,
+):
+    """Evaluate a geometry trial on the requested normalization window.
+    """
+    window_options = (
+        {"normalization_interval": misfit_interval}
+        if normalize_over_misfit else {}
     )
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(
         params,
@@ -2938,7 +2942,6 @@ def velocity_contrast_search_run(args):
         frequency_cutoff=params["frequency_cutoff"],
         assembly_dict=assembly_candidate,
         misfit_interval=misfit_interval,
-        normalization_interval=misfit_interval,
         minimum_velocity=minimum_velocity,
         maximum_velocity=maximum_velocity,
         maximum_damping=fixed_damping,
@@ -2946,58 +2949,56 @@ def velocity_contrast_search_run(args):
         boundary_condition=params["boundary_condition"],
         source_injection=params["source_injection"],
         receiver_quantity=params["receiver_quantity"],
-        points_per_wavelength=params.get(
-            "velocity_contrast_points_per_wavelength",
-            params.get("points_per_wavelength", 4),
-        ),
+        points_per_wavelength=points_per_wavelength,
         store_wavefield=False,
         source_receiver_config=params["source_receiver_config"],
         normalize_waveform=True,
         enable_plotting=enable_plotting,
         make_movie=False,
         plot_output_path=plot_output_path,
+        **window_options,
+    )
+    return simulation
+
+
+def velocity_contrast_search_run(args):
+    """Evaluate one fixed-travel-time ``c1/c2`` candidate."""
+
+    (
+        candidate,
+        observed_waveform,
+        observed_time,
+        stf_handler,
+        misfit_interval,
+        params,
+        assembly_dict,
+        fixed_damping,
+        plot_output_path,
+        enable_plotting,
+    ) = args
+
+    set_material = set_assembly_dict_guessed_with_gouge_velocity_and_damping
+    assembly_candidate = set_material(
+        assembly_dict,
+        (
+            candidate["gouge_velocity_1"],
+            candidate["gouge_velocity_2"],
+        ),
+        (fixed_damping, fixed_damping),
+    )
+    points_per_wavelength = params.get(
+            "velocity_contrast_points_per_wavelength",
+            params.get("points_per_wavelength", 4),
+        )
+    simulation = _forward_geometry_trial(
+        assembly_candidate, observed_waveform, observed_time, stf_handler,
+        misfit_interval, params, fixed_damping, points_per_wavelength,
+        plot_output_path, enable_plotting, normalize_over_misfit=True,
     )
 
     result = dict(candidate)
     result["misfit"] = float(simulation.misfit)
     return result
-
-
-def _plot_velocity_contrast_search(
-    results: list[dict[str, float]],
-    output_path: Path,
-) -> None:
-    """Plot the contrast misfit and the corresponding constant-time pair."""
-
-    ordered = sorted(results, key=lambda item: item["log_contrast"])
-    delta = np.asarray([item["log_contrast"] for item in ordered])
-    misfit = np.asarray([item["misfit"] for item in ordered])
-    c1 = 1.0e4 * np.asarray([item["gouge_velocity_1"] for item in ordered])
-    c2 = 1.0e4 * np.asarray([item["gouge_velocity_2"] for item in ordered])
-    best = int(np.argmin(misfit))
-
-    fig, (ax_misfit, ax_velocity) = plt.subplots(
-        2,
-        1,
-        figsize=(8, 8),
-        sharex=True,
-        constrained_layout=True,
-    )
-    ax_misfit.plot(delta, misfit, marker="o")
-    ax_misfit.scatter(delta[best], misfit[best], marker="*", s=140, zorder=3)
-    ax_misfit.set_ylabel("Misfit (L2 norm)")
-    ax_misfit.grid(alpha=0.25)
-
-    ax_velocity.plot(delta, c1, marker="o", label="gouge 1")
-    ax_velocity.plot(delta, c2, marker="s", label="gouge 2")
-    ax_velocity.set_xlabel(r"Log-contrast $\delta$")
-    ax_velocity.set_ylabel("Velocity [m/s]")
-    ax_velocity.grid(alpha=0.25)
-    ax_velocity.legend()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)
 
 
 def search_constant_time_velocity_contrast(
@@ -3053,22 +3054,17 @@ def search_constant_time_velocity_contrast(
         )
         for candidate in candidates
     ]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
+    results = _evaluate_candidate_grid(
+        velocity_contrast_search_run, args_list, params
     )
-
-    if num_processes == 1:
-        results = [velocity_contrast_search_run(args) for args in args_list]
-    else:
-        with Pool(processes=num_processes) as pool:
-            results = pool.map(velocity_contrast_search_run, args_list)
     results = sorted(results, key=lambda item: item["log_contrast"])
     best = min(results, key=lambda item: item["misfit"])
 
-    _plot_velocity_contrast_search(
-        results,
-        contrast_output_path / "velocity_contrast_misfit.png",
-    )
+    if save_plot:
+        plot_velocity_contrast_search(
+            results,
+            contrast_output_path / "velocity_contrast_misfit.png",
+        )
 
     assembly_dict["gouge_velocity_1"] = best["gouge_velocity_1"]
     assembly_dict["gouge_velocity_2"] = best["gouge_velocity_2"]
@@ -3146,6 +3142,15 @@ def search_constant_time_velocity_contrast(
     }
 
 
+def _gouge_grid_fields(simulation):
+    indices = simulation.velocity_model_handler.idx_dict
+    return {
+        "grid_dx_mm": 10.0 * float(simulation.grid_handler.dx),
+        "gouge_1_num_cells": int(indices["gouge_1"].size),
+        "gouge_2_num_cells": int(indices["gouge_2"].size),
+    }
+
+
 def gouge_thickness_search_run(args):
     """Evaluate one fixed-total-thickness ``h1/h2`` candidate."""
 
@@ -3173,39 +3178,14 @@ def gouge_thickness_search_run(args):
         candidate["gouge_thickness_1_cm"],
         candidate["gouge_thickness_2_cm"],
     )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
-        params,
-        assembly_candidate,
-    )
-
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_candidate,
-        misfit_interval=misfit_interval,
-        normalization_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
-        maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
-        points_per_wavelength=params.get(
+    points_per_wavelength = params.get(
             "gouge_thickness_points_per_wavelength",
             params.get("points_per_wavelength", 4),
-        ),
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=True,
-        enable_plotting=enable_plotting,
-        make_movie=False,
-        plot_output_path=plot_output_path,
+        )
+    simulation = _forward_geometry_trial(
+        assembly_candidate, observed_waveform, observed_time, stf_handler,
+        misfit_interval, params, fixed_damping, points_per_wavelength,
+        plot_output_path, enable_plotting, normalize_over_misfit=True,
     )
 
     result = dict(candidate)
@@ -3218,72 +3198,8 @@ def gouge_thickness_search_run(args):
     result["spectral_shape_distance"] = float(
         spectral["recorded_vs_simulated_distance"]
     )
-    result["grid_dx_mm"] = 10.0 * float(simulation.grid_handler.dx)
-    result["gouge_1_num_cells"] = int(
-        simulation.velocity_model_handler.idx_dict["gouge_1"].size
-    )
-    result["gouge_2_num_cells"] = int(
-        simulation.velocity_model_handler.idx_dict["gouge_2"].size
-    )
+    result.update(_gouge_grid_fields(simulation))
     return result
-
-
-def _plot_gouge_thickness_search(
-    results: list[dict[str, float]],
-    output_path: Path,
-) -> None:
-    """Plot misfit and the two layer widths at fixed total thickness."""
-
-    ordered = sorted(results, key=lambda item: item["thickness_offset_mm"])
-    offsets = np.asarray([item["thickness_offset_mm"] for item in ordered])
-    misfit = np.asarray([item["misfit"] for item in ordered])
-    h1_mm = 10.0 * np.asarray(
-        [item["gouge_thickness_1_cm"] for item in ordered]
-    )
-    h2_mm = 10.0 * np.asarray(
-        [item["gouge_thickness_2_cm"] for item in ordered]
-    )
-    best = int(np.argmin(misfit))
-
-    spectral_distance = np.asarray(
-        [item["spectral_shape_distance"] for item in ordered]
-    )
-    best_spectral = int(np.argmin(spectral_distance))
-    fig, (ax_misfit, ax_spectral, ax_thickness) = plt.subplots(
-        3,
-        1,
-        figsize=(8, 10),
-        sharex=True,
-        constrained_layout=True,
-    )
-    ax_misfit.plot(offsets, misfit, marker="o")
-    ax_misfit.scatter(offsets[best], misfit[best], marker="*", s=140, zorder=3)
-    ax_misfit.set_ylabel("Misfit (L2 norm)")
-    ax_misfit.grid(alpha=0.25)
-
-    ax_spectral.plot(offsets, spectral_distance, marker="o", color="tab:orange")
-    ax_spectral.scatter(
-        offsets[best_spectral], spectral_distance[best_spectral], marker="*",
-        s=140, color="tab:orange", zorder=3, label=r"minimum $D_f$"
-    )
-    ax_spectral.scatter(
-        offsets[best], spectral_distance[best], marker="x", s=80,
-        color="black", zorder=4, label=r"model selected by $J_{shape}$"
-    )
-    ax_spectral.set_ylabel(r"Spectral distance $D_f$")
-    ax_spectral.grid(alpha=0.25)
-    ax_spectral.legend()
-
-    ax_thickness.plot(offsets, h1_mm, marker="o", label="gouge 1")
-    ax_thickness.plot(offsets, h2_mm, marker="s", label="gouge 2")
-    ax_thickness.set_xlabel(r"Thickness transfer $\Delta h$ [mm]")
-    ax_thickness.set_ylabel("Gouge thickness [mm]")
-    ax_thickness.grid(alpha=0.25)
-    ax_thickness.legend()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)
 
 
 def search_constant_total_gouge_thickness(
@@ -3337,15 +3253,9 @@ def search_constant_total_gouge_thickness(
         )
         for candidate in candidates
     ]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
+    results = _evaluate_candidate_grid(
+        gouge_thickness_search_run, args_list, params
     )
-
-    if num_processes == 1:
-        results = [gouge_thickness_search_run(args) for args in args_list]
-    else:
-        with Pool(processes=num_processes) as pool:
-            results = pool.map(gouge_thickness_search_run, args_list)
     results = sorted(results, key=lambda item: item["thickness_offset_mm"])
     best, equivalent_offsets = select_thickness_minimum(
         results,
@@ -3354,10 +3264,11 @@ def search_constant_total_gouge_thickness(
         ),
     )
 
-    _plot_gouge_thickness_search(
-        results,
-        thickness_output_path / "gouge_thickness_misfit.png",
-    )
+    if save_plot:
+        plot_gouge_thickness_search(
+            results,
+            thickness_output_path / "gouge_thickness_misfit.png",
+        )
 
     assembly_best = set_assembly_dict_guessed_with_gouge_thicknesses(
         assembly_dict,
@@ -3499,102 +3410,23 @@ def joint_kinematic_search_run(args):
         candidate["gouge_thickness_1_cm"],
         candidate["gouge_thickness_2_cm"],
     )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
-        params,
-        assembly_candidate,
-    )
-
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_candidate,
-        misfit_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
-        maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
-        points_per_wavelength=params.get(
+    points_per_wavelength = params.get(
             "joint_kinematic_points_per_wavelength",
             params.get(
                 "gouge_thickness_points_per_wavelength",
                 params.get("points_per_wavelength", 4),
             ),
-        ),
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=True,
-        enable_plotting=enable_plotting,
-        make_movie=False,
-        plot_output_path=plot_output_path,
+        )
+    simulation = _forward_geometry_trial(
+        assembly_candidate, observed_waveform, observed_time, stf_handler,
+        misfit_interval, params, fixed_damping, points_per_wavelength,
+        plot_output_path, enable_plotting, normalize_over_misfit=False,
     )
 
     result = dict(candidate)
     result["misfit"] = float(simulation.misfit)
-    result["grid_dx_mm"] = 10.0 * float(simulation.grid_handler.dx)
-    result["gouge_1_num_cells"] = int(
-        simulation.velocity_model_handler.idx_dict["gouge_1"].size
-    )
-    result["gouge_2_num_cells"] = int(
-        simulation.velocity_model_handler.idx_dict["gouge_2"].size
-    )
+    result.update(_gouge_grid_fields(simulation))
     return result
-
-
-def _plot_joint_kinematic_search(
-    results: list[dict[str, float]],
-    output_path: Path,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Plot the two-dimensional constant-time misfit surface."""
-
-    log_contrasts = np.unique(
-        [item["log_contrast"] for item in results]
-    ).astype(float)
-    offsets_mm = np.unique(
-        [item["thickness_offset_mm"] for item in results]
-    ).astype(float)
-    misfit_grid = np.full((offsets_mm.size, log_contrasts.size), np.nan)
-    contrast_index = {value: index for index, value in enumerate(log_contrasts)}
-    offset_index = {value: index for index, value in enumerate(offsets_mm)}
-    for item in results:
-        row = offset_index[item["thickness_offset_mm"]]
-        column = contrast_index[item["log_contrast"]]
-        misfit_grid[row, column] = item["misfit"]
-
-    best = min(results, key=lambda item: item["misfit"])
-    fig, ax = plt.subplots(figsize=(9, 7), constrained_layout=True)
-    image = ax.pcolormesh(
-        log_contrasts,
-        offsets_mm,
-        misfit_grid,
-        shading="auto",
-        cmap="viridis",
-    )
-    ax.scatter(
-        best["log_contrast"],
-        best["thickness_offset_mm"],
-        marker="*",
-        s=180,
-        facecolor="white",
-        edgecolor="black",
-        linewidth=0.8,
-        zorder=3,
-    )
-    ax.set_xlabel(r"Velocity log-contrast $\delta_c$")
-    ax.set_ylabel(r"Thickness transfer $\Delta h$ [mm]")
-    ax.set_title("Joint kinematic search at constant travel time")
-    fig.colorbar(image, ax=ax, label="Misfit (L2 norm)")
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)
-    return log_contrasts, offsets_mm, misfit_grid
 
 
 def search_joint_constant_time_kinematics(
@@ -3664,23 +3496,20 @@ def search_joint_constant_time_kinematics(
         )
         for candidate in candidates
     ]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
+    results = _evaluate_candidate_grid(
+        joint_kinematic_search_run, args_list, params
     )
-    if num_processes == 1:
-        results = [joint_kinematic_search_run(args) for args in args_list]
-    else:
-        with Pool(processes=num_processes) as pool:
-            results = pool.map(joint_kinematic_search_run, args_list)
     results = sorted(
         results,
         key=lambda item: (item["thickness_offset_mm"], item["log_contrast"]),
     )
     best = min(results, key=lambda item: item["misfit"])
-    contrast_axis, offset_axis, misfit_grid = _plot_joint_kinematic_search(
-        results,
-        output_dir / "joint_kinematic_misfit.png",
-    )
+    contrast_axis, offset_axis, misfit_grid = joint_misfit_grid(results)
+    if save_plot:
+        plot_joint_kinematic_search(
+            contrast_axis, offset_axis, misfit_grid, best,
+            output_dir / "joint_kinematic_misfit.png",
+        )
 
     assembly_best = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
         assembly_dict,
@@ -3831,31 +3660,6 @@ def _assembly_with_common_gouge_density(
     return candidate
 
 
-def _pre_echo_normalization_interval(
-    observed_time: np.ndarray,
-    misfit_interval: np.ndarray,
-    assembly_dict: Dict[str, Any],
-) -> np.ndarray:
-    """Fit amplitude before the earliest first internal gouge reverberation."""
-    time = np.asarray(observed_time, dtype=float).reshape(-1)
-    normalization_domain = sample_interval_mask(misfit_interval, time.size)
-
-    c1 = float(assembly_dict["gouge_velocity_1"])
-    c2 = float(assembly_dict["gouge_velocity_2"])
-    h1 = float(assembly_dict["gouge_thickness_1"])
-    h2 = float(assembly_dict["gouge_thickness_2"])
-    arrival = compute_dds_travel_time(assembly_dict, c1, c2)
-    first_echo_delay = min(2.0 * h1 / c1, 2.0 * h2 / c2)
-    # Keep a small guard from the nominal echo onset.  The same mask is used
-    # for every density candidate, so density changes cannot be absorbed into
-    # a candidate-specific amplitude rescaling.
-    stop = arrival + 0.90 * first_echo_delay
-    interval = normalization_domain & (time < stop)
-    if np.count_nonzero(interval) < 3:
-        return normalization_domain
-    return interval
-
-
 def density_search_run(args):
     """Evaluate one common-density gouge candidate."""
     (
@@ -3935,28 +3739,6 @@ def density_search_run(args):
     }
 
 
-def _plot_density_search(results: list[dict[str, float]], output_path: Path) -> None:
-    ordered = sorted(results, key=lambda item: item["gouge_density"])
-    density = np.asarray([item["gouge_density"] for item in ordered])
-    misfit = np.asarray([item["misfit"] for item in ordered])
-    echo = np.asarray([item["nominal_echo_factor"] for item in ordered])
-    best = int(np.argmin(misfit))
-    fig, ax = plt.subplots(figsize=(8, 5), constrained_layout=True)
-    ax.plot(density, misfit, marker="o", color="tab:blue")
-    ax.scatter(density[best], misfit[best], marker="*", s=150, zorder=3)
-    ax.set_xlabel(r"Common gouge density [g/cm$^3$]")
-    ax.set_ylabel("Misfit (L2 norm)", color="tab:blue")
-    ax.tick_params(axis="y", labelcolor="tab:blue")
-    ax.grid(alpha=0.25)
-    echo_axis = ax.twinx()
-    echo_axis.plot(density, echo, linestyle="--", color="tab:orange")
-    echo_axis.set_ylabel(r"Nominal internal echo factor $|R_1R_2|$", color="tab:orange")
-    echo_axis.tick_params(axis="y", labelcolor="tab:orange")
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_path, dpi=200)
-    plt.close(fig)
-
-
 def search_common_gouge_density(
     *,
     observed_waveform: np.ndarray,
@@ -3998,17 +3780,13 @@ def search_common_gouge_density(
         )
         for density in candidates
     ]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
+    results = _evaluate_candidate_grid(
+        density_search_run, args_list, params
     )
-    if num_processes == 1:
-        results = [density_search_run(args) for args in args_list]
-    else:
-        with Pool(processes=num_processes) as pool:
-            results = pool.map(density_search_run, args_list)
     results = sorted(results, key=lambda item: item["gouge_density"])
     best = min(results, key=lambda item: item["misfit"])
-    _plot_density_search(results, output_dir / "gouge_density_misfit.png")
+    if save_plot:
+        plot_density_search(results, output_dir / "gouge_density_misfit.png")
 
     assembly_best = _assembly_with_common_gouge_density(
         assembly_dict, params, best["gouge_density"]
@@ -4232,56 +4010,14 @@ def _material_result_arrays(results: list[Dict[str, float]]) -> Dict[str, np.nda
     }
 
 
-def _profiled_material_metric(
-    results: list[Dict[str, float]],
-    *,
-    x_key: str,
-    y_key: str,
-    metric_key: str,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    x_axis = np.unique([item[x_key] for item in results])
-    y_axis = np.unique([item[y_key] for item in results])
-    grid = np.full((y_axis.size, x_axis.size), np.nan, dtype=float)
-    for iy, y_value in enumerate(y_axis):
-        for ix, x_value in enumerate(x_axis):
-            values = [
-                item[metric_key]
-                for item in results
-                if np.isclose(item[x_key], x_value)
-                and np.isclose(item[y_key], y_value)
-            ]
-            if values:
-                grid[iy, ix] = float(np.min(values))
-    return x_axis, y_axis, grid
-
-
 def _plot_profiled_material_results(
     results, *, metric_key, metric_label, output_path, elastic_only=False,
 ):
     # PROFILED_CONSTITUTIVE_MAPS_V1
-    from lab_uw.material_search_maps import plot_material_maps
+    from lab_uw.visualization.material_maps import plot_material_maps
     modes = sorted({str(r.get("amplitude_scale_mode", "not_recorded")) for r in results})
     return plot_material_maps(results, metric_key=metric_key, metric_label=metric_label,
         output_path=output_path, elastic_only=elastic_only, scale_policy="; ".join(modes))
-
-
-def _parameter_bounds(
-    params: Dict[str, Any],
-    key: str,
-    *,
-    default_lower: Optional[float],
-    default_upper: Optional[float],
-) -> tuple[Optional[float], Optional[float]]:
-    values = params.get(key)
-    if values is None:
-        return default_lower, default_upper
-    if len(values) != 2:
-        raise ValueError(f"{key} must contain exactly [lower, upper]")
-    lower = default_lower if values[0] is None else float(values[0])
-    upper = default_upper if values[1] is None else float(values[1])
-    if lower is not None and upper is not None and not lower < upper:
-        raise ValueError(f"{key} lower bound must be smaller than upper bound")
-    return lower, upper
 
 
 def search_joint_impedance_material(
@@ -4330,7 +4066,7 @@ def search_joint_impedance_material(
         impedance_velocity, impedance_damping, impedance_density
     )
     impedance_ppw = int(params.get("impedance_points_per_wavelength", 8))
-    if impedance_ppw < 2 or impedance_ppw < 2:
+    if impedance_ppw < 2:
         raise ValueError("impedance-search PPW values must be at least two")
 
     output_dir = plot_output_path / (
@@ -4351,22 +4087,22 @@ def search_joint_impedance_material(
     )
     impedance_best = min(impedance_results, key=lambda item: item["waveform_shape_misfit"])
 
-
-    results = impedance_results
-    _plot_profiled_material_results(
-        results,
-        metric_key="waveform_shape_misfit",
-        metric_label=rf"$J_\gamma$ ($\gamma={_global_objective_options(params)['spectral_gamma']:g}$)",
-        output_path=output_dir / "complete_misfit.png",
-        elastic_only=elastic_only,
-    )
-    _plot_profiled_material_results(
-        results,
-        metric_key="spectral_shape_distance",
-        metric_label=r"$D_f$",
-        output_path=output_dir / "spectral_shape_distance.png",
-        elastic_only=elastic_only,
-    )
+    if save_plot:
+        gamma = _global_objective_options(params)["spectral_gamma"]
+        _plot_profiled_material_results(
+            impedance_results,
+            metric_key="waveform_shape_misfit",
+            metric_label=rf"$J_\gamma$ ($\gamma={gamma:g}$)",
+            output_path=output_dir / "complete_misfit.png",
+            elastic_only=elastic_only,
+        )
+        _plot_profiled_material_results(
+            impedance_results,
+            metric_key="spectral_shape_distance",
+            metric_label=r"$D_f$",
+            output_path=output_dir / "spectral_shape_distance.png",
+            elastic_only=elastic_only,
+        )
 
     best_assembly = _assembly_with_common_gouge_material(
         assembly_dict,

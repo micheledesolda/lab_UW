@@ -12,7 +12,7 @@ import pytest
 
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.execution import independent, selection, sequential
-from lab_uw.material_optimizer import settings as optimizer_settings
+from lab_uw.inversion.parameters import settings as optimizer_settings
 from lab_uw.orchestration_restart import enrich_local_checkpoint
 from lab_uw.workflows.adaptive_preselection import select_and_export
 

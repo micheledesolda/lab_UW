@@ -194,7 +194,7 @@ def forward_with_bank(model, args):
 
 def _maps(rows, outdir):
     # PROFILED_CONSTITUTIVE_MAPS_V1
-    from .material_search_maps import plot_teeth_maps
+    from .visualization.material_maps import plot_teeth_maps
     return plot_teeth_maps(rows, outdir)
 
 def search_bank_global(observed_waveform, waveform_metadata, outfile_name, stf_handler, params, assembly_dict):

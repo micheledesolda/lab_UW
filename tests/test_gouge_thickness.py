@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from lab_uw.gouge_thickness import (
+from lab_uw.inversion.candidates import (
     build_constant_total_thickness_candidates,
     constant_total_thickness_pair,
     select_thickness_minimum,

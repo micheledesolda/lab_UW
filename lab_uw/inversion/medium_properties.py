@@ -145,7 +145,7 @@ def run_medium_properties_inversion(
         normalize_waveform = False
 
     # LOCAL_MATERIAL_COORDINATES_V1
-    from lab_uw.material_parameters import parameterization
+    from lab_uw.inversion.parameters import parameterization
     coordinate_policy = getattr(self, "optimization_policy", None)
     if coordinate_policy is None and int(n_iterations) == 0:
         coordinate_policy = {"parameterization": getattr(
@@ -159,7 +159,7 @@ def run_medium_properties_inversion(
         )
     self._require_local_model_adjoint_configuration()
     # KINEMATIC_VELOCITY_LABEL_V1
-    from lab_uw.kinematic_velocity import (
+    from lab_uw.inversion.kinematics import (
         ensure_reference,
         filename_label,
         update_model_kinematics,
@@ -175,7 +175,8 @@ def run_medium_properties_inversion(
             "FD/adjoint."
         )
     # LOCAL_DENSITY_INVERSION_V1
-    from lab_uw.density_inversion import pure_gouge_indices, density_plot
+    from lab_uw.inversion.parameters import pure_gouge_indices
+    from lab_uw.visualization.inversion import density_plot
     invert_density = bool(
         (getattr(self, "optimization_policy", None) or {}).get(
             "invert_density", False
@@ -196,7 +197,7 @@ def run_medium_properties_inversion(
     fit_local_scale = get_fit_trace_scale()
     if invert_density:
         from functools import partial
-        from lab_uw.density_inversion import fit_density_trace_scale
+        from lab_uw.inversion.objective import fit_density_trace_scale
         fit_local_scale = partial(
             fit_density_trace_scale, taper_fraction=objective_taper_fraction)
     density_before_shrink = self.velocity_model_handler.density_array.copy()
@@ -330,7 +331,6 @@ def run_medium_properties_inversion(
         and not make_movie
         and not retain_wavefield
     ):
-        from lab_uw.material_optimizer import reuse_material_model
         reuse_material_model(
             self,
             scale=fixed_trace_scale,
@@ -710,7 +710,7 @@ def run_medium_properties_inversion(
 
     # SEARCHED_MATERIAL_OPTIMIZER_V3
     from copy import deepcopy
-    from lab_uw.material_optimizer import make_optimizer
+    from lab_uw.inversion.optimizer import make_optimizer
     material_optimizer = make_optimizer(
         getattr(self, "optimization_policy",
                 None) if use_effective_adjoint else None,
@@ -1328,3 +1328,87 @@ def run_medium_properties_inversion(
     #         sample_dimensions=self.sample_dimensions,
     #         idx_dict=idx_dict,
     #     )
+
+
+def reuse_material_model(
+    sim, *, scale, gamma, taper, strategy, dc, da, objective
+):
+    """One receiver-only evaluation, no optimization and no stored
+    wavefield.
+    """
+
+    # STEEL_REFERENCE_AMPLITUDE_V1
+    from lab_uw.source_amplitude import require_unit_scale
+
+    require_unit_scale(sim, scale)
+    require_unit_scale(sim, getattr(sim, "reference_trace_scale", None))
+
+    from lab_uw.fd1d import finite_difference_1d_receiver_trace
+    from .kinematics import update_model_kinematics
+
+    if scale is None:
+        scale = getattr(
+            sim, "reference_trace_scale", getattr(sim, "trace_scale", None)
+        )
+    if scale is None or not np.isfinite(scale) or scale <= 0:
+        raise ValueError("fixed_trace_scale must be positive and finite")
+    m = sim.velocity_model_handler
+    c = sim.sim_time_handler
+    raw = finite_difference_1d_receiver_trace(
+        num_x=len(m.velocity_array),
+        delta_x=sim.grid_handler.dx,
+        num_t=c.num_t,
+        delta_t=c.dt,
+        source_spatial_function=sim.source_handler.spatial_function,
+        source_time_function=sim.source_handler.time_function,
+        receiver_spatial_function=sim.receiver_handler.spatial_function,
+        receiver_quantity=sim.receiver_quantity,
+        velocity_model=m.velocity_array,
+        damping_model=m.damping_array,
+        density_model=m.density_array,
+        boundary_condition=sim.boundary_condition,
+        boundary_impedance=sim.boundary_impedance,
+        source_injection=sim.source_injection,
+    )
+    sim.synthetic_waveform = np.interp(
+        sim.observed_time, c.simulation_time, raw
+    ) * float(scale)
+    sim.objective_components = objective(
+        sim.observed_waveform,
+        sim.synthetic_waveform,
+        sim.misfit_interval,
+        spectral_gamma=gamma,
+        taper_fraction=taper,
+    )
+    sim.misfit = float(sim.objective_components["total"])
+    sim.trace_scale = sim.reference_trace_scale = float(scale)
+    sim.amplitude_scale_mode = "fixed"
+    sim.spectral_gamma = float(gamma)
+    sim.objective_taper_fraction = float(taper)
+    sim.local_update_strategy = strategy
+    sim.local_stop_diagnostics = None
+    sim.wavefield_forward = None
+    sim.local_inversion_history = [
+        {
+            "iteration": 0,
+            "trial_misfit": sim.misfit,
+            "best_misfit": sim.misfit,
+            "accepted": True,
+            "update_strategy": strategy,
+            "parameter_block": "initial",
+            "velocity_only_misfit": None,
+            "damping_only_misfit": None,
+            "joint_misfit": None,
+            "cross_talk_interaction": None,
+            "velocity_step_limit": float(dc),
+            "damping_step_limit": float(da),
+        }
+    ]
+    gouge = np.concatenate([m.idx_dict["gouge_1"], m.idx_dict["gouge_2"]])
+    sim.average_gouge_velocity = float(np.mean(m.velocity_array[gouge]))
+    sim.average_gouge_damping = float(np.mean(m.damping_array[gouge]))
+    update_model_kinematics(sim, native_trace=raw)
+    print(
+        "Model reused: receiver-only evaluation, zero gradient updates.",
+        flush=True,
+    )

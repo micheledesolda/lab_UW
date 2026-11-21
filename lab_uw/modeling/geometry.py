@@ -1,6 +1,6 @@
 """Geometry updates for the one-dimensional model grid."""
 
-from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -311,4 +311,74 @@ def shrink_grid_if_gouge_shrinks(
         src_sp_new,
         rcv_sp_new,
         removed
+    )
+
+
+def positive_geometry_value(value: float, name: str) -> float:
+    result = float(value)
+    if not np.isfinite(result) or result <= 0.0:
+        raise ValueError(f"{name} must be positive and finite")
+    return result
+
+
+def stiffness_ramp_travel_time(
+    thickness_cm: float,
+    block_velocity_cm_us: float,
+    gouge_velocity_cm_us: float,
+) -> float:
+    """Return one-way time through a groove with a linear ``c**2`` ramp.
+    """
+
+    thickness = float(thickness_cm)
+    if not np.isfinite(thickness) or thickness < 0.0:
+        raise ValueError("groove thickness must be finite and non-negative")
+    block_velocity = positive_geometry_value(
+        block_velocity_cm_us, "block_velocity_cm_us"
+    )
+    gouge_velocity = positive_geometry_value(
+        gouge_velocity_cm_us, "gouge_velocity_cm_us"
+    )
+    return 2.0 * thickness / (block_velocity + gouge_velocity)
+
+
+def dds_gouge_groove_travel_time(
+    assembly_dict: Mapping[str, Any],
+    gouge_velocity_1: float,
+    gouge_velocity_2: float,
+    *,
+    wave_type: str | None = None,
+) -> float:
+    """One-way time through both gouges and all four groove ramps.
+
+    Steel-only propagation is deliberately excluded: it is unchanged
+    during
+    the contrast search and therefore cancels from the constant-time
+    constraint.
+    """
+
+    c1 = positive_geometry_value(gouge_velocity_1, "gouge_velocity_1")
+    c2 = positive_geometry_value(gouge_velocity_2, "gouge_velocity_2")
+    h1 = positive_geometry_value(
+        assembly_dict["gouge_thickness_1"], "gouge_thickness_1"
+    )
+    h2 = positive_geometry_value(
+        assembly_dict["gouge_thickness_2"], "gouge_thickness_2"
+    )
+
+    wt = wave_type or assembly_dict["wave_type"]
+    side1 = assembly_dict["side1_params"]
+    side2 = assembly_dict["side2_params"]
+    central = assembly_dict["central_params"]
+
+    vs1 = positive_geometry_value(side1["velocity" + wt], "side1 velocity")
+    vs2 = positive_geometry_value(side2["velocity" + wt], "side2 velocity")
+    vc = positive_geometry_value(central["velocity" + wt], "central velocity")
+
+    return (
+        h1 / c1
+        + h2 / c2
+        + stiffness_ramp_travel_time(side1["h_grooves"], vs1, c1)
+        + stiffness_ramp_travel_time(central["h_grooves"], vc, c1)
+        + stiffness_ramp_travel_time(central["h_grooves"], vc, c2)
+        + stiffness_ramp_travel_time(side2["h_grooves"], vs2, c2)
     )

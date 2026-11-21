@@ -238,3 +238,24 @@ l’identità salvata prima di riusare il prodotto.
 
 `plot_gate_updates` e `plot_gate_reused_records` controllano le
 figure del confronto del gate.
+
+### Ricerche materiali e geometriche DDS
+
+La griglia omogenea iniziale cerca velocità e damping comuni. Le ricerche
+successive sono selezionabili in `global_search`.
+
+| Flag | Parametri esplorati e vincoli |
+| --- | --- |
+| `velocity_contrast_search_enabled` | Contrasto tra le due velocità a tempo gouge e groove costante, con spessori e damping fissi. |
+| `gouge_thickness_search_enabled` | Trasferimento di spessore tra strati a totale costante, con velocità comune e damping fissi. |
+| `joint_kinematic_search_enabled` | Contrasto e trasferimento di spessore insieme a tempo gouge e groove costante. Se assenti, gli assi congiunti usano quelli delle due ricerche singole. |
+| `density_search_enabled` | Densità comune a velocità e damping fissati, con propagazione a densità fisica. |
+| `elastic_material_search_enabled` | Velocità e densità comuni, con damping nullo. |
+| `impedance_material_search_enabled` | Griglia di velocità, damping e densità comuni con propagazione a densità fisica. |
+| `post_impedance_thickness_search_enabled` | Trasferimento di spessore dopo la ricerca d’impedenza, con le proprietà materiali selezionate. |
+
+La locale usa `local_inversion.local_optimizer.parameterization` per
+scegliere velocità e damping oppure modulo e viscosità. Con
+`invert_density` varia anche la densità dei nodi puri dei due gouge.
+Le mappe delle ricerche salvate sono accessibili con
+`poetry run python -m lab_uw.visualization.material_maps --help`.

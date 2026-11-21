@@ -18,11 +18,11 @@ from . import selection
 from lab_uw.data_io.adaptive_results import (
     build_checkpoint_row, write_plan_diagnostics, write_checkpoint,
 )
-from lab_uw.kinematic_velocity import (
+from lab_uw.inversion.kinematics import (
     ensure_reference,
     reference_from_state,
 )
-from lab_uw.material_optimizer import (
+from lab_uw.inversion.parameters import (
     settings as optimizer_settings,
     policy_digest,
     policy_changes,

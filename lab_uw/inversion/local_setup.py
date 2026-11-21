@@ -12,7 +12,7 @@ from lab_uw.execution.selection import (
     enabled,
     settings,
 )
-from lab_uw.material_optimizer import settings as optimizer_settings
+from lab_uw.inversion.parameters import settings as optimizer_settings
 from lab_uw.inversion_windows import noise_window
 
 
@@ -23,14 +23,14 @@ def configure_local_optimizer(simulation, params):
     simulation.optimization_policy = None
     simulation.optimization_resume_state = None
     # LOCAL_MATERIAL_COORDINATES_V1
-    from lab_uw.material_parameters import parameterization
+    from lab_uw.inversion.parameters import parameterization
 
     coordinate_policy = optimizer_settings(params)
     simulation.local_material_parameterization = parameterization(
         coordinate_policy
     )
     # LOCAL_DENSITY_INVERSION_V1
-    from lab_uw.density_inversion import prepare
+    from lab_uw.inversion.parameters import prepare
 
     prepare(simulation, coordinate_policy)
     if not enabled(params):

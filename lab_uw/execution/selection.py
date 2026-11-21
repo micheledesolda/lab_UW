@@ -11,7 +11,7 @@ from scipy.signal.windows import tukey
 
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.inversion_windows import local_direct_window, noise_window
-from lab_uw.material_optimizer import settings as optimizer_settings
+from lab_uw.inversion.parameters import settings as optimizer_settings
 
 # Scientific configuration SCHEMA ONLY. No numerical defaults.
 REQUIRED_KEYS = (

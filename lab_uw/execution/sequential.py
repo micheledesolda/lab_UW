@@ -32,11 +32,11 @@ from .selection import (
     settings,
     validate,
 )
-from lab_uw.kinematic_velocity import (
+from lab_uw.inversion.kinematics import (
     ensure_reference,
     reference_from_state,
 )
-from lab_uw.material_optimizer import (
+from lab_uw.inversion.parameters import (
     settings as optimizer_settings,
     policy_digest as optimizer_policy_digest,
     policy_changes as optimizer_policy_changes,

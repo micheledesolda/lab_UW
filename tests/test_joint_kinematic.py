@@ -2,8 +2,8 @@ import unittest
 
 import numpy as np
 
-from lab_uw.joint_kinematic import build_joint_constant_time_candidates
-from lab_uw.velocity_contrast import dds_gouge_groove_travel_time
+from lab_uw.inversion.candidates import build_joint_constant_time_candidates
+from lab_uw.modeling.geometry import dds_gouge_groove_travel_time
 
 
 def _assembly(*, h1=0.084, h2=0.079):

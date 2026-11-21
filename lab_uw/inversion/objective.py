@@ -554,3 +554,24 @@ def compute_combined_initial_model_misfit(
     total_misfit = alpha_time * time_misfit + beta_spec * spec_misfit
 
     return total_misfit, time_misfit, spec_misfit, time_scale
+
+
+def fit_density_trace_scale(
+    observed_waveform,
+    synthetic_waveform,
+    misfit_interval,
+    *,
+    taper_fraction=0.0,
+):
+    """Fit the scalar against the same weighted L2 as the adjoint."""
+    if not taper_fraction:
+        return fit_trace_scale(
+            observed_waveform, synthetic_waveform, misfit_interval
+        )
+    ii = _waveform_interval_indices(misfit_interval, len(observed_waveform))
+    weights = tukey(len(ii), alpha=float(taper_fraction))
+    return fit_trace_scale(
+        weights * np.asarray(observed_waveform)[ii],
+        weights * np.asarray(synthetic_waveform)[ii],
+        slice(None),
+    )

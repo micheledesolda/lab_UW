@@ -2,9 +2,11 @@ import unittest
 
 import numpy as np
 
-from lab_uw.velocity_contrast import (
+from lab_uw.inversion.candidates import (
     build_constant_time_contrast_candidates,
     constant_time_velocity_pair,
+)
+from lab_uw.modeling.geometry import (
     dds_gouge_groove_travel_time,
     stiffness_ramp_travel_time,
 )

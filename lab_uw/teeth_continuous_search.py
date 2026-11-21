@@ -67,7 +67,7 @@ def _edges(values):
 
 def _maps(rows, outdir, mode):
     # PROFILED_CONSTITUTIVE_MAPS_V1
-    from .material_search_maps import plot_teeth_maps
+    from .visualization.material_maps import plot_teeth_maps
     return plot_teeth_maps(rows, outdir, mode)
 
 def _return_result(context,results,best,selected,meta,spectral):

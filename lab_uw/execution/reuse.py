@@ -11,8 +11,8 @@ import numpy as np
 
 def reuse_without_forward(simulation, assembly_dict, params):
     from lab_uw.modeling.geometry import shrink_grid_if_gouge_shrinks
-    from lab_uw.material_optimizer import settings
-    from lab_uw.material_parameters import parameterization
+    from lab_uw.inversion.parameters import settings
+    from lab_uw.inversion.parameters import parameterization
 
     if not params.get("_adaptive_reuse", False):
         raise ValueError(

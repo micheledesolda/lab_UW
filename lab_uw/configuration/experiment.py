@@ -159,7 +159,7 @@ def _validate_runtime(params, wave_type):
     from lab_uw.fd1d import (
         BoundaryCondition, ReceiverQuantity, SourceInjection,
     )
-    from lab_uw.material_optimizer import settings as validate_material
+    from lab_uw.inversion.parameters import settings as validate_material
     from lab_uw.orchestration_restart import DEFAULT_ADDITIONAL_ITERATIONS
     from lab_uw.simulation_setup import (
         SpatialBoundaryMode, SpatialNormalization,

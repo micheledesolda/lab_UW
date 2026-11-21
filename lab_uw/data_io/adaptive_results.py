@@ -10,7 +10,7 @@ import tempfile
 from copy import deepcopy
 from pathlib import Path
 import numpy as np
-from lab_uw.kinematic_velocity import result_fields
+from lab_uw.inversion.kinematics import result_fields
 from lab_uw.orchestration_restart import enrich_local_checkpoint
 from lab_uw.visualization.data import plot_adaptive_gate
 
