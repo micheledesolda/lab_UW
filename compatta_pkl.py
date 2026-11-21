@@ -31,7 +31,7 @@ META_KEYS = {
 DROP_KEYS = {
     'local_continuation_state', 'global_continuation_state',
     'local_iteration_history', 'continuation', 'simulation_handler',
-    'optimization_resume_state', 'scientific_stop_resume_state',
+    'optimization_resume_state',
     '_kinematic_reference', '_kinematic_cache',
 }
 MISSING = object()

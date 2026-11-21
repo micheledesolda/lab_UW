@@ -78,6 +78,8 @@ def test_profiles_and_relative_paths(document, tmp_path):
         (("local_inversion", "local_optimizer", "memory"), True, "memory"),
         (("forward", "receiver_quantity"), "stress", "local adjoint"),
         (("global_search", "teeth_bank_enabled"), True, "original FD"),
+        (("local_inversion", "adaptive_inversion", "plot_reused_records"),
+         True, "plot_reused_records"),
         (("restart", "local_restart", "enabled"), True, "reduce_factor"),
         (("diagnostics", "mechanical_selection_inspection", "script_path"),
          None, "unknown keys"),
@@ -198,7 +200,7 @@ def test_legacy_can_keep_unused_local_policy(document, workflow):
 
 @pytest.mark.parametrize("directory", [None, "adaptive_results"])
 def test_adaptive_output_folder(document, tmp_path, directory):
-    from lab_uw.adaptive_sequence import prepare_params
+    from lab_uw.execution.selection import prepare_params
 
     document["local_inversion"]["adaptive_inversion"].update(
         output_subdirectory=directory,
@@ -254,7 +256,8 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     document, tmp_path, monkeypatch, capsys, case, message,
 ):
     import local_optimization_FWI_velocity_1D as driver
-    from lab_uw import adaptive_sequence, source_amplitude
+    from lab_uw import source_amplitude
+    from lab_uw.execution import selection
     from lab_uw.configuration import experiment
     from lab_uw.directory_manager import ProjectPaths
 
@@ -284,7 +287,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
         (driver.BlockMetadataHandler, "load_blocks_metadata"),
         (source_amplitude, "load_source"),
         (ProjectPaths, "list_files"),
-        (adaptive_sequence, "prepare_params"),
+        (selection, "prepare_params"),
         (experiment, "save_effective_configuration"),
         (Path, "mkdir"),
     ):
@@ -306,7 +309,7 @@ def test_independent_worker_policy_reaches_dispatch(
     document, tmp_path, monkeypatch, workers,
 ):
     from local_optimization_FWI_velocity_1D import resolve_worker_count
-    from lab_uw import adaptive_independent as independent
+    from lab_uw.execution import independent
 
     document["local_inversion"]["adaptive_inversion"]["mode"] = "independent"
     if workers == "omitted":
@@ -324,9 +327,10 @@ def test_independent_worker_policy_reaches_dispatch(
         seed={"fixture": True}, velocity_lower_bound_cm_us=0.1,
         plan={0: {"selected": True, "rec_n": 17}},
     )
-    independent._atomic(directory / "manifest.pkl", manifest)
-    monkeypatch.setattr(independent.sequence, "_digest", lambda *a: "fixture")
-    for name in ("_adopt_optimizer", "_clear_transients", "_diagnostics"):
+    independent.write_checkpoint(directory / "manifest.pkl", manifest)
+    for name in (
+        "_adopt_optimizer", "_clear_transients", "write_plan_diagnostics",
+    ):
         monkeypatch.setattr(independent, name, lambda *a: None)
     monkeypatch.setattr(independent, "_commit", lambda *a: (0, None))
     dispatches = []
@@ -343,7 +347,7 @@ def test_independent_worker_policy_reaches_dispatch(
 
     independent._execute(
         {"_run_parallel_local_inversions": dispatch},
-        global_row={"adaptive_configuration_fingerprint": "fixture"},
+        fingerprint="fixture",
         last=None, anchor=0, next_position=0, truncate_to=None,
         results_pkl=result, paired_rows=[None], observed_waveform_data=None,
         waveform_metadata={"time_ax_waveform": [0.]}, outfile_name="fixture",

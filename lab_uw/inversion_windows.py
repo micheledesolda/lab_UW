@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 
 
@@ -60,3 +62,156 @@ def direct_misfit_interval(
             f"empty direct-arrival window [{start:.6g}, {stop:.6g}] us"
         )
     return indices
+
+
+def noise_window(time, signal_mask, settings):
+    if not settings.get("noise_enabled", True):
+        return None, "disabled"
+    explicit = settings.get("noise_window_us")
+    if explicit is None:
+        end = float(settings.get("noise_end_us", 10.0))
+        if not np.isfinite(end) or end < time[0] or end > time[-1]:
+            raise ValueError("noise_end_us esterno all'asse temporale.")
+        # Equal sample counts imply equal duration on a uniform grid.
+        if not np.allclose(
+            np.diff(time), np.diff(time)[0], rtol=1e-7, atol=1e-12
+        ):
+            raise ValueError(
+                "Per un asse non uniforme specifica noise_window_us."
+            )
+        last = int(np.searchsorted(time, end, side="right") - 1)
+        first = last - int(np.count_nonzero(signal_mask)) + 1
+        if first < 0:
+            raise ValueError(
+                "Non c'è spazio prima di noise_end_us per una finestra"
+                " della stessa durata del segnale."
+            )
+        mask = np.zeros(len(time), dtype=bool)
+        stop = last + 1
+        mask[first:stop] = True
+        origin = (
+            "same number of samples as signal window, ending at"
+            " noise_end_us"
+        )
+    else:
+        start, stop = map(float, explicit)
+        if (
+            not np.isfinite(start + stop)
+            or start >= stop
+            or start < time[0]
+            or stop > time[-1]
+        ):
+            raise ValueError(
+                "noise_window_us: estremi non validi o esterni al segnale."
+            )
+        mask = (time >= start) & (time <= stop)
+        origin = "explicit noise_window_us"
+    if (
+        np.count_nonzero(mask) < 3
+        or time[mask][-1] >= time[signal_mask][0]
+    ):
+        raise ValueError(
+            "La finestra di rumore deve avere almeno 3 campioni e"
+            " precedere interamente l'arrivo diretto."
+        )
+    return mask, origin
+
+
+def initial_gate_window(
+    rows,
+    time,
+    stf,
+    params,
+    assembly,
+    settings,
+    *,
+    update_assembly,
+    predict_windows
+):
+    explicit = settings.get("window_us")
+    if explicit is not None:
+        start, stop = map(float, explicit)
+        if (
+            not np.isfinite(start + stop)
+            or start >= stop
+            or start < time[0]
+            or stop > time[-1]
+        ):
+            raise ValueError(
+                "wave_difference_diagnostic['window_us']: estremi non"
+                " validi o esterni al segnale."
+            )
+        mask = (time >= start) & (time <= stop)
+        origin = "explicit window_us"
+    else:
+        # Use the global window and the first acquisition geometry.
+        reference_assembly = deepcopy(assembly)
+        update_assembly(reference_assembly, rows[0])
+        windows = predict_windows(
+            reference_assembly,
+            params["velocity_initial_list"],
+            wave_type=reference_assembly["wave_type"],
+        )
+        stf_time = np.asarray(
+            stf.metadata["time_ax_waveform"], dtype=float
+        )
+        mask = direct_misfit_interval(
+            time,
+            arrival_min_us=windows["direct"][0],
+            arrival_max_us=windows["direct"][1],
+            stf_duration_us=float(stf_time[-1] - stf_time[0]),
+            padding_us=params["direct_window_padding_us"],
+        )
+        mask = np.asarray(
+            sample_interval_mask(mask, len(time)), dtype=bool
+        )
+        origin = (
+            "initial global-search direct-arrival window of first selected"
+            " acquisition"
+        )
+    if mask.shape != time.shape or np.count_nonzero(mask) < 3:
+        raise ValueError(
+            "Finestra delle differenze troppo corta o incompatibile con il"
+            " dato."
+        )
+    return mask, origin
+
+
+def local_direct_window(
+    observed_time, assembly, stf_handler, params, compute_travel_time
+):
+    """One direct-arrival window definition shared by local inversion
+    and gate.
+    """
+    configured = params["local_misfit_duration_us"]
+    if configured == "stf":
+        stf_time = np.asarray(
+            stf_handler.metadata["time_ax_waveform"], dtype=float
+        ).reshape(-1)
+        if stf_time.size < 2 or np.any(np.diff(stf_time) <= 0):
+            raise ValueError("STF time axis must be strictly increasing")
+        stf_samples = np.asarray(stf_handler.waveform_data).squeeze()
+        if stf_samples.ndim != 1 or stf_samples.size != stf_time.size:
+            raise ValueError(
+                "STF waveform/time axis mismatch (check truncation)"
+            )
+        duration = float(stf_time[-1] - stf_time[0])
+    else:
+        duration = float(configured)
+    if not np.isfinite(duration) or duration <= 0:
+        raise ValueError(
+            'local_misfit_duration_us must be "stf" or positive µs'
+        )
+    arrival = compute_travel_time(
+        assembly_dict=assembly,
+        v_gouge_1=assembly["gouge_velocity_1"],
+        v_gouge_2=assembly["gouge_velocity_2"],
+    )
+    indices = direct_misfit_interval(
+        observed_time,
+        arrival_min_us=arrival,
+        arrival_max_us=arrival,
+        stf_duration_us=duration,
+        padding_us=params["direct_window_padding_us"],
+    )
+    return indices, duration

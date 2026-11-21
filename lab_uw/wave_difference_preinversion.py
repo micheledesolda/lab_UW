@@ -1,40 +1,15 @@
 """Compare selected successive recorded waves before any parameter search."""
 from __future__ import annotations
 
-from copy import deepcopy
 import csv
 import json
 from pathlib import Path
 
 import numpy as np
 
-
-def _noise_window(time, signal_mask, settings):
-    if not settings.get("noise_enabled", True):
-        return None, "disabled"
-    explicit = settings.get("noise_window_us")
-    if explicit is None:
-        end = float(settings.get("noise_end_us", 10.))
-        if not np.isfinite(end) or end < time[0] or end > time[-1]:
-            raise ValueError("noise_end_us esterno all'asse temporale.")
-        # Equal sample count on the same uniform grid gives equal duration.
-        if not np.allclose(np.diff(time), np.diff(time)[0], rtol=1e-7, atol=1e-12):
-            raise ValueError("Per un asse non uniforme specifica noise_window_us.")
-        last = int(np.searchsorted(time, end, side="right")-1)
-        first = last-int(np.count_nonzero(signal_mask))+1
-        if first < 0:
-            raise ValueError("Non c'è spazio prima di noise_end_us per una finestra della stessa durata del segnale.")
-        mask = np.zeros(len(time), dtype=bool); mask[first:last+1] = True
-        origin = "same number of samples as signal window, ending at noise_end_us"
-    else:
-        start, stop = map(float, explicit)
-        if not np.isfinite(start+stop) or start >= stop or start < time[0] or stop > time[-1]:
-            raise ValueError("noise_window_us: estremi non validi o esterni al segnale.")
-        mask = (time >= start) & (time <= stop)
-        origin = "explicit noise_window_us"
-    if np.count_nonzero(mask) < 3 or time[mask][-1] >= time[signal_mask][0]:
-        raise ValueError("La finestra di rumore deve avere almeno 3 campioni e precedere interamente l'arrivo diretto.")
-    return mask, origin
+from lab_uw.inversion_windows import (
+    initial_gate_window, noise_window,
+)
 
 
 def noise_metrics(a, b, signal_mask, noise_mask, signal_weights, noise_weights, objective, gamma, taper):
@@ -66,36 +41,6 @@ def noise_metrics(a, b, signal_mask, noise_mask, signal_weights, noise_weights, 
                   difference_power_ratio=None if en_delta <= 1e-30 else es_delta/(factor*en_delta),
                   noise_status="ok")
     return result
-
-
-def _window(functions, rows, time, stf, params, assembly, settings):
-    explicit = settings.get("window_us")
-    if explicit is not None:
-        start, stop = map(float, explicit)
-        if not np.isfinite(start+stop) or start >= stop or start < time[0] or stop > time[-1]:
-            raise ValueError("wave_difference_diagnostic['window_us']: estremi non validi o esterni al segnale.")
-        mask = (time >= start) & (time <= stop)
-        origin = "explicit window_us"
-    else:
-        # This is the same initial direct-arrival window used by the original
-        # global search. Geometry is taken from the first selected acquisition.
-        reference_assembly = deepcopy(assembly)
-        functions["update_assembly_dict_with_mech_data"](reference_assembly, rows[0])
-        windows = functions["predict_event_windows"](
-            reference_assembly, params["velocity_initial_list"],
-            wave_type=reference_assembly["wave_type"],
-        )
-        stf_time = np.asarray(stf.metadata["time_ax_waveform"], dtype=float)
-        mask = functions["direct_misfit_interval"](
-            time, arrival_min_us=windows["direct"][0], arrival_max_us=windows["direct"][1],
-            stf_duration_us=float(stf_time[-1]-stf_time[0]),
-            padding_us=params["direct_window_padding_us"],
-        )
-        mask = np.asarray(functions["sample_interval_mask"](mask, len(time)), dtype=bool)
-        origin = "initial global-search direct-arrival window of first selected acquisition"
-    if mask.shape != time.shape or np.count_nonzero(mask) < 3:
-        raise ValueError("Finestra delle differenze troppo corta o incompatibile con il dato.")
-    return mask, origin
 
 
 def _record(row):
@@ -131,8 +76,12 @@ def compare_selected(functions, *, paired, observed_waveform_data, waveform_meta
     acquisition_times = np.asarray([row.uw_time_s for row in rows], dtype=float)
     if not np.all(np.isfinite(acquisition_times)) or np.any(np.diff(acquisition_times) <= 0):
         raise ValueError("Tempi di acquisizione duplicati o non crescenti.")
-    mask, origin = _window(functions, rows, time, stf_handler, params, assembly_dict, settings)
-    noise_mask, noise_origin = _noise_window(time, mask, settings)
+    mask, origin = initial_gate_window(
+        rows, time, stf_handler, params, assembly_dict, settings,
+        update_assembly=functions["update_assembly_dict_with_mech_data"],
+        predict_windows=functions["predict_event_windows"],
+    )
+    noise_mask, noise_origin = noise_window(time, mask, settings)
     gamma = settings.get("spectral_gamma")
     gamma = float(params.get("local_spectral_gamma", 1.) if gamma is None else gamma)
     taper = settings.get("taper_fraction")

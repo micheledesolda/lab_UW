@@ -52,7 +52,7 @@ Percorsi relativi a `lab_uw/`. Le destinazioni multiple indicano separazione del
 | `adaptive_sequence.py` | 706 | `execution/sequential.py e selection.py; execution/restart.py; data_io/*; inversion/medium_properties.py` | Separare runner, policy, persistenza e configurazione della locale. |
 | `adaptive_independent.py` | 538 | `execution/independent.py e parallel.py; execution/restart.py; data_io/checkpoints.py` | Separare planner, job, processi e pubblicazione cronologica. |
 | `adaptive_reuse.py` | 101 | `execution/reuse.py; data_io/results.py` | Riuso senza forward, provenienza e flag di valutazione. |
-| `adaptive_stopping.py` | 110 | `inversion/stopping.py, se mantenuto` | Monitor storico del solver; candidato a ritiro condizionato. |
+| `adaptive_stopping.py` | 110 | `inversion/stopping.py, se mantenuto` | Monitor storico del solver; ritirato in R022. |
 | `orchestration_restart.py` | 328 | `execution/restart.py; data_io/checkpoints.py e results.py` | Protocollo di ripresa distinto dalla serializzazione. |
 | `material_parameters.py` | 249 | `inversion/parameters.py; data_io/results.py` | Coordinate, bounds, policy e provenienza. |
 | `material_optimizer.py` | 330 | `inversion/optimizer.py; inversion/medium_properties.py` | Appiattire factory e policy; conservare L-BFGS e salvaguardie. |
@@ -106,24 +106,23 @@ R020 ha introdotto la facciata di `lab_uw.plotting`. R021 la elimina e mantiene 
 
 `_bounded_map`, estremi delle celle e aggregazione sono supporti di rendering. L’overview R021 riusa `_bounded_map`; elaborazione e grafica condividono il rilascio memmap. Il picking restituisce una selezione e la persistenza dei pick appartiene al workflow/I/O.
 
-I grafici autonomi rimasti in spectral_diagnostics, adaptive_diagnostics, wave_difference_preinversion, density_inversion, source_gain_scan, material_search_maps e nel principale sono residui da migrare per famiglia. La loro estrazione completa segue il primo intervento su Plotter.
+I grafici autonomi rimasti in spectral_diagnostics, wave_difference_preinversion, density_inversion, source_gain_scan, material_search_maps e nel principale sono residui da migrare per famiglia. La loro estrazione completa segue il primo intervento su Plotter.
 
-## 6. Raccolta degli adaptive
+## 6. Esecuzione adattiva dopo R022
 
-| Origine | Destinazione principale | Separazione necessaria |
-|---|---|---|
-| `adaptive_sequence` | `execution/sequential.py` | Gate/planner in selection; I/O in results/checkpoints; configurazione della locale nel problema inverso. |
-| `adaptive_independent` | `execution/independent.py` e `parallel.py` | `_plan` e `_record_id` condivisi, separati dai job e dai processi. |
-| `adaptive_preselection` | `execution/selection.py` | Usa lo stesso planner; esportazione in results e composizione in workflows/dds. |
-| `adaptive_diagnostics` | `execution/selection.py` | `confirm_gate` come policy; scrittura di record_gate in results e figura in visualization/data. |
-| `adaptive_reuse` | `execution/reuse.py` | Procedura unica di riuso senza forward, con provenienza e annotazione del risultato. |
-| `adaptive_stopping` | `inversion/stopping.py`, se mantenuto | Monitor storico del solver, distinto dal campionamento dei record. |
+| Responsabilità | Proprietario |
+|---|---|
+| Finestre di segnale, rumore e arrivo | `inversion_windows.py` |
+| Gate, conferma, identità del record e piano congelato | `execution/selection.py` |
+| Continuazione cronologica dal modello accettato | `execution/sequential.py` |
+| Seme comune, job per acquisizione e pubblicazione cronologica | `execution/independent.py` |
+| Riuso senza forward | `execution/reuse.py` |
+| Prodotti dell’esecuzione | `data_io/adaptive_results.py`, `visualization/data.py`, `workflows/adaptive_preselection.py` |
+| Setup locale e convergenza materiale | `inversion/local_setup.py`, `material_optimizer.py` |
 
-Preselection importa oggi il planner dal runner indipendente, che richiama frozen_plan: estrarre prima la primitiva condivisa. Conserva le differenti inizializzazioni di continuazione sequenziale e inversione indipendente.
-
-`medium_properties` richiama make_monitor quando manca il material optimizer. Nel DDS validato l’adattività richiede L-BFGS; quando è spenta configure_local_stopping azzera la policy storica. Il monitor rimane accessibile all’API del solver, mentre quel ramo è escluso dalla CLI validata. Il suo ritiro dipende dagli utilizzatori esterni e dai contratti di continuazione richiesti.
-
-`reuse_without_forward` invalida il misfit e registra `forward_evaluated=False`; `reuse_material_model` effettua una propagazione receiver-only. Conserva questa differenza, origine del modello, geometria, densità e record in attesa.
+`reuse_without_forward` invalida il misfit e registra
+`forward_evaluated=False`. `reuse_material_model` effettua una
+propagazione receiver-only. La differenza compare nei risultati e nei flag.
 
 ## 7. Collegamenti con gli script esterni
 
@@ -176,7 +175,7 @@ L’assenza di riferimenti vale per lo snapshot censito. Verifica gli usi richie
 | SignalProcessor e quattro helper utils: solve_quadratic_equation, cross_correlate_wavelet_signal, plot_wavelet_over_signal, is_compact. | SignalProcessor ha solo test come consumatori espliciti; altri senza usi interni. Il filtro FFT/Hanning è diverso dal Butterworth operativo. |
 | analyze_pkl e metodi grafici senza chiamanti eseguibili. | Verificare i prodotti richiesti; conservare inizialmente metodi e animazione durante l’estrazione di Plotter. |
 | load_pickle_log, plot_with_windows, _pre_echo_normalization_interval, _profiled_material_metric, _parameter_bounds nel principale. | Nessun uso eseguibile rilevato; alcuni richiami sono commentati. |
-| adaptive_stopping e sole opzioni che lo servono. | Valutare il supporto storico del solver come indicato nella sezione 6. |
+| adaptive_stopping e sole opzioni che lo servono. | Ritirati in R022, con L-BFGS conservato. |
 
 Conserva calibrazioni e relativo aggiunto legacy, densità opzionale, confronto elastico/KV, ricerche su contrasto/spessori/cinematica, backend dentini, restart e analisi PCA/ODE finché richiesti.
 
@@ -312,4 +311,20 @@ Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profil
 - **Bilancio della semplificazione.** `workflows/inspection.py` passa da 1.224 a 1.139 a 1.122 e poi a 1.149 righe dopo il chiarimento delle costanti e delle opzioni. Rispetto a R020 il saldo fisico è +648 per Python applicativo, +136 per i test, +32 per la documentazione e +3 per il JSON. Sugli stessi file il saldo dopo `ast.unparse(ast.parse(...))` è +18 per l’applicativo e +72 per i test. La normalizzazione rende confrontabile l’impaginazione e omette i commenti, conservando le docstring. I conteggi per file e la sonda FFT sono in `/tmp/r021-visible/misura`.
 - **Leggibilità e configurazione DDS.** La tupla delle categorie DDS precede le funzioni. Stime della memoria, tolleranze, lunghezza minima FFT e margini degli assi hanno nomi espliciti. Il control file espone i valori storici di rimozione media, taper e zero padding dell’ispezione. Il resolver ne valida i valori e l’API li inoltra ai soli prodotti spettrali, senza un secondo filtro sul percorso già preprocessato.
 - **Verifiche.** 75 test mirati superati con Poetry e Agg. Il controllo del blocco visibile confronta 27 impostazioni con la base. I test esercitano modifiche a filtro, finestre, limite spettrale, esempi e categorie, oltre a selezione DDS, `only` e rilascio delle risorse in errore. Replay prima/dopo di 24 prodotti autonomi e 9 DDS equivalenti a parità di opzioni, con la sola differenza di provenienza nel riepilogo. Zero segnalazioni di stile nei file nuovi e sulle righe modificate. Patch, manifest e log in `/tmp/r021-visible`.
-- **Limiti e residui.** Fixture sintetiche. Dati di laboratorio, picco di memoria e suite completa fuori dalle verifiche. La riorganizzazione degli adaptive e i grafici autonomi residui restano interventi separati.
+- **Limiti e residui.** Fixture sintetiche. Dati di laboratorio, picco di memoria e suite completa fuori dalle verifiche. La riorganizzazione degli adaptive è documentata in R022. I grafici autonomi residui restano un intervento separato.
+
+## 19. R022 — Esecuzione adattiva DDS
+
+- **Base.** Branch refactor/continuous-development, commit 7731964a525f0322fa9222665d9a2807aa2e772c. La modifica preesistente al blocco output del JSON è preservata.
+- **Chiusura.** R022 approvato nell’ultima revisione e integrato su `refactor/continuous-development`. La revisione ha verificato il delta e l’autonomia dei test permanenti.
+- **Ripartizione.** inversion_windows.py possiede le finestre. execution/selection.py possiede taratura, confronto, conferma, identità meccanica e piano cronologico. I runner indipendenti tra loro mantengono rispettivamente la continuazione dal modello accettato e il seme comune con job per acquisizione e pubblicazione ordinata. execution/reuse.py conserva geometria, provenienza e flag senza forward. Il driver passa un insieme esplicito di callback.
+- **Prodotti.** workflows/adaptive_preselection.py compone la preselezione DDS. CSV, JSON e scritture atomiche dei pickle sono in data_io/adaptive_results.py. Il grafico è in visualization/data.py. Il raccordo all’ottimizzatore è in inversion/local_setup.py e conserva la finestra locale.
+- **Ritiro.** Rimossi i sei file adaptive_*.py dalla radice, il monitor sostituito da L-BFGS, le sue otto chiavi operative, l’helper di limiti privo di chiamanti e la migrazione verso il ramo storico optimizer_v3. Restano **27 dei 35 moduli originari** (33 a inizio R022).
+- **Provenienza della preselezione (P2).** L’identità adattiva versione 2 conserva il digest degli ingressi precedenti alla riduzione, incluse tracce usate e poi scartate, assi, associazioni e geometria. Il piano congelato conserva l’identità e la passa al checkpoint. I budget e i flag grafici restano modificabili.
+- **Collisione NPZ già presente nella base.** Il nome della cartella deriva dall’identità completa dell’export, che comprende la geometria effettivamente esportata. La pubblicazione dell’NPZ evita la sovrascrittura e controlla l’identità interna in caso di percorso già esistente.
+- **Riduzione delle scansioni.** Il workflow calcola il digest per traccia durante la preparazione. L’export e l’identità del checkpoint riusano il digest. I runner riusano l’impronta già prodotta all’avvio o verificata alla ripartenza. L’NPZ e il valore restituito condividono la selezione delle tracce.
+- **Rimozione P3.** Ritirata l’opzione inerte `plot_reused_records` e i due rami che modificavano opzioni grafiche mai lette. Restano selezionabili le figure del gate, inclusa `plot_gate_reused_records`.
+- **Compatibilità dei checkpoint.** Le sole chiavi ritirate presenti nella configurazione salvata sono ignorate. I formati precedenti, incluso lo schema 1 con la sola provenienza ridotta, richiedono rigenerazione in una nuova cartella.
+- **Evidenze e limiti.** 77 test mirati con Poetry e Agg. Replay equivalenti per piano, ripartenza, riuso senza propagazione, preselezione e otto prodotti diagnostici. Le sonde di entrambi i runner verificano rifiuto di stress e tracce scartate modificati a selezione invariata, ripartenza con dati identici o soli budget e flag variati, geometria distinta con prodotto precedente intatto e una sola scansione delle tracce considerate. Restano fuori qualità scientifica sui dati di laboratorio e multiprocesso in una run DDS completa. Evidenze in /tmp/r022.
+- **Regressioni permanenti.** `tests/test_adaptive_provenance.py` copre 11 casi sintetici con `tmp_path`. Per entrambi i runner verifica lo schema 2 da checkpoint effettivi, il rifiuto delle modifiche a stress e traccia scartati a selezione invariata, e l’accettazione di ingressi identici o soli budget e flag modificati. Verifica inoltre il riuso dell’NPZ, la geometria esportata distinta, il rifiuto di identità diversa o assente e il conteggio delle tracce passate al digest senza nuove scansioni al salvataggio o alla ripartenza. Eseguiti 62 test tra le nuove regressioni e il control file con Poetry e Agg. Stile e patch verificati. Nella revisione conclusiva sono passati separatamente gli 11 nuovi casi nella copia ricostruita da R021 e dal delta R022, con Poetry e Agg. I 77 test mirati precedenti, i 62 test pertinenti e gli 11 casi della verifica conclusiva si riferiscono a selezioni distinte. Sorgenti applicativi e test approvati sono rimasti invariati alla chiusura.
+- **Bilancio applicativo.** +1.824 righe fisiche rispetto alla base effettiva. Il sorgente trasferito è stato reimpaginato secondo la policy, che separa le istruzioni concatenate e limita la lunghezza delle righe. Il conteggio dopo normalizzazione AST scende da 5.118 a 4.993 righe sui file applicativi coinvolti.

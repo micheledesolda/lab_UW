@@ -708,8 +708,6 @@ def run_medium_properties_inversion(
                     'at initial model',
         )
 
-    # SCIENTIFIC_LOCAL_STOP_V1
-    from lab_uw.adaptive_stopping import make_monitor
     # SEARCHED_MATERIAL_OPTIMIZER_V3
     from copy import deepcopy
     from lab_uw.material_optimizer import make_optimizer
@@ -727,16 +725,6 @@ def run_medium_properties_inversion(
         density_regions=(pure_gouge_indices(idx_dict)
                          if invert_density else None),
     )
-    scientific_monitor = (
-        make_monitor(
-            getattr(self, "scientific_stop_policy", None),
-            best_misfit,
-            spectral_gamma,
-            getattr(self, "scientific_stop_resume_state", None),
-        )
-        if material_optimizer is None
-        else None
-    )
     if material_optimizer is not None and update_strategy != "material_search":
         raise ValueError(
             'Active material optimizer requires '
@@ -745,14 +733,9 @@ def run_medium_properties_inversion(
     if material_optimizer is None and update_strategy == "material_search":
         raise ValueError(
             'material_search requested but material_optimizer is disabled')
-    scientific_fallback_reason = "budget_exhausted"
+    fallback_reason = "budget_exhausted"
 
     for iteration in range(n_iterations):
-        if (
-            scientific_monitor is not None
-            and scientific_monitor.before_iteration(best_misfit)
-        ):
-            break
         velocity_available = bool(
             activate_velocity and (
                 material_optimizer is not None or dc_max >= dc_threshold)
@@ -766,20 +749,14 @@ def run_medium_properties_inversion(
             and not damping_available
             and not invert_density
         ):
-            scientific_fallback_reason = "step_limits_below_threshold"
+            fallback_reason = "step_limits_below_threshold"
             print("Stopping: active step sizes below thresholds.")
             break
 
         if update_strategy == "alternating":
             parameter_block = (
                 "velocity"
-                if (
-                    iteration + (
-                        scientific_monitor.iteration_offset
-                        if scientific_monitor is not None
-                        else 0
-                    )
-                ) % 2 == 0
+                if iteration % 2 == 0
                 else "damping"
             )
             if parameter_block == "velocity" and not velocity_available:
@@ -1200,26 +1177,10 @@ def run_medium_properties_inversion(
         # trial was accepted, best_wavefield_forward retains the array.
         if wavefield_forward_updated is not None:
             del wavefield_forward_updated
-        if scientific_monitor is not None:
-            scientific_action = scientific_monitor.observe(
-                best_misfit=best_misfit, accepted=trial_was_accepted,
-                velocity_step=dc_max,
-                damping_step=da_max,
-                iteration=iteration + 1 + scientific_monitor.iteration_offset,
-            )
-            if scientific_action.get("probe", False):
-                dc_max = scientific_action["velocity_step"]
-                da_max = scientific_action["damping_step"]
-                updating = True
-                print("    Plateau check: probing another step size.")
-            if scientific_action.get("stop", False):
-                break
-
         if (
             (update_strategy == "joint"
              and not trial_was_accepted
              and 0.0 <= misfit_gap < misfit_threshold)
-            and scientific_monitor is None
             and material_optimizer is None
         ):
             print(
@@ -1233,24 +1194,14 @@ def run_medium_properties_inversion(
     # ------------------------------------------------------------------
     if material_optimizer is not None:
         self.local_stop_diagnostics = material_optimizer.finish(
-            scientific_fallback_reason,
+            fallback_reason,
             dc_max,
             da_max,
             dc_threshold,
             da_threshold,
             getattr(self, "optimization_noise_level", None))
     else:
-        self.local_stop_diagnostics = (
-            None
-            if scientific_monitor is None
-            else scientific_monitor.finish(
-                scientific_fallback_reason,
-                dc_max,
-                da_max,
-                dc_threshold,
-                da_threshold,
-            )
-        )
+        self.local_stop_diagnostics = None
     if self.local_stop_diagnostics is not None:
         print("    Local stop:", self.local_stop_diagnostics["reason"])
     if invert_density:

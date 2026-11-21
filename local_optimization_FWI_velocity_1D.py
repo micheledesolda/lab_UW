@@ -893,7 +893,7 @@ def _build_local_result_row(
     annotate_result(result_row, simulation)
     from lab_uw.source_amplitude import annotate_source
     annotate_source(result_row, getattr(simulation, "stf_handler", None))
-    from lab_uw.adaptive_reuse import annotate_result as annotate_reuse
+    from lab_uw.execution.reuse import annotate_result as annotate_reuse
     annotate_reuse(result_row, simulation)
     return result_row
 
@@ -1032,6 +1032,22 @@ def _restore_local_continuation_state(
     return assembly_dict
 
 
+def _adaptive_callbacks():
+    """Expose the driver operations needed by the adaptive runners."""
+    return dict(
+        _build_local_result_row=_build_local_result_row,
+        _capture_local_continuation_state=_capture_local_continuation_state,
+        _rebuild_simulation_from_saved_row=_rebuild_simulation_from_saved_row,
+        _restore_local_continuation_state=_restore_local_continuation_state,
+        _run_parallel_local_inversions=_run_parallel_local_inversions,
+        compute_dds_travel_time=compute_dds_travel_time,
+        local_refine_waveform=local_refine_waveform,
+        update_assembly_dict_with_mech_data=(
+            update_assembly_dict_with_mech_data
+        ),
+    )
+
+
 def _run_local_inversion_chunk(
     row_positions: list[int],
     continuation_state: Dict[str, Any] | None = None,
@@ -1039,10 +1055,13 @@ def _run_local_inversion_chunk(
     """Invert a short consecutive part of one interlaced lane."""
 
     # ADAPTIVE_INDEPENDENT_WORKERS_V1
-    from lab_uw.adaptive_independent import run_chunk, is_independent
-    if is_independent(_LOCAL_INVERSION_WORKER_CONTEXT["params"]):
-        return run_chunk(globals(), _LOCAL_INVERSION_WORKER_CONTEXT,
-                         row_positions, continuation_state)
+    from lab_uw.execution import independent, selection
+
+    if selection.is_independent(_LOCAL_INVERSION_WORKER_CONTEXT["params"]):
+        return independent.run_chunk(
+            _adaptive_callbacks(), _LOCAL_INVERSION_WORKER_CONTEXT,
+            row_positions, continuation_state,
+        )
 
     worker_pid = os.getpid()
     chunk_label = list(row_positions)
@@ -2148,7 +2167,12 @@ def process_uw_file(
 
     validate_global_search(params)
     # ADAPTIVE_NOISE_REFERENCE_V1
-    from lab_uw.adaptive_sequence import prepare_params, enabled, resume_file, run_sequence, annotate_global, write_summary
+    from lab_uw.execution import independent, sequential
+    from lab_uw.execution.selection import (
+        annotate_global, enabled, is_independent, prepare_params,
+    )
+
+    runner = independent if is_independent(params) else sequential
     params = prepare_params(params)
     outdir_path_l2norm = params["outdir_path_l2norm"]
     start_time = tm.time()
@@ -2191,8 +2215,11 @@ def process_uw_file(
         return
 
     # ADAPTIVE_NOISE_PRESELECTION_V2_STAGE
-    from lab_uw.adaptive_preselection import select_and_export
-    selection = select_and_export(globals(), paired=paired,
+    from lab_uw.workflows.adaptive_preselection import select_and_export
+    selection = select_and_export(
+        update_assembly=update_assembly_dict_with_mech_data,
+        evaluate_snr=evaluate_snr, predict_windows=predict_event_windows,
+        paired=paired,
         observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
         stf_handler=stf_handler, params=params, assembly_dict=assembly_dict, infile_path=infile_path)
     if selection is not None:
@@ -2248,10 +2275,18 @@ def process_uw_file(
     if enabled(params) and results_pkl.exists() and results_pkl.stat().st_size:
         if not params.get("resume_from_pickle", True):
             raise ValueError("Adaptive results already exist: enable resume_from_pickle or use a new output folder.")
-        resume_file(globals(), results_pkl=results_pkl, paired_rows=paired_rows,
-                    observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
-                    outfile_name=outfile_name, params=params, assembly_dict=assembly_dict, stf_handler=stf_handler)
-        write_summary(globals(), results_pkl, params)
+        runner.resume_file(
+            _adaptive_callbacks(), results_pkl=results_pkl,
+            paired_rows=paired_rows,
+            observed_waveform_data=observed_waveform_data,
+            waveform_metadata=waveform_metadata,
+            outfile_name=outfile_name,
+            params=params, assembly_dict=assembly_dict,
+            stf_handler=stf_handler,
+        )
+        sequential.write_summary(
+            _write_local_summary_plots, results_pkl, params
+        )
         return
     if (
         params.get("resume_from_pickle", True)
@@ -2288,7 +2323,9 @@ def process_uw_file(
                 assembly_dict=assembly_dict,
                 stf_handler=stf_handler,
             )
-            write_summary(globals(), results_pkl, params)
+            sequential.write_summary(
+                _write_local_summary_plots, results_pkl, params
+            )
             print(
                 f"--- {tm.time() - start_time:.2f} seconds for resuming "
                 f"{infile_path.name} ---"
@@ -2716,7 +2753,10 @@ def process_uw_file(
                 # STEEL_REFERENCE_AMPLITUDE_V1
                 from lab_uw.source_amplitude import annotate_source
                 annotate_source(global_row, stf_handler)
-                annotate_global(globals(), global_row, paired_rows, waveform_metadata, stf_handler, params, observed_waveform_data)
+                adaptive_fingerprint = annotate_global(
+                    global_row, paired_rows, waveform_metadata, stf_handler,
+                    params, observed_waveform_data,
+                )
                 results_summary.append(global_row)
                 results_by_rec_n[rec_n] = global_row
                 pickle.dump(global_row, f_results, protocol=pickle.HIGHEST_PROTOCOL)
@@ -2726,10 +2766,16 @@ def process_uw_file(
             # 2) LOCAL refine on subsequent waveforms
             # -----------------------------
             if enabled(params):
-                run_sequence(globals(), paired_rows=paired_rows, start_position=row_position,
-                             observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
-                             outfile_name=outfile_name, params=params, assembly=assembly_dict,
-                             simulation=last_good_result["simulation_handler"], stf_handler=stf_handler, stream=f_results)
+                runner.run_sequence(
+                    _adaptive_callbacks(), paired_rows=paired_rows,
+                    start_position=row_position,
+                    observed_waveform_data=observed_waveform_data,
+                    waveform_metadata=waveform_metadata,
+                    outfile_name=outfile_name, params=params,
+                    assembly=assembly_dict, stf_handler=stf_handler,
+                    simulation=last_good_result["simulation_handler"],
+                    stream=f_results, fingerprint=adaptive_fingerprint,
+                )
                 break
             
             if not params.get("run_local_inversion", True):
@@ -2807,7 +2853,7 @@ def process_uw_file(
                     f_results.flush()
                 break
 
-    write_summary(globals(), results_pkl, params)
+    sequential.write_summary(_write_local_summary_plots, results_pkl, params)
     print(f"--- {tm.time() - start_time:.2f} seconds for processing {infile_path.name} ---")
 
 
@@ -5001,7 +5047,7 @@ def local_refine_waveform(
 
     # ADAPTIVE_REUSE_WITHOUT_FORWARD_V1
     if params.get("_adaptive_reuse", False):
-        from lab_uw.adaptive_reuse import reuse_without_forward
+        from lab_uw.execution.reuse import reuse_without_forward
         return reuse_without_forward(simulation, assembly_dict, params)
     simulation.model_reuse_diagnostics = None
 
@@ -5035,7 +5081,7 @@ def local_refine_waveform(
         movie_output_path = outdir_path_image / f"{outfile_name}.mp4"
     else: movie_output_path = None
 
-    from lab_uw.adaptive_sequence import local_direct_window
+    from lab_uw.inversion_windows import local_direct_window
     misfit_interval, stf_duration = local_direct_window(
         simulation.observed_time, assembly_dict, stf_handler, params,
         compute_dds_travel_time,
@@ -5054,8 +5100,8 @@ def local_refine_waveform(
 
     # Only projected L-BFGS drives the local inversion. Its step sizes,
     # acceptance and convergence controls live in params["local_optimizer"].
-    from lab_uw.adaptive_sequence import configure_local_stopping
-    configure_local_stopping(simulation, params)
+    from lab_uw.inversion.local_setup import configure_local_optimizer
+    configure_local_optimizer(simulation, params)
     simulation.run_local_inversion(
         n_iterations=params["n_iterations"],
         stf_duration=stf_duration,

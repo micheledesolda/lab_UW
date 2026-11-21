@@ -183,7 +183,7 @@ SECTIONS = {
         ),
         "adaptive_inversion": _fields(
             boolean="""
-                enabled gate_enabled plot_reused_records plot_gate_updates
+                enabled gate_enabled plot_gate_updates
                 plot_gate_reused_records require_verified_reference
             """,
             text="mode initial_model gate_metric signal_window_source",
@@ -193,17 +193,12 @@ SECTIONS = {
             integer="""
                 minimum_signal_samples gate_calibration_records
                 gate_confirm_records first_max_iterations update_max_iterations
-                block_accepted_updates patience_blocks
-                update_block_accepted_updates update_patience_blocks
             """,
             number="""
                 independent_lower_bound_fraction minimum_signal_energy
                 noise_end_us gate_noise_quantile gate_noise_factor
                 gate_fallback_noise_multiplier gate_strong_factor
-                noise_stop_factor plateau_noise_fraction
-                update_plateau_noise_fraction
             """,
-            numbers="probe_factors",
         ),
     },
     "diagnostics": {

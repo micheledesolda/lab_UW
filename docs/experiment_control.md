@@ -209,3 +209,32 @@ segnala il percorso mancante e termina con errore.
 `--main` continua a supportare un principale storico con configurazione
 incorporata, da usare senza `--config`. Il ridisegno via `--input-npz`
 resta indipendente.
+
+### Esecuzione adattiva DDS
+
+Il blocco adaptive_inversion contiene finestre e criteri del gate,
+conferma del cambiamento e budget di iterazioni. Il modo sequenziale
+continua dal modello accettato. Il modo indipendente parte dallo
+stesso modello omogeneo o dalla prima stima locale, secondo initial_model.
+
+L’ottimizzatore materiale gestisce convergenza e ripartenza. Sono ritirate
+le chiavi del monitor sostituito: noise_stop_factor, plateau_noise_fraction,
+block_accepted_updates, patience_blocks, update_block_accepted_updates,
+update_patience_blocks, update_plateau_noise_fraction e probe_factors.
+
+Il riuso eredita il modello con la sua provenienza. Il misfit del record
+saltato resta non valutato e il riuso non esegue una propagazione.
+
+La ripartenza adattiva usa l’identità versione 2. Se è attiva la
+preselezione, l’identità include le tracce considerate, anche quando
+scartate dal gate, e le associazioni meccaniche ordinate. Budget e flag
+grafici del gate restano modificabili. I checkpoint precedenti richiedono
+di rigenerare la run in una nuova cartella.
+
+L’NPZ salva anche la propria identità di esportazione. La geometria
+effettivamente esportata concorre a determinarla, insieme ai metadati e
+ai risultati del piano. Se il percorso esiste già, il workflow verifica
+l’identità salvata prima di riusare il prodotto.
+
+`plot_gate_updates` e `plot_gate_reused_records` controllano le
+figure del confronto del gate.

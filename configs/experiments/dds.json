@@ -183,18 +183,6 @@
       "gate_strong_factor": 2.0,
       "first_max_iterations": 500,
       "update_max_iterations": 500,
-      "noise_stop_factor": 1.5,
-      "plateau_noise_fraction": 0.1,
-      "block_accepted_updates": 20,
-      "patience_blocks": 3,
-      "update_block_accepted_updates": 10,
-      "update_patience_blocks": 1,
-      "update_plateau_noise_fraction": 1.0,
-      "probe_factors": [
-        2.0,
-        0.5
-      ],
-      "plot_reused_records": false,
       "plot_gate_updates": true,
       "plot_gate_reused_records": false,
       "require_verified_reference": true,
