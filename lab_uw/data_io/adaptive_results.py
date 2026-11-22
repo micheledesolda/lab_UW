@@ -285,8 +285,9 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
         "x_axis_cm": sim_g.grid_handler.spatial_axis,
         "gouge_velocity_list": result_global["gouge_velocity_list"],
         "best_gouge_velocity": float(result_global["best_gouge_velocity"]),
-        "best_homogeneous_gouge_velocity": float(
-            result_global["best_homogeneous_gouge_velocity"]
+        "best_homogeneous_gouge_velocity": (
+            None if result_global["best_homogeneous_gouge_velocity"] is None
+            else float(result_global["best_homogeneous_gouge_velocity"])
         ),
         "best_gouge_velocity_1": float(
             result_global["best_gouge_velocity_1"]
@@ -296,10 +297,14 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
         ),
         "gouge_damping_list": result_global["gouge_damping_list"],
         "best_gouge_damping": float(result_global["best_gouge_damping"]),
-        "L2norm_waveform_list": result_global["L2norm_waveform_list"],
-        "complete_misfit_list": result_global["complete_misfit_list"],
+        "global_objective_list": (
+            result_global["global_objective_list"]
+            if "global_objective_list" in result_global
+            else result_global["complete_misfit_list"]
+        ),
+        "homogeneous_search": result_global.get("homogeneous_search"),
         "homogeneous_spectral_distance_list": (
-            result_global["homogeneous_spectral_distance_list"]
+            result_global.get("homogeneous_spectral_distance_list")
         ),
         "homogeneous_spectral_diagnostics": (
             result_global["homogeneous_spectral_diagnostics"]
@@ -444,7 +449,9 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
             else density["nominal_echo_factor_list"]
         ),
         "best_gouge_density_g_cm3": (
-            elastic["elastic_best_gouge_density_g_cm3"]
+            result_global["best_gouge_density_g_cm3"]
+            if "global_material_search" in result_global
+            else elastic["elastic_best_gouge_density_g_cm3"]
             if elastic is not None and impedance is None
             else (
                 None if density is None
@@ -598,8 +605,9 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
 
         # Best misfit from the FINAL forward run of global search
         "global_best_misfit": float(sim_g.misfit),
-        "homogeneous_best_misfit": float(
-            result_global["homogeneous_best_misfit"]
+        "homogeneous_best_misfit": (
+            None if result_global["homogeneous_best_misfit"] is None
+            else float(result_global["homogeneous_best_misfit"])
         ),
         "reference_trace_scale": reference_trace_scale,
 
@@ -627,6 +635,27 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
         global_row["teeth_continuous_poisson_list"] = (
             elastic_coarse["poisson_list"]
         )
+    if "global_material_search" in result_global:
+        global_row["global_material_search"] = result_global[
+            "global_material_search"
+        ]
+        if params.get("local_material_mode") is not None:
+            from lab_uw.inversion.parameters import (
+                material_selection, settings,
+            )
+
+            global_row["local_material_selection"] = material_selection(
+                settings(params)
+            )
+        if (
+            params.get("run_local_inversion", True)
+            and not params.get("adaptive_inversion", {}).get("enabled")
+        ):
+            from lab_uw.processing.windows import local_objective_settings
+
+            global_row["ordinary_local_objective"] = local_objective_settings(
+                stf_handler, params
+            )
     global_row = deepcopy(global_row)
     global_row["global_continuation_state"] = (
         None if result_global.get("teeth_bank_metadata") is not None
@@ -705,7 +734,9 @@ def build_local_result_row(
         "avg_gouge_damping": float(
             getattr(simulation, "average_gouge_damping", np.nan)
         ),
-        **deepcopy(_material_profiles(simulation.velocity_model_handler)),
+        **deepcopy(_material_profiles(
+            simulation.velocity_model_handler, include_density=True,
+        )),
         "gouge_1_eta": gouge_payload["gouge_1"]["eta"],
         "gouge_1_velocity": gouge_payload["gouge_1"]["velocity"],
         "gouge_1_damping": gouge_payload["gouge_1"]["damping"],
@@ -917,6 +948,11 @@ def capture_local_continuation_state(
         "local_update_strategy",
         "local_inversion_history",
         "amplitude_scale_mode",
+        "local_material_parameterization",
+        "global_material_search",
+        "optimization_policy",
+        "optimization_noise_level",
+        "material_velocity_bounds_cm_us",
         "local_density_inverted",
         "local_density_bounds_g_cm3",
         "spectral_gamma",

@@ -80,7 +80,6 @@ def test_profiles_and_relative_paths(document, tmp_path):
         (("global_search", "teeth_bank_enabled"), True, "original FD"),
         (("local_inversion", "adaptive_inversion", "plot_reused_records"),
          True, "plot_reused_records"),
-        (("restart", "local_restart", "enabled"), True, "reduce_factor"),
         (("diagnostics", "mechanical_selection_inspection", "script_path"),
          None, "unknown keys"),
         (("diagnostics", "mechanical_selection_inspection",
@@ -140,7 +139,6 @@ def test_alternatives_can_be_enabled_without_reading_files(document, tmp_path):
     document["local_inversion"]["adaptive_inversion"]["enabled"] = False
     document["local_inversion"]["run_local_inversion"] = False
     document["global_search"].update(
-        impedance_material_search_enabled=False,
         teeth_bank_enabled=True,
         teeth_bank={"directory": "matrix_bank"},
     )
@@ -170,30 +168,26 @@ def _legacy_control(document):
     return document["local_inversion"]["local_optimizer"]
 
 
-@pytest.mark.parametrize("field", ["parameterization", "invert_density"])
-def test_legacy_local_requires_compatible_optimizer(document, field):
+@pytest.mark.parametrize("restart", [False, True])
+def test_legacy_local_requires_effective_surface(document, restart):
     policy = _legacy_control(document)
-    if field == "invert_density":
-        policy["parameterization"] = "velocity_damping"
-    with pytest.raises(ValueError, match=f"local_optimizer.{field}"):
+    policy["parameterization"] = "velocity_damping"
+    document["local_inversion"]["local_material_mode"] = (
+        "kelvin_voigt_fixed_density"
+    )
+    document["restart"]["local_restart"]["enabled"] = restart
+    with pytest.raises(ValueError, match="requires effective_surface"):
         resolve_experiment(document, control_path=DEFAULT_CONTROL_FILE)
-    policy.update(parameterization="velocity_damping", invert_density=False)
-    runtime = resolve_experiment(document, control_path=DEFAULT_CONTROL_FILE)
-    assert runtime["params"]["local_optimizer"] == policy
 
 
-@pytest.mark.parametrize("workflow", ["global", "diagnostic", "restart"])
+@pytest.mark.parametrize("workflow", ["global", "diagnostic"])
 def test_legacy_can_keep_unused_local_policy(document, workflow):
     policy = _legacy_control(document)
     if workflow == "global":
         document["local_inversion"]["run_local_inversion"] = False
         document["local_inversion"]["adaptive_inversion"]["enabled"] = False
-    elif workflow == "diagnostic":
-        document["diagnostics"]["diagnostic_plot_only"] = True
     else:
-        document["restart"]["local_restart"]["enabled"] = True
-        del document["restart"]["local_restart"]["additional_iterations"]
-        document["local_inversion"]["reduce_factor"] = 2
+        document["diagnostics"]["diagnostic_plot_only"] = True
     runtime = resolve_experiment(document, control_path=DEFAULT_CONTROL_FILE)
     assert runtime["params"]["local_optimizer"] == policy
 
@@ -248,8 +242,8 @@ def test_filter_preserves_cutoff_modes(lower, upper):
 @pytest.mark.parametrize(
     ("case", "message"),
     [("zero", "frequency_min_mhz"), ("ordering", "frequency_cutoff_mhz"),
-     ("coordinates", "local_optimizer.parameterization"),
-     ("density", "local_optimizer.invert_density"),
+     ("coordinates", "material inversion requires effective_surface"),
+     ("density", "material inversion requires effective_surface"),
      ("folder", "adaptive_inversion.output_subdirectory")],
 )
 def test_cli_rejects_invalid_control_before_experiment_io(
@@ -376,7 +370,6 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
     if window != "omitted":
         options["misfit_interval_us"] = window
     document["global_search"].update({
-        "impedance_material_search_enabled": False,
         f"{backend}_enabled": True,
         backend: options,
     })
@@ -524,3 +517,81 @@ def test_map_control_file_precedence(
         if case == "explicit":
             assert result["base_directory"] == control.parent / "dataset"
     assert loaded == [control]
+
+
+@pytest.mark.parametrize(
+    ("global_mode", "local_mode", "density", "error"),
+    [
+        ("kelvin_voigt_fixed_density", "elastic", 2.2, "elastic seed"),
+        ("kelvin_voigt_fixed_density", "kelvin_voigt_fixed_density", None,
+         "fixed_gouge_density_g_cm3"),
+        ("kelvin_voigt_fixed_density", "kelvin_voigt_variable_density", 5.,
+         "outside local density bounds"),
+        ("unknown", "kelvin_voigt_fixed_density", None,
+         "global_material_mode"),
+    ],
+)
+def test_material_mode_incompatibilities(
+    document, global_mode, local_mode, density, error,
+):
+    document["global_search"]["global_material_mode"] = global_mode
+    document["local_inversion"]["local_material_mode"] = local_mode
+    if density is not None:
+        document["global_search"]["fixed_gouge_density_g_cm3"] = density
+    with pytest.raises(ValueError, match=error):
+        resolve_experiment(document, control_path=DEFAULT_CONTROL_FILE)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("axis", ["contrast", "thickness"])
+def test_joint_contract_uses_resolved_axes(document, explicit, axis):
+    from lab_uw.inversion.parameters import material_selection, settings
+    from lab_uw.workflows.continuation import require_global_material
+    from lab_uw.workflows.dds import (
+        material_search_contract, optional_search_inputs,
+    )
+
+    options = document["global_search"]
+    options.update(
+        joint_kinematic_search_enabled=True,
+        velocity_contrast_log_values=[.2, .1],
+        gouge_thickness_offset_mm_values=[.15, -.1],
+        gouge_thickness_points_per_wavelength=6,
+    )
+    inherited, key, resolved = (
+        ("velocity_contrast_log_values", "joint_kinematic_log_values",
+         "log_contrasts") if axis == "contrast" else
+        ("gouge_thickness_offset_mm_values",
+         "joint_kinematic_offset_mm_values", "offsets_mm")
+    )
+    if explicit:
+        options[key] = [.3, -.2]
+    params = resolve_experiment(
+        document, control_path=DEFAULT_CONTROL_FILE,
+    )["params"]
+    inputs = optional_search_inputs(params, "joint_kinematic")
+    assert inputs["points_per_wavelength"] == 6
+    selected = key if explicit else inherited
+    assert inputs[resolved] == sorted([0., *options[selected]])
+    contract = material_search_contract(params)
+    assert (
+        contract["optional_stages"]["joint_kinematic_search_enabled"] == inputs
+    )
+    row = {
+        "global_material_search": contract,
+        "local_material_selection": material_selection(settings(params)),
+    }
+    require_global_material(row, params)
+    unchanged = dict(params)
+    unchanged[selected] = inputs[resolved][::-1]
+    require_global_material(row, unchanged)
+    changed = dict(params, **{inherited: [0., .7]})
+    if explicit:
+        require_global_material(row, changed)
+        changed[key] = [.5]
+    with pytest.raises(ValueError, match="Global material contract differs"):
+        require_global_material(row, changed)
+    with pytest.raises(ValueError, match="Global material contract differs"):
+        require_global_material(
+            row, dict(params, gouge_thickness_points_per_wavelength=8),
+        )

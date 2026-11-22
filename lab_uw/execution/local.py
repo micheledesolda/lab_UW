@@ -78,10 +78,13 @@ def local_refine_waveform(
     else:
         movie_output_path = None
 
-    from lab_uw.processing.windows import local_direct_window
+    from lab_uw.processing.windows import (
+        local_direct_window, local_objective_settings,
+    )
+    objective = local_objective_settings(stf_handler, params)
     misfit_interval, stf_duration = local_direct_window(
         simulation.observed_time, assembly_dict, stf_handler, params,
-        compute_dds_travel_time,
+        compute_dds_travel_time, window=objective["window"],
     )
     # Adaptive data gate is calibrated on one fixed signal window.
     # Use EXACTLY that window for each local objective as well.
@@ -105,10 +108,8 @@ def local_refine_waveform(
     simulation.run_local_inversion(
         n_iterations=params["n_iterations"],
         stf_duration=stf_duration,
-        spectral_gamma=float(params["local_spectral_gamma"]),
-        objective_taper_fraction=float(
-            params["local_objective_taper_fraction"],
-        ),
+        spectral_gamma=objective["spectral_gamma"],
+        objective_taper_fraction=objective["taper_fraction"],
         update_strategy="material_search",
         amplitude_scale_mode="profiled",
         enable_plotting=save_plot,
@@ -154,13 +155,9 @@ def local_refine_waveform(
             np.mean(model.damping_array[layer_indices])
         )
 
-    # Return in the same schema as global_search_homogeneus
     return {
-        "gouge_velocity_list": None,
         "best_gouge_velocity": assembly_dict["gouge_velocity_1"],
-        "gouge_damping_list": None,
         "best_gouge_damping": assembly_dict["gouge_damping_1"],
-        "L2norm_waveform_list": None,
         "local_spectral_diagnostics": local_spectral_result,
         "simulation_handler": simulation
     }

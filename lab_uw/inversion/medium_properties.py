@@ -216,6 +216,13 @@ def run_medium_properties_inversion(
         from lab_uw.inversion.objective import fit_density_trace_scale
         fit_local_scale = partial(
             fit_density_trace_scale, taper_fraction=objective_taper_fraction)
+    elastic = (coordinate_policy or {}).get("material_mode") == "elastic"
+    if elastic and (
+        not invert_density or np.any(self.velocity_model_handler.damping_array)
+    ):
+        raise ValueError(
+            "Elastic local inversion requires exactly zero damping"
+        )
     density_before_shrink = self.velocity_model_handler.density_array.copy()
 
     # Release the preceding record's field before recomputing it from
@@ -522,7 +529,7 @@ def run_medium_properties_inversion(
     material_policy = getattr(self, 'optimization_policy', None)
     active_material = bool(material_policy and material_policy['enabled'])
     activate_velocity = active_material or dc_max > 0
-    activate_damping = active_material or da_max > 0
+    activate_damping = not elastic and (active_material or da_max > 0)
 
     # ----------------------------------------------------------
     # NODEWISE VELOCITY BOUNDS
@@ -604,6 +611,14 @@ def run_medium_properties_inversion(
 
         v_lower[regions_to_update] = vmin_update
         v_upper[regions_to_update] = vmax_update
+
+    if active_material:
+        saved_bounds = getattr(self, "_restart_material_velocity_bounds", None)
+        if saved_bounds is not None:
+            v_lower, v_upper = (np.asarray(v).copy() for v in saved_bounds)
+            if v_lower.shape != (num_x,) or v_upper.shape != (num_x,):
+                raise ValueError("Saved material limits do not match the grid")
+        self.material_velocity_bounds_cm_us = (v_lower.copy(), v_upper.copy())
 
     def _scaled_candidate_objective(simulated_waveform):
         synthetic_waveform = np.interp(

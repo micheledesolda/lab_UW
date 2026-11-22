@@ -26,8 +26,13 @@ from lab_uw.modeling.geometry import (  # noqa: E402
     legacy_dds_velocity_limits, predict_event_windows,
     with_common_gouge_density, with_dds_gouge_thicknesses,
 )
-from lab_uw.workflows.continuation import rebuild_saved_model  # noqa: E402
-from lab_uw.workflows.dds import run_dds_forward  # noqa: E402
+from lab_uw.workflows.continuation import (  # noqa: E402
+    rebuild_saved_model, require_global_material,
+    require_ordinary_local_objective,
+)
+from lab_uw.workflows.dds import (  # noqa: E402
+    optional_search_inputs, optional_search_ppw, run_dds_forward,
+)
 from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
@@ -54,6 +59,7 @@ from lab_uw.data_io.adaptive_results import (  # noqa: E402
     build_global_result_row, build_local_result_row,
     capture_local_continuation_state, is_global_result_row,
     load_pickle_stream,
+    apply_checkpoint_runtime, restore_checkpoint_runtime,
     restore_local_continuation_state,
 )
 from lab_uw.execution.selection import (  # noqa: E402
@@ -208,6 +214,10 @@ def _run_local_inversion_chunk(
             simulation,
             continuation_state,
         )
+        if context["params"].get("global_material_mode"):
+            apply_checkpoint_runtime(
+                simulation, continuation_state["restart_runtime"]
+            )
     chunk_results = []
 
     for lane_index, row_position in enumerate(row_positions, start=1):
@@ -713,6 +723,21 @@ def _resume_checkpoint_state(
     stored_state = saved_row.get("local_continuation_state")
     if stored_state is None:
         stored_state = saved_row.get("global_continuation_state")
+    if params.get("global_material_mode"):
+        if stored_state is None or "restart_runtime" not in stored_state:
+            raise ValueError(
+                "DDS material resume requires a complete runtime checkpoint"
+            )
+        if not is_global_result_row(saved_row):
+            from lab_uw.inversion.parameters import require_checkpoint_policy
+
+            require_checkpoint_policy(stored_state, params)
+        assembly = restore_local_continuation_state(simulation, stored_state)
+        restore_checkpoint_runtime(
+            simulation, stored_state,
+            observed_waveform_data[int(paired_row.uw_idx)],
+            waveform_metadata["time_ax_waveform"],
+        )
     continuation_state = (
         deepcopy(stored_state)
         if stored_state is not None
@@ -742,6 +767,7 @@ def _resume_local_inversions_from_pickle(
             f"{len(global_rows)}"
         )
     global_row = global_rows[0]
+    require_ordinary_local_objective(global_row, stf_handler, params)
     local_rows_in_stream = [
         row for row in existing_rows if not is_global_result_row(row)
     ]
@@ -1015,6 +1041,30 @@ def process_uw_file(
             configuration=configuration,
         )
         return
+    results_pkl = outfile_path.with_suffix(".pkl")
+    existing_rows = []
+    if (
+        not enabled(params)
+        and not params.get("source_gain_scan", {}).get("enabled")
+        and not any(
+            params.get(key, {}).get("enabled")
+            and params[key].get("only")
+            for key in (
+                "mechanical_selection_inspection",
+                "wave_difference_diagnostic",
+            )
+        )
+        and params.get("resume_from_pickle", True)
+        and params.get("run_local_inversion", True)
+        and results_pkl.exists()
+        and results_pkl.stat().st_size > 0
+    ):
+        existing_rows = load_pickle_stream(results_pkl)
+        global_rows = [r for r in existing_rows if is_global_result_row(r)]
+        if len(global_rows) != 1:
+            raise ValueError("Ordinary resume requires one global checkpoint")
+        require_global_material(global_rows[0], params)
+        require_ordinary_local_objective(global_rows[0], stf_handler, params)
     paired = select_mechanical_records(paired, mechanical_dataframe, params, infile_path)
     if configuration is not None:
         from lab_uw.configuration.experiment import (
@@ -1092,8 +1142,6 @@ def process_uw_file(
     # plt.show()
     # sys.exit()
 
-    results_pkl = outfile_path.with_suffix(".pkl")
-
     if enabled(params) and results_pkl.exists() and results_pkl.stat().st_size:
         if not params.get("resume_from_pickle", True):
             raise ValueError("Adaptive results already exist: enable resume_from_pickle or use a new output folder.")
@@ -1108,47 +1156,30 @@ def process_uw_file(
         )
         write_local_summary(results_pkl, params)
         return
-    if (
-        params.get("resume_from_pickle", True)
-        and params.get("run_local_inversion", True)
-        and results_pkl.exists()
-        and results_pkl.stat().st_size > 0
-    ):
-        existing_rows = load_pickle_stream(results_pkl)
-        if existing_rows:
-            if params.get("elastic_material_search_enabled", False):
-                global_rows = [
-                    r for r in existing_rows if is_global_result_row(r)
-                ]
-                if any(r.get("elastic_best_shape_misfit") is None for r in global_rows):
-                    raise ValueError(
-                        "The saved global search has no elastic comparison. "
-                        "Use a new output folder and resume_from_pickle=False "
-                        "to run the newly enabled search."
-                    )
-            print(
-                f"resume: found {len(existing_rows)} complete rows in "
-                f"{results_pkl}",
-                flush=True,
-            )
-            _resume_local_inversions_from_pickle(
-                existing_rows=existing_rows,
-                results_pkl=results_pkl,
-                paired_rows=paired_rows,
-                observed_waveform_data=observed_waveform_data,
-                waveform_metadata=waveform_metadata,
-                outfile_name=outfile_name,
-                params=params,
-                assembly_dict=assembly_dict,
-                stf_handler=stf_handler,
-            )
-            del existing_rows
-            write_local_summary(results_pkl, params)
-            print(
-                f"--- {tm.time() - start_time:.2f} seconds for resuming "
-                f"{infile_path.name} ---"
-            )
-            return
+    if existing_rows:
+        print(
+            f"resume: found {len(existing_rows)} complete rows in "
+            f"{results_pkl}",
+            flush=True,
+        )
+        _resume_local_inversions_from_pickle(
+            existing_rows=existing_rows,
+            results_pkl=results_pkl,
+            paired_rows=paired_rows,
+            observed_waveform_data=observed_waveform_data,
+            waveform_metadata=waveform_metadata,
+            outfile_name=outfile_name,
+            params=params,
+            assembly_dict=assembly_dict,
+            stf_handler=stf_handler,
+        )
+        del existing_rows
+        write_local_summary(results_pkl, params)
+        print(
+            f"--- {tm.time() - start_time:.2f} seconds for resuming "
+            f"{infile_path.name} ---"
+        )
+        return
 
     with open(results_pkl, "ab") as f_results:
 
@@ -1337,10 +1368,7 @@ def velocity_contrast_search_run(args):
         ),
         (fixed_damping, fixed_damping),
     )
-    points_per_wavelength = params.get(
-            "velocity_contrast_points_per_wavelength",
-            params.get("points_per_wavelength", 4),
-        )
+    points_per_wavelength = optional_search_ppw(params, "velocity_contrast")
     simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
@@ -1380,13 +1408,8 @@ def search_constant_time_velocity_contrast(
     four groove ramps remains equal to the homogeneous reference value.
     """
 
-    requested = np.asarray(
-        params.get("velocity_contrast_log_values", [0.0]),
-        dtype=float,
-    ).reshape(-1)
-    if requested.size == 0 or np.any(~np.isfinite(requested)):
-        raise ValueError("velocity_contrast_log_values must be finite and non-empty")
-    log_contrasts = np.unique(np.append(requested, 0.0))
+    inputs = optional_search_inputs(params, "velocity_contrast")
+    log_contrasts = inputs["log_contrasts"]
     candidates = build_constant_time_contrast_candidates(
         assembly_dict,
         homogeneous_velocity,
@@ -1441,10 +1464,7 @@ def search_constant_time_velocity_contrast(
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
         maximum_damping=fixed_damping,
-        points_per_wavelength=params.get(
-            "velocity_contrast_points_per_wavelength",
-            params["points_per_wavelength"],
-        ),
+        points_per_wavelength=inputs["points_per_wavelength"],
         store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
         enable_plotting=save_plot,
@@ -1527,10 +1547,7 @@ def gouge_thickness_search_run(args):
         assembly_dict, candidate,
         (fixed_velocity, fixed_velocity), fixed_damping,
     )
-    points_per_wavelength = params.get(
-            "gouge_thickness_points_per_wavelength",
-            params.get("points_per_wavelength", 4),
-        )
+    points_per_wavelength = optional_search_ppw(params, "gouge_thickness")
     simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
@@ -1573,15 +1590,8 @@ def search_constant_total_gouge_thickness(
 ) -> Dict[str, Any]:
     """Redistribute the two gouge widths while keeping their sum fixed."""
 
-    requested = np.asarray(
-        params.get("gouge_thickness_offset_mm_values", [0.0]),
-        dtype=float,
-    ).reshape(-1)
-    if requested.size == 0 or np.any(~np.isfinite(requested)):
-        raise ValueError(
-            "gouge_thickness_offset_mm_values must be finite and non-empty"
-        )
-    offsets_mm = np.unique(np.append(requested, 0.0))
+    inputs = optional_search_inputs(params, "gouge_thickness")
+    offsets_mm = inputs["offsets_mm"]
     candidates = build_constant_total_thickness_candidates(
         assembly_dict,
         offsets_mm,
@@ -1614,9 +1624,7 @@ def search_constant_total_gouge_thickness(
     results = sorted(results, key=lambda item: item["thickness_offset_mm"])
     best, equivalent_offsets = select_thickness_minimum(
         results,
-        relative_tolerance=float(
-            params.get("gouge_thickness_tie_relative_tolerance", 1.0e-6)
-        ),
+        relative_tolerance=inputs["tie_relative_tolerance"],
     )
 
     if save_plot:
@@ -1643,10 +1651,7 @@ def search_constant_total_gouge_thickness(
         velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=misfit_interval,
         maximum_damping=fixed_damping,
-        points_per_wavelength=params.get(
-            "gouge_thickness_points_per_wavelength",
-            params.get("points_per_wavelength", 4),
-        ),
+        points_per_wavelength=inputs["points_per_wavelength"],
         normalize_waveform=True,
         enable_plotting=save_plot,
         plot_output_path=best_output_path,
@@ -1736,13 +1741,7 @@ def joint_kinematic_search_run(args):
         (candidate["gouge_velocity_1"], candidate["gouge_velocity_2"]),
         fixed_damping,
     )
-    points_per_wavelength = params.get(
-            "joint_kinematic_points_per_wavelength",
-            params.get(
-                "gouge_thickness_points_per_wavelength",
-                params.get("points_per_wavelength", 4),
-            ),
-        )
+    points_per_wavelength = optional_search_ppw(params, "joint_kinematic")
     simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
@@ -1782,32 +1781,12 @@ def search_joint_constant_time_kinematics(
     zero-offset row and zero-contrast column of this surface.
     """
 
-    requested_contrasts = np.asarray(
-        params.get(
-            "joint_kinematic_log_values",
-            params.get("velocity_contrast_log_values", [0.0]),
-        ),
-        dtype=float,
-    ).reshape(-1)
-    requested_offsets = np.asarray(
-        params.get(
-            "joint_kinematic_offset_mm_values",
-            params.get("gouge_thickness_offset_mm_values", [0.0]),
-        ),
-        dtype=float,
-    ).reshape(-1)
-    if requested_contrasts.size == 0 or np.any(~np.isfinite(requested_contrasts)):
-        raise ValueError("joint velocity contrasts must be finite and non-empty")
-    if requested_offsets.size == 0 or np.any(~np.isfinite(requested_offsets)):
-        raise ValueError("joint thickness offsets must be finite and non-empty")
-
-    log_contrasts = np.unique(np.append(requested_contrasts, 0.0))
-    offsets_mm = np.unique(np.append(requested_offsets, 0.0))
+    inputs = optional_search_inputs(params, "joint_kinematic")
     candidates = build_joint_constant_time_candidates(
         assembly_dict,
         homogeneous_velocity,
-        log_contrasts,
-        offsets_mm,
+        inputs["log_contrasts"],
+        inputs["offsets_mm"],
         wave_type=assembly_dict["wave_type"],
     )
 
@@ -1861,13 +1840,7 @@ def search_joint_constant_time_kinematics(
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
         maximum_damping=fixed_damping,
-        points_per_wavelength=params.get(
-            "joint_kinematic_points_per_wavelength",
-            params.get(
-                "gouge_thickness_points_per_wavelength",
-                params.get("points_per_wavelength", 4),
-            ),
-        ),
+        points_per_wavelength=inputs["points_per_wavelength"],
         store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
         enable_plotting=save_plot,
@@ -1960,10 +1933,7 @@ def density_search_run(args):
         velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=normalization_interval,
         maximum_damping=fixed_damping,
-        points_per_wavelength=params.get(
-            "density_search_points_per_wavelength",
-            params["points_per_wavelength"],
-        ),
+        points_per_wavelength=optional_search_ppw(params, "density_search"),
         normalize_waveform=params['normalize_waveform'],
         enable_plotting=enable_plotting,
         plot_output_path=plot_output_path,
@@ -2010,12 +1980,8 @@ def search_common_gouge_density(
     save_plot: bool,
 ) -> Dict[str, Any]:
     """Sweep one common gouge density after the kinematic stages."""
-    requested = np.asarray(
-        params.get("gouge_density_values_g_cm3", [1.9]), dtype=float
-    ).reshape(-1)
-    if requested.size == 0 or np.any(~np.isfinite(requested)) or np.any(requested <= 0):
-        raise ValueError("gouge_density_values_g_cm3 must be finite, positive and non-empty")
-    candidates = np.unique(requested)
+    inputs = optional_search_inputs(params, "density_search")
+    candidates = inputs["density_g_cm3"]
     output_dir = plot_output_path / "density_search"
     output_dir.mkdir(parents=True, exist_ok=True)
     # Keep the same complete direct-arrival interval as the homogeneous grid.
@@ -2061,9 +2027,7 @@ def search_common_gouge_density(
         velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=normalization_interval,
         maximum_damping=fixed_damping,
-        points_per_wavelength=params.get(
-            "density_search_points_per_wavelength", params["points_per_wavelength"]
-        ),
+        points_per_wavelength=inputs["points_per_wavelength"],
         normalize_waveform=params['normalize_waveform'],
         enable_plotting=save_plot,
         plot_output_path=best_output_path,
@@ -2243,7 +2207,7 @@ def search_joint_impedance_material(
     assembly_dict: Dict[str, Any],
     plot_output_path: Path,
     save_plot: bool,
-    material_model: str = "kelvin_voigt",
+    mode: str,
 ) -> Dict[str, Any]:
     """Common-material grid with physical density and optional KV damping.
 
@@ -2253,34 +2217,15 @@ def search_joint_impedance_material(
     This file currently implements one grid stage, labelled ``coarse``.
     """
 
-    if material_model not in {"kelvin_voigt", "elastic"}:
-        raise ValueError("material_model must be 'kelvin_voigt' or 'elastic'")
-    elastic_only = material_model == "elastic"
+    from lab_uw.workflows.dds import material_search_contract
 
-    impedance_velocity = np.asarray(
-        params.get("impedance_velocity_values_cm_us", params["velocity_initial_list"]),
-        dtype=float,
-    )
-    if elastic_only:
-        impedance_damping = np.array([0.0])
-    else:
-        impedance_damping = np.asarray(
-            params.get("impedance_damping_values", params["damping_initial_list"]),
-            dtype=float,
-        )
-        if params.get("elastic_material_search_enabled", False):
-            # The compared KV family must contain the elastic family exactly.
-            impedance_damping = np.unique(np.append(impedance_damping, 0.0))
-    impedance_density = np.asarray(
-        params.get("impedance_density_values_g_cm3", np.linspace(1.8, 3.0, 7)),
-        dtype=float,
-    )
+    contract = material_search_contract(params, mode=mode)
+    elastic_only = mode == "elastic"
+    axes = contract["axes"]
     impedance_candidates = material_candidates(
-        impedance_velocity, impedance_damping, impedance_density
+        axes["velocity_cm_us"], axes["damping_cm2_us"], axes["density_g_cm3"]
     )
-    impedance_ppw = int(params.get("impedance_points_per_wavelength", 8))
-    if impedance_ppw < 2:
-        raise ValueError("impedance-search PPW values must be at least two")
+    impedance_ppw = contract["points_per_wavelength"]
 
     output_dir = plot_output_path / (
         "elastic_material_search" if elastic_only else "joint_impedance_material_search"
@@ -2343,7 +2288,7 @@ def search_joint_impedance_material(
     )
     best_spectral = _write_global_best_spectra(best_simulation, params, output_dir, save_plot)
     print(
-        f"{material_model} material minimum (selected only by J_gamma): "
+        f"{mode} material minimum (selected only by J_gamma): "
         f"c_g={1.0e4 * impedance_best['gouge_velocity']:.0f} m/s, "
         f"damping={impedance_best['gouge_damping']:.6f}, "
         f"rho_g={impedance_best['gouge_density_g_cm3']:.3f} g/cm^3, "
@@ -2353,31 +2298,25 @@ def search_joint_impedance_material(
         f"trace_scale={best_simulation.trace_scale:g}, "
         f"normalize_waveform={best_simulation.normalize_waveform}"
     )
+    prefix = "elastic" if elastic_only else "impedance"
     return {
-        "material_model": material_model,
+        "material_model": mode,
         "spectral_gamma": best_simulation.spectral_gamma,
         "best_spectral_diagnostics": best_spectral,
         "coarse": _material_result_arrays(impedance_results),
-        "impedance_best_gouge_velocity": float(impedance_best["gouge_velocity"]),
-        "impedance_best_gouge_damping": float(impedance_best["gouge_damping"]),
-        "impedance_best_gouge_density_g_cm3": float(impedance_best["gouge_density_g_cm3"]),
-        "impedance_best_waveform_shape_misfit": float(impedance_best["waveform_shape_misfit"]),
-        "impedance_best_spectral_shape_distance": float(impedance_best["spectral_shape_distance"]),
+        **{
+            f"{prefix}_best_{key}": float(impedance_best[key])
+            for key in (
+                "gouge_velocity", "gouge_damping", "gouge_density_g_cm3",
+                "waveform_shape_misfit", "spectral_shape_distance",
+            )
+        },
         "best_waveform_shape_misfit": float(best_simulation.misfit),
         "best_spectral_shape_distance": float(
             best_spectral["recorded_vs_simulated_distance"]
         ),
         "selection_metric": "waveform_shape_misfit",
         "simulation_handler": best_simulation,
-    }
-
-
-def search_elastic_material(**kwargs) -> Dict[str, Any]:
-    """Search c_g/rho_g with nu=0, using the physical-impedance workflow."""
-    result = search_joint_impedance_material(**kwargs, material_model="elastic")
-    return {
-        key.replace("impedance_best_", "elastic_best_", 1): value
-        for key, value in result.items()
     }
 
 
@@ -2463,22 +2402,18 @@ def global_search_homogeneus(
     density_search_enabled = bool(
         params.get("density_search_enabled", False)
     )
-    impedance_material_enabled = bool(
-        params.get("impedance_material_search_enabled", False)
+    from lab_uw.workflows.dds import material_search_contract
+
+    contract = material_search_contract(params)
+    mode = contract["mode"]
+    compare_elastic = params.get("compare_elastic_material", False)
+    post_impedance_thickness_enabled = params.get(
+        "post_impedance_thickness_search_enabled", False
     )
-    elastic_material_enabled = bool(params.get("elastic_material_search_enabled", False))
-    post_impedance_thickness_enabled = bool(
-        params.get("post_impedance_thickness_search_enabled", False)
+    needs_geometry_seed = (
+        velocity_contrast_enabled or thickness_search_enabled
+        or joint_kinematic_enabled or density_search_enabled
     )
-    if post_impedance_thickness_enabled and not impedance_material_enabled:
-        raise ValueError(
-            "post_impedance_thickness_search_enabled requires "
-            "impedance_material_search_enabled=True"
-        )
-    # The homogeneous and kinematic stages deliberately retain the exact
-    # historical density-normalised operator.  Physical density is enabled
-    # only inside the optional fifth stage below.
-    assembly_dict["density_model_enabled"] = False
 
     reference_gouge_thickness_1 = float(assembly_dict["gouge_thickness_1"])
     reference_gouge_thickness_2 = float(assembly_dict["gouge_thickness_2"])
@@ -2497,8 +2432,6 @@ def global_search_homogeneus(
         print(f"SNR {waveform_snr:.2f} < {minimum_SNR}. Skipping rec n: {rec_n}, Normal Stress: {normal_stress:.2f}, Shear Stress: {shear_stress:.2f}.")
         return {"simulation_handler": None}
 
-    gouge_velocity_list = params["velocity_initial_list"]
-    gouge_damping_list = params["damping_initial_list"]
     misfit_interval = global_direct_window(
         observed_time, assembly_dict, params, predict_event_windows
     )
@@ -2512,123 +2445,138 @@ def global_search_homogeneus(
     plot_output_name = outfile_name
     plot_output_path = Path(outdir_path_image / plot_output_name)
     plot_output_path.mkdir(parents=True, exist_ok=True)
-    plot_output_global = plot_output_path / "global_search_homogeneus"
-    plot_output_global.mkdir(parents=True, exist_ok=True)
-    # else:
-    #     plot_output_path = None
-
-    if save_movie:
-        movie_output_name = f"{outfile_name}.mp4"
-        movie_output_path = outdir_path_image / movie_output_name
-    else:
-        movie_output_path = None
-
-    # Prepare arguments for multiprocessing.  A single process executes in
-    # the parent process and avoids duplicating large numerical arrays.
-    def _build_args(gouge_velocity: float, gouge_damping: float):
-
-        assembly_dict_guessed = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
-            assembly_dict, (gouge_velocity, gouge_velocity), (gouge_damping, gouge_damping)
+    homogeneous_best_misfit = None
+    homogeneous_spectral_result = None
+    homogeneous_search = None
+    best_gouge_velocity = None
+    if needs_geometry_seed:
+        # Historical normalized-density seed for explicitly requested
+        # geometric stages and the common-density diagnostic.
+        assembly_dict["density_model_enabled"] = False
+        gouge_velocity_list = params["velocity_initial_list"]
+        gouge_damping_list = params["damping_initial_list"]
+        plot_output_global = plot_output_path / "global_search_homogeneus"
+        plot_output_global.mkdir(parents=True, exist_ok=True)
+        movie_output_path = (
+            outdir_path_image / f"{outfile_name}.mp4" if save_movie else None
         )
+        # The serial dispatch avoids duplicating large numerical arrays.
+
+        def _build_args(gouge_velocity: float, gouge_damping: float):
+            seed = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
+                assembly_dict,
+                (gouge_velocity, gouge_velocity),
+                (gouge_damping, gouge_damping),
+            )
         
-        # Return all arguments in a single tuple
-        return (
-            observed_waveform,
-            observed_time,
-            stf_handler,
-            misfit_interval,
-            params,
-            assembly_dict_guessed,
-            plot_output_global,
+            # Return all arguments in a single tuple
+            return (
+                observed_waveform,
+                observed_time,
+                stf_handler,
+                misfit_interval,
+                params,
+                seed,
+                plot_output_global,
+            )
+
+        args_list = [
+            _build_args(v, d)
+            for v, d in product(gouge_velocity_list, gouge_damping_list)
+        ]
+        results = _evaluate_candidate_grid(
+            global_search_run, args_list, params,
         )
 
-    args_list = [
-        _build_args(v, d)
-        for v, d in product(gouge_velocity_list, gouge_damping_list)
-    ]
-    results = _evaluate_candidate_grid(global_search_run, args_list, params)
+        # Sort results by velocity
+        results_sorted = sorted(results, key=lambda x: x[0])
+        gouge_velocity_list = np.array([res[0] for res in results_sorted])
+        objective_list = np.array([res[1] for res in results_sorted])
+        misfit_interval_list = np.array([res[2] for res in results_sorted])
+        gouge_damping_list = np.array([res[3] for res in results_sorted])
 
-    # Sort results by velocity
-    results_sorted = sorted(results, key=lambda x: x[0])
-    gouge_velocity_list  = np.array([res[0] for res in results_sorted])
-    L2norm_waveform_list = np.array([res[1] for res in results_sorted])
-    misfit_interval_list = np.array([res[2] for res in results_sorted])
-    gouge_damping_list   = np.array([res[3] for res in results_sorted])
-
-    # Two separate maps: complete objective used for selection, and the
-    # spectral diagnostic alone. Keep legacy pickle keys for old readers.
-    homogeneous_spectral_distance_list = np.array([res[4] for res in results_sorted])
-    if l2norm_plot:
-        _plot_homogeneous_search_maps(
-            results_sorted,
-            plot_output_global,
-            spectral_gamma=_global_objective_options(params)["spectral_gamma"],
+        # The objective selects the winner. Df is diagnostic.
+        homogeneous_spectral_distance_list = np.array(
+            [res[4] for res in results_sorted]
         )
+        if l2norm_plot:
+            _plot_homogeneous_search_maps(
+                results_sorted,
+                plot_output_global,
+                spectral_gamma=_global_objective_options(params)[
+                    "spectral_gamma"
+                ],
+            )
 
-    #####################################################
-    # RE RUN WITH THE BEST MISFIT PARAMETERS
-    ###################################################
-    min_idx = np.argmin(L2norm_waveform_list)
-    best_gouge_velocity = gouge_velocity_list[min_idx]
-    best_gouge_damping = gouge_damping_list[min_idx]
+        #####################################################
+        # RE RUN WITH THE BEST MISFIT PARAMETERS
+        ###################################################
+        min_idx = np.argmin(objective_list)
+        best_gouge_velocity = gouge_velocity_list[min_idx]
+        best_gouge_damping = gouge_damping_list[min_idx]
 
-    misfit_interval = misfit_interval_list[min_idx]
-    assembly_dict["gouge_velocity_1"] = best_gouge_velocity
-    assembly_dict["gouge_velocity_2"] = best_gouge_velocity
-    assembly_dict["gouge_damping_1"]  = best_gouge_damping
-    assembly_dict["gouge_damping_2"]  = best_gouge_damping
-    gouge_thickness = assembly_dict["gouge_thickness_1"] 
-    print(f"rec n: {rec_n}: min misfit at velocity = {best_gouge_velocity:.4f} cm/μs, damping: {best_gouge_damping:.5f} arrival time: {observed_time[misfit_interval][0]:.2f}, thickness: {gouge_thickness:.2f}")
-
-    # Check boundary
-    velocity_boundary = best_gouge_velocity in (
-        np.min(gouge_velocity_list), np.max(gouge_velocity_list)
-    )
-    damping_boundary = best_gouge_damping in (
-        np.min(gouge_damping_list), np.max(gouge_damping_list)
-    )
-    if velocity_boundary or damping_boundary:
+        misfit_interval = misfit_interval_list[min_idx]
+        assembly_dict["gouge_velocity_1"] = best_gouge_velocity
+        assembly_dict["gouge_velocity_2"] = best_gouge_velocity
+        assembly_dict["gouge_damping_1"] = best_gouge_damping
+        assembly_dict["gouge_damping_2"] = best_gouge_damping
+        gouge_thickness = assembly_dict["gouge_thickness_1"]
         print(
-            "Minimum misfit is on the search boundary: "
-            f"velocity={velocity_boundary}, damping={damping_boundary}"
+            f"rec n: {rec_n}: min misfit at velocity = "
+            f"{best_gouge_velocity:.4f} cm/μs, damping: "
+            f"{best_gouge_damping:.5f} arrival time: "
+            f"{observed_time[misfit_interval][0]:.2f}, "
+            f"thickness: {gouge_thickness:.2f}"
         )
-        # params["velocity_range"] = 2*params["velocity_range"]
-    
-    minimum_velocity, maximum_velocity = legacy_dds_velocity_limits(
-        assembly_dict, params.get("min_velocity2simulate"),
-        params.get("max_velocity2simulate"),
-    )
-    maximum_damping  = max(assembly_dict["gouge_damping_1"],assembly_dict["gouge_damping_2"])
 
-    simulation = run_dds_forward(
-        assembly_dict, observed_waveform, observed_time,
-        stf_handler, misfit_interval, params,
-        velocity_limits=(minimum_velocity, maximum_velocity),
-        maximum_damping=maximum_damping,
-        points_per_wavelength=params['points_per_wavelength'],
-        store_wavefield=bool(params.get("run_local_inversion", True))
-        and not (
-            velocity_contrast_enabled
-            or thickness_search_enabled
-            or joint_kinematic_enabled
-            or density_search_enabled
-            or impedance_material_enabled
-            or elastic_material_enabled
-            or post_impedance_thickness_enabled
-        ),
-        normalize_waveform=params['normalize_waveform'],
-        enable_plotting=save_plot,
-        plot_output_path=plot_output_global,
-        plot_name_prefix='best_homogeneus_fit_',
-        movie_output_path=movie_output_path,
-        **_global_objective_options(params),
-    )
+        # Check boundary
+        velocity_boundary = best_gouge_velocity in (
+            np.min(gouge_velocity_list), np.max(gouge_velocity_list)
+        )
+        damping_boundary = best_gouge_damping in (
+            np.min(gouge_damping_list), np.max(gouge_damping_list)
+        )
+        if velocity_boundary or damping_boundary:
+            print(
+                "Minimum misfit is on the search boundary: "
+                f"velocity={velocity_boundary}, damping={damping_boundary}"
+            )
+            # params["velocity_range"] = 2*params["velocity_range"]
 
-    homogeneous_best_misfit = float(simulation.misfit)
-    homogeneous_spectral_result = _write_global_best_spectra(
-        simulation, params, plot_output_global, save_plot
-    )
-    homogeneous_assembly = deepcopy(assembly_dict)
+        minimum_velocity, maximum_velocity = legacy_dds_velocity_limits(
+            assembly_dict, params.get("min_velocity2simulate"),
+            params.get("max_velocity2simulate"),
+        )
+        maximum_damping = max(
+            assembly_dict["gouge_damping_1"], assembly_dict["gouge_damping_2"]
+        )
+
+        simulation = run_dds_forward(
+            assembly_dict, observed_waveform, observed_time,
+            stf_handler, misfit_interval, params,
+            velocity_limits=(minimum_velocity, maximum_velocity),
+            maximum_damping=maximum_damping,
+            points_per_wavelength=params['points_per_wavelength'],
+            store_wavefield=False,
+            normalize_waveform=params['normalize_waveform'],
+            enable_plotting=save_plot,
+            plot_output_path=plot_output_global,
+            plot_name_prefix='best_homogeneus_fit_',
+            movie_output_path=movie_output_path,
+            **_global_objective_options(params),
+        )
+
+        homogeneous_best_misfit = float(simulation.misfit)
+        homogeneous_spectral_result = _write_global_best_spectra(
+            simulation, params, plot_output_global, save_plot
+        )
+        homogeneous_assembly = deepcopy(assembly_dict)
+        homogeneous_search = {
+            "velocity_cm_us": gouge_velocity_list,
+            "damping_cm2_us": gouge_damping_list,
+            "objective": objective_list,
+            "spectral_shape_distance": homogeneous_spectral_distance_list,
+        }
     contrast_result = None
     thickness_result = None
     joint_result = None
@@ -2709,26 +2657,26 @@ def global_search_homogeneus(
         )
         simulation = density_result["simulation_handler"]
 
-    # Both material searches start from the same geometry.  A diagnostic
-    # elastic fit must not alter the input assembly of the compared KV fit.
-    if elastic_material_enabled:
-        elastic_assembly = deepcopy(assembly_dict)
-        elastic_material_result = search_elastic_material(
-            **stage_inputs,
-            params=params,
-            assembly_dict=elastic_assembly,
+    if compare_elastic:
+        elastic_material_result = search_joint_impedance_material(
+            **stage_inputs, params=params,
+            assembly_dict=deepcopy(assembly_dict), mode="elastic",
         )
-        if not impedance_material_enabled:
-            assembly_dict.update(elastic_assembly)
-            simulation = elastic_material_result["simulation_handler"]
 
-    if impedance_material_enabled:
-        impedance_material_result = search_joint_impedance_material(
-            **stage_inputs,
-            params=params,
-            assembly_dict=assembly_dict,
+    if mode == "elastic":
+        elastic_material_result = search_joint_impedance_material(
+            **stage_inputs, params=params, assembly_dict=assembly_dict,
+            mode="elastic",
         )
-        simulation = impedance_material_result["simulation_handler"]
+        primary = elastic_material_result
+        prefix = "elastic"
+    else:
+        impedance_material_result = search_joint_impedance_material(
+            **stage_inputs, params=params, assembly_dict=assembly_dict,
+            mode=mode,
+        )
+        primary = impedance_material_result
+        prefix = "impedance"
         if elastic_material_result is not None:
             absorption_comparison = _compare_elastic_kelvin_voigt(
                 elastic_material_result,
@@ -2736,6 +2684,7 @@ def global_search_homogeneus(
                 output_path=plot_output_path / "elastic_vs_kelvin_voigt.png",
                 save_plot=save_plot,
             )
+    simulation = primary["simulation_handler"]
 
     if post_impedance_thickness_enabled:
         post_impedance_thickness_result = search_constant_total_gouge_thickness(
@@ -2752,6 +2701,7 @@ def global_search_homogeneus(
         )
         simulation = post_impedance_thickness_result["simulation_handler"]
 
+    simulation.global_material_search = contract
     spectral_result = None
     if params.get("spectral_diagnostics_enabled", True):
         spectral_result = _write_global_best_spectra(
@@ -2768,23 +2718,9 @@ def global_search_homogeneus(
     best_velocity_2 = float(assembly_dict["gouge_velocity_2"])
     best_thickness_1 = float(assembly_dict["gouge_thickness_1"])
     best_thickness_2 = float(assembly_dict["gouge_thickness_2"])
-    selected_common_velocity = (
-        float(impedance_material_result["impedance_best_gouge_velocity"])
-        if impedance_material_result is not None
-        else (
-            float(elastic_material_result["elastic_best_gouge_velocity"])
-            if elastic_material_result is not None else float(best_gouge_velocity)
-        )
-    )
-    selected_common_damping = (
-        float(impedance_material_result["impedance_best_gouge_damping"])
-        if impedance_material_result is not None
-        else (0.0 if elastic_material_result is not None else float(best_gouge_damping))
-    )
-
     output = {
-        'gouge_velocity_list' : gouge_velocity_list,
-        'best_gouge_velocity' : selected_common_velocity,
+        "gouge_velocity_list": primary["coarse"]["gouge_velocity_list"],
+        "best_gouge_velocity": primary[f"{prefix}_best_gouge_velocity"],
         'best_homogeneous_gouge_velocity': best_gouge_velocity,
         'best_gouge_velocity_1': best_velocity_1,
         'best_gouge_velocity_2': best_velocity_2,
@@ -2792,11 +2728,12 @@ def global_search_homogeneus(
         'reference_gouge_thickness_2_cm': reference_gouge_thickness_2,
         'best_gouge_thickness_1_cm': best_thickness_1,
         'best_gouge_thickness_2_cm': best_thickness_2,
-        'gouge_damping_list'  : gouge_damping_list,
-        'best_gouge_damping'  : selected_common_damping,
-        'L2norm_waveform_list': L2norm_waveform_list,
-        'complete_misfit_list': L2norm_waveform_list,
-        'homogeneous_spectral_distance_list': homogeneous_spectral_distance_list,
+        "gouge_damping_list": primary["coarse"]["gouge_damping_list"],
+        "best_gouge_damping": primary[f"{prefix}_best_gouge_damping"],
+        "global_objective_list": primary["coarse"][
+            "waveform_shape_misfit_list"
+        ],
+        "homogeneous_search": homogeneous_search,
         'homogeneous_spectral_diagnostics': homogeneous_spectral_result,
         'global_spectral_gamma': _global_objective_options(params)["spectral_gamma"],
         'homogeneous_best_misfit': homogeneous_best_misfit,
@@ -2807,10 +2744,8 @@ def global_search_homogeneus(
         'impedance_material_result': impedance_material_result,
         'elastic_material_result': elastic_material_result,
         'absorption_comparison': absorption_comparison,
-        'selected_material_model': (
-            'kelvin_voigt' if impedance_material_result is not None
-            else ('elastic' if elastic_material_result is not None else 'legacy')
-        ),
+        "selected_material_model": mode,
+        "global_material_search": contract,
         'post_impedance_thickness_result': post_impedance_thickness_result,
         'spectral_diagnostics': spectral_result,
         'spectral_shape_distance': (
@@ -2818,15 +2753,9 @@ def global_search_homogeneus(
             if spectral_result is None
             else spectral_result['recorded_vs_simulated_distance']
         ),
-        'best_gouge_density_g_cm3': (
-            impedance_material_result['impedance_best_gouge_density_g_cm3']
-            if impedance_material_result is not None
-            else (
-                elastic_material_result['elastic_best_gouge_density_g_cm3']
-                if elastic_material_result is not None
-                else (None if density_result is None else density_result['best_gouge_density_g_cm3'])
-            )
-        ),
+        "best_gouge_density_g_cm3": primary[
+            f"{prefix}_best_gouge_density_g_cm3"
+        ],
         "simulation_handler": simulation
     }
     return output
@@ -2866,15 +2795,13 @@ def global_search_run(args):
         **_global_objective_options(params),
     )
     
-    L2norm_new = simulation.misfit
+    candidate_objective = simulation.misfit
     gouge_velocity = assembly_dict_guessed["gouge_velocity_1"]
     gouge_damping  = assembly_dict_guessed["gouge_damping_1"]
-    # theo_arrival_time = observed_time[misfit_interval][0]
-    # print(f"\tVelocity: {1e4*gouge_velocity:.0f}, damping:{gouge_damping:.5f}, Theo arrival time: {theo_arrival_time:.2f} => Misfit: {L2norm_new:.1f}")
 
     spectral = _write_global_best_spectra(simulation, params, None, False)
     return (
-        gouge_velocity, L2norm_new, misfit_interval, gouge_damping,
+        gouge_velocity, candidate_objective, misfit_interval, gouge_damping,
         float(spectral["recorded_vs_simulated_distance"]),
     )
 

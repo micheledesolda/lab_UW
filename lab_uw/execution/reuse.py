@@ -62,7 +62,17 @@ def reuse_without_forward(simulation, assembly_dict, params):
         simulation.receiver_handler.spatial_function = receiver
 
     policy = settings(params)
+    if policy.get("material_mode") == "elastic" and np.any(
+        model.damping_array != 0.
+    ):
+        raise ValueError("Elastic reuse requires exactly zero damping")
     simulation.local_material_parameterization = parameterization(policy)
+    simulation.optimization_policy = deepcopy(policy)
+    bounds = getattr(simulation, "material_velocity_bounds_cm_us", None)
+    if bounds is not None and len(removed):
+        simulation.material_velocity_bounds_cm_us = tuple(
+            np.delete(bound, removed) for bound in bounds
+        )
     if "invert_density" in policy:
         simulation.local_density_inverted = bool(policy["invert_density"])
         simulation.local_density_bounds_g_cm3 = deepcopy(
@@ -142,11 +152,8 @@ def reuse_without_forward(simulation, assembly_dict, params):
         )
         simulation.kinematic_diagnostics = old_kinematics
     return {
-        "gouge_velocity_list": None,
         "best_gouge_velocity": assembly_dict["gouge_velocity_1"],
-        "gouge_damping_list": None,
         "best_gouge_damping": assembly_dict["gouge_damping_1"],
-        "L2norm_waveform_list": None,
         "local_spectral_diagnostics": None,
         "simulation_handler": simulation,
     }

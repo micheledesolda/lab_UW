@@ -13,6 +13,11 @@ import json
 import numpy as np
 
 MODES = ("velocity_damping", "modulus_viscosity")
+ACTIVE_MATERIAL_PARAMETERS = {
+    "kelvin_voigt_fixed_density": ("velocity", "damping"),
+    "kelvin_voigt_variable_density": ("velocity", "damping", "density"),
+    "elastic": ("velocity", "density"),
+}
 
 
 def parameterization(policy):
@@ -57,7 +62,9 @@ CORE_REQUIRED = (
     "forward_consistency_atol",
 )
 DENSITY_DEFAULTS = {"invert_density": False, "density_bounds_g_cm3": None}
-POLICY_KEYS = (*CORE_REQUIRED, "parameterization", *DENSITY_DEFAULTS)
+POLICY_KEYS = (
+    *CORE_REQUIRED, "parameterization", *DENSITY_DEFAULTS, "material_mode",
+)
 
 
 def settings(params):
@@ -107,6 +114,16 @@ def settings(params):
     if not 0 < p["armijo"] < 0.5:
         raise ValueError("Invalid Armijo coefficient")
     parameterization(p)
+    mode = params.get("local_material_mode")
+    if mode is not None:
+        if mode not in ACTIVE_MATERIAL_PARAMETERS:
+            raise ValueError(f"Invalid local_material_mode: {mode!r}")
+        invert_density = "density" in ACTIVE_MATERIAL_PARAMETERS[mode]
+        if "invert_density" in p and p["invert_density"] != invert_density:
+            raise ValueError(
+                "invert_density conflicts with local_material_mode"
+            )
+        p.update(material_mode=mode, invert_density=invert_density)
     if not isinstance(p.get("invert_density", False), (bool, np.bool_)):
         raise ValueError("local_optimizer.invert_density must be boolean")
     p["invert_density"] = bool(p.get("invert_density", False))
@@ -138,6 +155,47 @@ def settings(params):
     return p
 
 
+def material_selection(policy):
+    mode = policy.get("material_mode")
+    if mode is None:
+        return None
+    fixed = {}
+    if mode == "elastic":
+        fixed["damping_cm2_us"] = 0.
+    if not policy["invert_density"]:
+        fixed["density"] = "seed_profile"
+    return {
+        "mode": mode,
+        "active_parameters": list(ACTIVE_MATERIAL_PARAMETERS[mode]),
+        "fixed_parameters": fixed,
+        "coordinates": parameterization(policy),
+        "velocity_lower_bound_fraction": policy[
+            "velocity_lower_bound_fraction"
+        ],
+        "density_bounds_g_cm3": (
+            deepcopy(policy["density_bounds_g_cm3"])
+            if policy["invert_density"] else None
+        ),
+    }
+
+
+def require_checkpoint_policy(state, params):
+    """Verify the saved scientific selection and return its policy."""
+    attrs = state.get("simulation_attributes", {})
+    saved = attrs.get("optimization_policy") or {}
+    current = settings(params)
+    if material_selection(saved) != material_selection(current):
+        raise ValueError(
+            "Local material contract differs or is missing; "
+            "use the original settings or regenerate the checkpoint."
+        )
+    if saved.get("material_mode") == "elastic" and np.any(
+        np.asarray(state["damping_array"]) != 0.
+    ):
+        raise ValueError("Elastic checkpoint requires exactly zero damping")
+    return deepcopy(saved)
+
+
 def canonical_policy(policy):
     """Retain historical digests when the default coordinates are
     selected.
@@ -158,6 +216,12 @@ def policy_changes(previous, current):
         )
     old = {**DENSITY_DEFAULTS, **previous}
     new = {**DENSITY_DEFAULTS, **current}
+    old.setdefault("material_mode", None)
+    new.setdefault("material_mode", None)
+    if old["material_mode"] != new["material_mode"]:
+        raise ValueError(
+            "Local material mode changed; regenerate the checkpoint."
+        )
     old.setdefault("parameterization", "velocity_damping")
     new.setdefault("parameterization", "velocity_damping")
     if set(old) != set(POLICY_KEYS) or set(new) != set(POLICY_KEYS):
@@ -318,6 +382,12 @@ def annotate_result(row, sim):
     mode = getattr(
         sim, "local_material_parameterization", parameterization(policy)
     )
+    selection = material_selection(policy)
+    if selection is not None:
+        row["local_material_selection"] = selection
+        row["local_material_velocity_bounds_cm_us"] = deepcopy(
+            getattr(sim, "material_velocity_bounds_cm_us", None)
+        )
     row["local_material_parameterization"] = mode
     row["local_material_parameterization_revision"] = 1
     active = bool(getattr(sim, "local_density_inverted", False))

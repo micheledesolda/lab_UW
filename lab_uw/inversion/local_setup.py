@@ -33,15 +33,10 @@ def configure_local_optimizer(simulation, params):
 
     prepare(simulation, coordinate_policy)
     if not enabled(params):
-        if (
-            simulation.local_material_parameterization
-            == "modulus_viscosity"
-            or coordinate_policy.get("invert_density", False)
-        ):
-            simulation.optimization_policy = coordinate_policy
-            simulation.optimization_resume_state = deepcopy(
-                params.get("_adaptive_resume_monitor")
-            )
+        simulation.optimization_policy = coordinate_policy
+        simulation.optimization_resume_state = deepcopy(
+            params.get("_adaptive_resume_monitor")
+        )
         return
     s = settings(params)
     # A gate mask belongs to the reference comparison, NOT the local

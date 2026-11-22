@@ -153,8 +153,9 @@ preselezione adattiva. L’esempio canonico mantiene gli stessi rami attivi
 della base. I gruppi e le chiavi ammessi sono dichiarati in
 [`_schema.py`](../lab_uw/configuration/_schema.py).
 
-- Per P2 globale disabilitare inversione locale, modalità adattiva e
-  ricerca KV, e conservare gli operatori `free/body_force/velocity`.
+- Per P2 globale disabilitare inversione locale e modalità adattiva,
+  selezionare un solo backend P2 e conservare gli operatori
+  `free/body_force/velocity`.
   Il banco risolve le matrici da `teeth_bank.directory`, da
   `LAB_UW_TEETH_BANK` oppure dal percorso storico accanto al checkout.
   Il continuo accetta `teeth_continuous.model_directory` o
@@ -163,10 +164,8 @@ della base. I gruppi e le chiavi ammessi sono dichiarati in
   Per entrambi i backend, omettere `misfit_interval_us` o impostarlo a
   `null` per usare la finestra automatica. Un intervallo esplicito
   contiene due estremi crescenti in µs.
-- L’inversione locale con `legacy_stack` richiede la parametrizzazione
-  `velocity_damping` e la densità fissa. `modulus_viscosity` e
-  `invert_density: true` richiedono `effective_surface` per
-  l’inversione locale DDS. La ricerca globale e le calibrazioni
+- La locale materiale DDS richiede `effective_surface`, gli operatori
+  accoppiati e L-BFGS abilitato. Il forward globale e le calibrazioni
   conservano i propri requisiti.
 - Con la modalità adattiva attiva, `output_subdirectory` accetta un
   singolo nome di cartella relativo oppure `null`. Nella modalità
@@ -301,21 +300,64 @@ figure del confronto del gate.
 
 ### Ricerche materiali e geometriche DDS
 
-La griglia omogenea iniziale cerca velocità e damping comuni. Le ricerche
-successive sono selezionabili in `global_search`.
+In `global_search.global_material_mode` scegliere una modalità primaria.
 
-| Flag | Parametri esplorati e vincoli |
+| Modalità | Assi cercati | Valori fissati |
+| --- | --- | --- |
+| `kelvin_voigt_fixed_density` | Velocità e damping | Densità fisica del gouge da `fixed_gouge_density_g_cm3`. |
+| `elastic` | Velocità e densità | Damping esattamente zero. |
+| `kelvin_voigt_variable_density` | Velocità, damping e densità | Densità dei blocchi dalla configurazione forward. |
+
+Il motore materiale usa gli assi `impedance_*_values` del profilo P/S e
+`impedance_points_per_wavelength`. I valori di velocità sono in cm/µs,
+il damping cinematico in cm²/µs e la densità in g/cm³. Ogni famiglia
+seleziona il minimo campionato di (J_\gamma). Per una primaria KV,
+`compare_elastic_material` esegue una ricerca elastica diagnostica
+separata. Il confronto lascia invariati griglia KV e seed locale. Nel
+profilo DDS fornito resta selezionato KV a densità variabile.
+
+| Fase opzionale | Parametri esplorati e vincoli |
 | --- | --- |
-| `velocity_contrast_search_enabled` | Contrasto tra le due velocità a tempo gouge e groove costante, con spessori e damping fissi. |
-| `gouge_thickness_search_enabled` | Trasferimento di spessore tra strati a totale costante, con velocità comune e damping fissi. |
-| `joint_kinematic_search_enabled` | Contrasto e trasferimento di spessore insieme a tempo gouge e groove costante. Se assenti, gli assi congiunti usano quelli delle due ricerche singole. |
-| `density_search_enabled` | Densità comune a velocità e damping fissati, con propagazione a densità fisica. |
-| `elastic_material_search_enabled` | Velocità e densità comuni, con damping nullo. |
-| `impedance_material_search_enabled` | Griglia di velocità, damping e densità comuni con propagazione a densità fisica. |
-| `post_impedance_thickness_search_enabled` | Trasferimento di spessore dopo la ricerca d’impedenza, con le proprietà materiali selezionate. |
+| `velocity_contrast_search_enabled` | Contrasto tra le velocità a tempo gouge e groove costante, spessori e damping fissi. |
+| `gouge_thickness_search_enabled` | Trasferimento di spessore tra strati a totale costante, velocità comune e damping fissi. |
+| `joint_kinematic_search_enabled` | Contrasto e trasferimento insieme a tempo gouge e groove costante. Gli assi congiunti possono usare quelli delle ricerche singole. |
+| `density_search_enabled` | Ricerca diagnostica della densità comune a velocità e damping fissati, con propagazione a densità fisica. |
+| `post_impedance_thickness_search_enabled` | Trasferimento di spessore dopo la primaria KV, con le proprietà materiali selezionate. |
 
-La locale usa `local_inversion.local_optimizer.parameterization` per
-scegliere velocità e damping oppure modulo e viscosità. Con
-`invert_density` varia anche la densità dei nodi puri dei due gouge.
+Le fasi di contrasto, spessore preliminare e densità comune usano il
+seed omogeneo storico a densità normalizzata. La globale fisica ordinaria
+salta questa griglia quando tali fasi sono disabilitate. La convenzione
+normalizzata e quella a densità fisica prescritta descrivono operatori
+diversi. Il checkpoint registra gli assi effettivi delle fasi opzionali,
+inclusi gli assi ereditati di contrasto e spessore quando quelli
+congiunti sono omessi. Registra anche la discretizzazione effettiva e
+la tolleranza di parità dello spessore.
+
+`local_inversion.local_material_mode` usa gli stessi tre nomi e dichiara
+i parametri fisici attivi indipendentemente dal seed. In KV a densità
+fissa si conserva il profilo di densità del seed. Nei due modi a densità
+attiva soltanto i nodi puri dei gouge possono cambiare densità.
+La locale elastica richiede un seed elastico e mantiene il damping
+vincolato a zero. `local_optimizer.parameterization` sceglie le
+coordinate `velocity_damping` oppure `modulus_viscosity`.
+`density_bounds_g_cm3` può dichiarare limiti espliciti. Con `null` e
+densità attiva i limiti sono quelli dell’asse d’impedenza configurato.
+
+I risultati salvano l’obiettivo globale in `global_objective_list` e
+registrano gli assi, la famiglia primaria e la selezione locale. Il
+checkpoint locale include policy, limiti effettivi, profili e scala.
+Per la ripresa ordinaria la riga globale salva anche gamma, taper e la
+definizione della finestra locale di arrivo diretto, con padding, sorgente
+della durata e durata effettiva. La durata può essere prescritta o
+derivata dall’asse della STF. La finestra globale resta indipendente.
+Un contratto mancante o diverso blocca la ripresa prima della locale e
+della scrittura dei risultati.
+`local_restart` apre un nuovo batch L-BFGS sullo stesso record, con policy
+e limiti verificati e con la convenzione di ampiezza salvata. La memoria
+L-BFGS del batch completato resta distinta dalla ripresa di un job
+adattivo pendente. I checkpoint privi del contratto R035 richiedono
+rigenerazione. Il controllo di output `l2norm_plot` conserva il nome
+storico per le immagini del seed omogeneo.
+
 Le mappe delle ricerche salvate sono accessibili con
 `poetry run python -m lab_uw.visualization.material_maps --help`.

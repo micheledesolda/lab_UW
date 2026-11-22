@@ -100,6 +100,48 @@ def _resume_points_per_wavelength(
     return max(2, inferred)
 
 
+def require_global_material(row, params):
+    if "global_material_mode" not in params:
+        return
+    from lab_uw.inversion.parameters import material_selection, settings
+    from lab_uw.workflows.dds import material_search_contract
+
+    contract = material_search_contract(params)
+    if row.get("global_material_search") != contract:
+        raise ValueError(
+            "Global material contract differs or is missing; "
+            "use the original settings or regenerate the checkpoint."
+        )
+    if contract["mode"] == "elastic":
+        state = row.get("global_continuation_state") or {}
+        profiles = (row.get("damping_profile"), state.get("damping_array"))
+        if any(
+            profile is None or np.any(np.asarray(profile) != 0.)
+            for profile in profiles
+        ):
+            raise ValueError("Elastic global checkpoint requires zero damping")
+    if params.get("local_material_mode") is not None and (
+        row.get("local_material_selection")
+        != material_selection(settings(params))
+    ):
+        raise ValueError(
+            "Local material selection differs from the global checkpoint."
+        )
+
+
+def require_ordinary_local_objective(row, stf_handler, params):
+    if "global_material_mode" not in params:
+        return
+    from lab_uw.processing.windows import local_objective_settings
+
+    saved = row.get("ordinary_local_objective")
+    if saved != local_objective_settings(stf_handler, params):
+        raise ValueError(
+            "Ordinary local objective contract differs or is missing; "
+            "use the original settings or regenerate the checkpoint."
+        )
+
+
 def rebuild_saved_model(
     *,
     saved_row: Dict[str, Any],
@@ -129,6 +171,7 @@ def rebuild_saved_model(
             "legacy FD inversion."
         )
 
+    require_global_material(global_row, params)
     assembly = deepcopy(base_assembly)
     update_assembly_dict_with_mech_data(assembly, paired_row)
 
@@ -305,6 +348,10 @@ def rebuild_saved_model(
     simulation.local_inversion_history = deepcopy(
         list(saved_row.get("local_iteration_history", []))
     )
+    if "global_material_search" in global_row:
+        simulation.global_material_search = deepcopy(
+            global_row["global_material_search"]
+        )
     simulation.assembly_dict = assembly
     simulation.wavefield_forward = None
     return assembly, simulation
@@ -366,7 +413,7 @@ def _model_trace(simulation) -> np.ndarray:
         receiver_quantity=simulation.receiver_quantity,
         store_wavefield=True,
     )
-    return trace * float(simulation.reference_trace_scale)
+    return trace * float(simulation.trace_scale)
 
 
 def _legacy_window(
@@ -565,6 +612,43 @@ def continue_saved_waveform(
         base_assembly=base_assembly,
     )
     assembly = restore_local_continuation_state(simulation, state)
+    strategy = str(saved.get("local_update_strategy", "joint"))
+    requested = params.get("local_update_strategy", strategy)
+    if requested != strategy:
+        raise ValueError("Local restart requires the saved update strategy")
+    scale_mode = "fixed"
+    if strategy == "material_search":
+        if "restart_runtime" not in state:
+            raise ValueError("Material restart requires a complete runtime")
+        from lab_uw.inversion.parameters import (
+            canonical_policy, require_checkpoint_policy,
+            settings as policy_settings,
+        )
+
+        policy = require_checkpoint_policy(state, params)
+        if not policy or canonical_policy(policy) != canonical_policy(
+            policy_settings(params)
+        ):
+            raise ValueError(
+                "Material restart requires the saved optimizer policy; "
+                "regenerate incomplete checkpoints."
+            )
+        bounds = getattr(simulation, "material_velocity_bounds_cm_us", None)
+        scale_mode = getattr(simulation, "amplitude_scale_mode", None)
+        if bounds is None or scale_mode not in {"profiled", "fixed", "none"}:
+            raise ValueError(
+                "Material restart requires saved limits and amplitude policy"
+            )
+        simulation.optimization_policy = policy
+        simulation.optimization_resume_state = None
+        simulation._restart_material_velocity_bounds = bounds
+        scale = simulation.trace_scale
+        if not np.isfinite(scale) or scale <= 0:
+            raise ValueError("Saved material scale must be positive")
+    elif params.get("local_material_mode") is not None:
+        raise ValueError(
+            "Explicit DDS local mode requires a material_search checkpoint"
+        )
     exact_runtime = restore_checkpoint_runtime(
         simulation, state, observed, observed_time
     )
@@ -618,7 +702,8 @@ def continue_saved_waveform(
     ):
         raise ValueError("Taper diverso dalla run originale.")
     simulation.reference_trace_scale = float(saved["reference_trace_scale"])
-    simulation.trace_scale = simulation.reference_trace_scale
+    if strategy != "material_search":
+        simulation.trace_scale = simulation.reference_trace_scale
     starting_trace = _model_trace(simulation)
     stored_trace = state.get("simulation_attributes", {}).get(
         "synthetic_waveform"
@@ -681,12 +766,6 @@ def continue_saved_waveform(
         )
 
         save_effective_configuration(output, configuration, params)
-    strategy = str(
-        params.get(
-            "local_update_strategy",
-            saved.get("local_update_strategy", "joint"),
-        )
-    )
     print(
         "Continuazione "
         f"rec_n={saved['rec_n']}: J iniziale verificato={initial_J:.9g}; "
@@ -701,11 +780,13 @@ def continue_saved_waveform(
         dw_threshold=0.0,
         ds_max_start=0.0,
         ds_threshold=0.0,
-        reduce_factor=params["reduce_factor"],
+        reduce_factor=params.get("reduce_factor", 2),
         misfit_threshold=float(params.get("local_misfit_threshold", 1e-8)),
         normalize_waveform=False,
-        amplitude_scale_mode="fixed",
-        fixed_trace_scale=simulation.reference_trace_scale,
+        amplitude_scale_mode=scale_mode,
+        fixed_trace_scale=(
+            simulation.trace_scale if scale_mode == "fixed" else None
+        ),
         spectral_gamma=gamma,
         objective_taper_fraction=taper,
         update_strategy=strategy,

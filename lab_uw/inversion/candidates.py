@@ -349,11 +349,13 @@ def material_candidates(
     list.
     """
 
-    velocity = _validated_axis(
+    velocity = validate_material_axis(
         velocities_cm_us, "velocity", strictly_positive=True
     )
-    damping = _validated_axis(dampings, "damping", strictly_positive=False)
-    density = _validated_axis(
+    damping = validate_material_axis(
+        dampings, "damping", strictly_positive=False
+    )
+    density = validate_material_axis(
         densities_g_cm3, "density", strictly_positive=True
     )
     return [
@@ -361,12 +363,13 @@ def material_candidates(
     ]
 
 
-def _validated_axis(
+def validate_material_axis(
     values: Iterable[float],
     name: str,
     *,
     strictly_positive: bool,
 ) -> np.ndarray:
+    """Validate and order one axis of the physical candidate grid."""
     axis = np.asarray(list(values), dtype=float).reshape(-1)
     if axis.size == 0 or np.any(~np.isfinite(axis)):
         raise ValueError(f"{name} axis must be finite and non-empty")

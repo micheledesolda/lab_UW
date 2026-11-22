@@ -13,7 +13,10 @@ import pytest
 
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.execution import independent, selection, sequential
-from lab_uw.inversion.parameters import settings as optimizer_settings
+from lab_uw.inversion.parameters import (
+    material_selection, settings as optimizer_settings,
+)
+from lab_uw.workflows.dds import material_search_contract
 from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
 from lab_uw.workflows.adaptive_preselection import select_and_export
 
@@ -108,6 +111,10 @@ def _save_completed_run(path, runner, params, rows, acquisition):
         _kinematic_reference={},
     )
     global_row = {"global_best_misfit": 0.5, "idx_wave": rows[0].uw_idx}
+    global_row["global_material_search"] = material_search_contract(params)
+    global_row["local_material_selection"] = material_selection(
+        optimizer_settings(params)
+    )
     fingerprint = selection.annotate_global(
         global_row, rows, metadata, stf, params, data
     )
@@ -127,7 +134,9 @@ def _save_completed_run(path, runner, params, rows, acquisition):
                     reference_idx_wave=last, reference_observed=data[last],
                 )
                 result["local_continuation_state"] = enrich_local_checkpoint(
-                    {}, simulation
+                    {"simulation_attributes": {
+                        "optimization_policy": optimizer_settings(params),
+                    }}, simulation
                 )
             pickle.dump(result, stream)
     if runner is independent:

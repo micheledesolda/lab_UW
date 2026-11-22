@@ -156,24 +156,44 @@ def _require(mapping, keys, field):
 
 
 def validate_global_search(params):
-    """Check elastic-only and P2 restrictions before I/O."""
+    """Check the DDS material choice and backend restrictions."""
     if (params.get("teeth_bank_enabled")
             or params.get("teeth_continuous_enabled")):
         from lab_uw.teeth_bank_search import validate_configuration
 
         validate_configuration(params)
-    elif (
-        params.get("elastic_material_search_enabled")
-        and not params.get("impedance_material_search_enabled")
-        and params.get("run_local_inversion", True)
+        return
+
+    from lab_uw.workflows.dds import material_search_contract
+
+    contract = material_search_contract(params)
+    mode = contract["mode"]
+    if params.get("compare_elastic_material") and mode == "elastic":
+        raise ValueError("Elastic comparison requires a KV primary search")
+    if mode == "elastic" and params.get(
+        "post_impedance_thickness_search_enabled"
     ):
-        raise ValueError(
-            "An elastic-only global search requires "
-            "run_local_inversion=False: "
-            "the existing local inversion also updates Kelvin-Voigt damping. "
-            "Enable impedance_material_search_enabled to continue "
-            "from the KV model."
-        )
+        raise ValueError("Post-impedance thickness search requires a KV seed")
+    if params.get("run_local_inversion", True):
+        from lab_uw.inversion.parameters import ACTIVE_MATERIAL_PARAMETERS
+
+        local = params.get("local_material_mode")
+        if local not in ACTIVE_MATERIAL_PARAMETERS:
+            raise ValueError("Select an explicit local_material_mode")
+        if local == "elastic" and mode != "elastic":
+            raise ValueError(
+                "Elastic local inversion requires a zero-damping elastic seed"
+            )
+        from lab_uw.inversion.parameters import settings
+
+        policy = settings(params)
+        if policy["invert_density"]:
+            lower, upper = policy["density_bounds_g_cm3"]
+            densities = contract["axes"]["density_g_cm3"]
+            if min(densities) < lower or max(densities) > upper:
+                raise ValueError(
+                    "Global seed densities fall outside local density bounds"
+                )
 
 
 def _validate_runtime(params, wave_type):
@@ -274,7 +294,6 @@ def _validate_runtime(params, wave_type):
         ) < 1:
             raise ValueError(
                 "local_restart.additional_iterations must be positive")
-        _require(params, ("reduce_factor",), "same-wave restart")
     if params["run_local_inversion"] or restart.get("enabled"):
         surface = params["embedding_mode"] == "effective_surface"
         boundary = "free" if surface else "legacy_fixed"
@@ -288,10 +307,8 @@ def _validate_runtime(params, wave_type):
         ):
             raise ValueError(
                 "Forward operator incompatible with the local adjoint")
-    if (
-        params["embedding_mode"] == "legacy_stack"
-        and params["run_local_inversion"]
-        and not restart.get("enabled")
+    local_runs = (
+        params["run_local_inversion"]
         and not params["diagnostic_plot_only"]
         and not params.get("source_gain_scan", {}).get("enabled")
         and not any(
@@ -303,17 +320,19 @@ def _validate_runtime(params, wave_type):
                 ("wave_difference_diagnostic", "only", False),
             )
         )
-    ):
-        if material_policy["parameterization"] == "modulus_viscosity":
+    )
+    if local_runs or restart.get("enabled"):
+        if not material_policy["enabled"] or not params.get(
+            "local_material_mode"
+        ):
+            raise ValueError("DDS local inversion requires an enabled mode")
+        if params["embedding_mode"] != "effective_surface":
             raise ValueError(
-                "local_optimizer.parameterization=modulus_viscosity "
-                "requires effective_surface for local inversion"
+                "DDS material inversion requires effective_surface"
             )
-        if material_policy["invert_density"]:
-            raise ValueError(
-                "local_optimizer.invert_density requires effective_surface "
-                "for local inversion"
-            )
+        strategy = params.get("local_update_strategy", "material_search")
+        if strategy != "material_search":
+            raise ValueError("DDS local mode requires material_search")
     adaptive = params["adaptive_inversion"]
     preselection = params.get("adaptive_noise_preselection", {})
     scan = params.get("source_gain_scan", {})

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_calibrated_gain import gain_case as r035_gain_case  # noqa: F401
 
 import local_optimization_FWI_velocity_1D as driver
 from lab_uw.configuration.experiment import load_experiment
@@ -14,8 +15,12 @@ from lab_uw.inversion.parameters import settings
 @pytest.mark.parametrize("invert_density", [False, True])
 def test_material_search_continues_with_same_trial_policy(invert_density):
     params = load_experiment()["params"]
+    params["local_material_mode"] = (
+        "kelvin_voigt_variable_density" if invert_density
+        else "kelvin_voigt_fixed_density"
+    )
     params["local_optimizer"].update(
-        parameterization="modulus_viscosity", invert_density=invert_density,
+        parameterization="modulus_viscosity",
         density_bounds_g_cm3=[1.0, 4.0], backtrack_factor=0.7,
         expansion_factor=1.7, lbfgs_initial_alpha=0.8,
     )
@@ -161,3 +166,302 @@ def test_impedance_dispatch_preserves_candidate_order_and_scores():
     scores = [row["waveform_shape_misfit"] for row in parallel]
     assert np.isfinite(scores).all()
     assert len(set(scores)) == len(scores)
+
+
+@pytest.mark.parametrize(
+    ("mode", "coordinates", "calibrated"),
+    [
+        ("kelvin_voigt_fixed_density", "velocity_damping", False),
+        ("kelvin_voigt_variable_density", "modulus_viscosity", False),
+        ("elastic", "modulus_viscosity", False),
+        ("elastic", "velocity_damping", True),
+    ],
+)
+def test_physical_modes_with_dds_forward_and_restart(
+    mode, coordinates, calibrated, request, tmp_path, monkeypatch,
+):
+    import pickle
+    from unittest.mock import Mock
+
+    import pandas as pd
+
+    from lab_uw.data_io.adaptive_results import (
+        build_global_result_row, build_local_result_row,
+        restore_checkpoint_runtime, restore_local_continuation_state,
+    )
+    from lab_uw.execution.local import local_refine_waveform
+    from lab_uw.inversion.parameters import (
+        pure_gouge_indices, require_checkpoint_policy,
+    )
+    from lab_uw.modeling.geometry import extended_dds_velocity_limits
+    from lab_uw.workflows.continuation import (
+        continue_saved_waveform, rebuild_saved_model,
+    )
+    from lab_uw.workflows.dds import run_dds_forward
+    from test_effective_surface_modeler import _assembly, _STF
+
+    params = load_experiment()["params"]
+    params.update(
+        global_material_mode=mode, local_material_mode=mode,
+        frequency_cutoff=2., frequency_min=.5, minimum_SNR=0.,
+        min_velocity2simulate=.18, max_velocity2simulate=.65,
+        absorbing=False, embedding_mode="effective_surface",
+        boundary_condition="free", source_injection="body_force",
+        receiver_quantity="velocity", normalize_waveform=not calibrated,
+        source_receiver_config={"interpolation_radius_cells": 4},
+        velocity_initial_list=np.array([.32, .37]),
+        damping_initial_list=np.array([.0002, .0004]),
+        impedance_velocity_values_cm_us=np.array([.32, .36]),
+        impedance_damping_values=np.array([.0002, .0004]),
+        impedance_density_values_g_cm3=np.array([2., 2.6]),
+        fixed_gouge_density_g_cm3=2.2, impedance_points_per_wavelength=8,
+        misfit_duration_us=2., local_misfit_duration_us=2.,
+        global_search_workers=1, n_iterations=1,
+        global_spectral_gamma=0., local_spectral_gamma=0.,
+        global_objective_taper_fraction=0., local_objective_taper_fraction=0.,
+        plot_save_interval=999, movie_save_interval=999,
+        outdir_path_image=tmp_path, outdir_path_l2norm=tmp_path,
+        local_spectral_diagnostics_enabled=False,
+    )
+    params["adaptive_inversion"]["enabled"] = False
+    params["local_optimizer"].update(
+        parameterization=coordinates, density_bounds_g_cm3=[1.8, 3.2],
+    )
+    if mode.endswith("fixed_density"):
+        params["compare_elastic_material"] = True
+    legacy = Mock(side_effect=AssertionError("Unrequested preliminary grid"))
+    monkeypatch.setattr(driver, "global_search_run", legacy)
+    base = dict(_assembly(.36), steel_only_time_wave=2.5)
+    paired = pd.DataFrame([dict(
+        Index=0, records_na=42, uw_idx=1, time_s=11., rgt_lt_mm=.5,
+        ec_disp_mm=.1,
+        normal_stress_MPa=4., shear_stress_MPa=3.,
+    )])
+    pair, = paired.itertuples(index=False)
+    assembly = dict(base)
+    driver.update_assembly_dict_with_mech_data(assembly, pair)
+    time = np.arange(0., 8., .025)
+    metadata = {"time_ax_waveform": time}
+    stf = _STF()
+    if calibrated:
+        _, _, source, _ = request.getfixturevalue("r035_gain_case")
+        stf, _ = source(.5)
+    elastic = mode == "elastic"
+    damping = 0. if elastic else .00033
+    density = 2.2 if mode.endswith("fixed_density") else 2.36
+    target = driver._assembly_with_common_gouge_material(
+        assembly, params, gouge_velocity=.348,
+        gouge_damping=damping, gouge_density=density,
+    )
+    window = driver.global_direct_window(
+        time, assembly, params, driver.predict_event_windows,
+    )
+    truth = run_dds_forward(
+        target, np.zeros_like(time), time, stf, window, params,
+        velocity_limits=extended_dds_velocity_limits(params, target),
+        maximum_damping=damping, points_per_wavelength=8,
+        normalize_waveform=False, enable_plotting=False, plot_output_path=None,
+    )
+    observed = truth.synthetic_waveform * (1. if calibrated else 1.4)
+    data = np.stack([observed, observed])
+    winner = driver.global_search_homogeneus(
+        observed, metadata, "synthetic", stf, params, assembly,
+    )
+    legacy.assert_not_called()
+    if params.get("compare_elastic_material"):
+        diagnostic = winner["elastic_material_result"]["coarse"]
+        assert np.all(diagnostic["gouge_damping_list"] == 0.)
+        assert winner["selected_material_model"] == mode
+    model = winner["simulation_handler"]
+    contract = winner["global_material_search"]
+    assert contract["mode"] == mode
+    assert contract["axes"]["damping_cm2_us"] == (
+        [0.] if elastic else [.0002, .0004]
+    )
+    assert contract["axes"]["density_g_cm3"] == (
+        [2.2] if mode.endswith("fixed_density") else [2., 2.6]
+    )
+    result = winner[
+        "elastic_material_result" if elastic else "impedance_material_result"
+    ]["coarse"]
+    score = result["waveform_shape_misfit_list"]
+    best = int(np.argmin(score))
+    assert model.misfit == pytest.approx(score[best], abs=1e-12)
+    for key in ("gouge_velocity", "gouge_damping", "gouge_density"):
+        suffix = "_g_cm3" if key.endswith("density") else ""
+        key_list = key + "_list" + suffix
+        assert assembly[f"{key}_1"] == result[key_list][best]
+    global_row = build_global_result_row(winner, assembly, stf, params)
+    assert global_row["local_material_selection"]["coordinates"] == coordinates
+    seed_density = model.velocity_model_handler.density_array.copy()
+    pure = pure_gouge_indices(model.velocity_model_handler.idx_dict)
+    fixed = np.setdiff1d(np.arange(len(seed_density)), pure)
+
+    if elastic:
+        from lab_uw.inversion.optimizer import DensityOptimizer
+
+        search = DensityOptimizer.search
+
+        def check_trials(self, v, a, gv, ga, score, evaluate):
+            assert not self.active[1]
+            assert not np.any(a)
+
+            def check(vv, aa, rho):
+                assert not np.any(aa)
+                return evaluate(vv, aa, rho)
+
+            return search(self, v, a, gv, ga, score, check)
+
+        monkeypatch.setattr(DensityOptimizer, "search", check_trials)
+
+    result = local_refine_waveform("synthetic", params, assembly, model, stf)
+    assert model.local_inversion_history[-1]["accepted"]
+    assert model.local_inversion_history[-1]["iteration"] == 1
+    density_after = model.velocity_model_handler.density_array
+    np.testing.assert_array_equal(density_after[fixed], seed_density[fixed])
+    if mode.endswith("fixed_density"):
+        np.testing.assert_array_equal(density_after, seed_density)
+    else:
+        assert np.any(density_after[pure] != seed_density[pure])
+    if elastic:
+        assert not np.any(model.velocity_model_handler.damping_array)
+    assert model.trace_scale == (
+        1. if calibrated else pytest.approx(1.4, rel=.25)
+    )
+    local_row = build_local_result_row(42, assembly, model, result)
+    saved = local_row["local_continuation_state"]
+    assert local_row["local_material_selection"]["mode"] == mode
+    rebuild_inputs = dict(
+        global_row=global_row, saved_row=global_row, paired_row=pair,
+        observed_waveform_data=data, waveform_metadata=metadata,
+        stf_handler=stf, params=params, base_assembly=base,
+    )
+    changed_mode = (
+        "kelvin_voigt_variable_density" if mode.endswith("fixed_density")
+        else "kelvin_voigt_fixed_density"
+    )
+    incompatible_local = dict(params, local_material_mode=changed_mode)
+    with pytest.raises(ValueError, match="Local material contract differs"):
+        require_checkpoint_policy(saved, incompatible_local)
+    with pytest.raises(ValueError, match="Local material contract differs"):
+        require_checkpoint_policy({}, params)
+    if elastic:
+        bad_damping = saved["damping_array"].copy()
+        bad_damping[pure[0]] = 1.e-10
+        with pytest.raises(ValueError, match="exactly zero damping"):
+            require_checkpoint_policy(
+                dict(saved, damping_array=bad_damping), params,
+            )
+    _, rebuilt = rebuild_saved_model(**rebuild_inputs)
+    restore_local_continuation_state(rebuilt, saved)
+    assert restore_checkpoint_runtime(rebuilt, saved, observed, time)
+    np.testing.assert_array_equal(
+        rebuilt.velocity_model_handler.density_array, density_after,
+    )
+    incompatible = dict(params, impedance_velocity_values_cm_us=[.31, .35])
+    with pytest.raises(ValueError, match="Global material contract differs"):
+        rebuild_saved_model(**dict(rebuild_inputs, params=incompatible))
+
+    if mode.endswith("fixed_density"):
+        ordinary = tmp_path / "ordinary.pkl"
+        with ordinary.open("wb") as stream:
+            pickle.dump(global_row, stream)
+        driver._resume_local_inversions_from_pickle(
+            existing_rows=[global_row], results_pkl=ordinary,
+            paired_rows=[pair], observed_waveform_data=data,
+            waveform_metadata=metadata, outfile_name="ordinary", params=params,
+            assembly_dict=base, stf_handler=stf,
+        )
+        from lab_uw.data_io.adaptive_results import load_pickle_stream
+
+        _, resumed_local = load_pickle_stream(ordinary)
+        assert resumed_local["misfit"] == local_row["misfit"]
+        np.testing.assert_array_equal(
+            resumed_local["density_profile"], local_row["density_profile"],
+        )
+
+        next_pair = pair._replace(
+            Index=1, records_na=43, uw_idx=2, time_s=12.,
+        )
+        next_data = np.vstack([data, observed])
+        cases = [
+            ("gamma", {"local_spectral_gamma": .75}),
+            ("taper", {"local_objective_taper_fraction": .2}),
+            ("duration", {"local_misfit_duration_us": 1.5}),
+            ("definition", {"local_misfit_duration_us": "stf"}),
+            ("missing", {}),
+            ("incomplete", {}),
+        ]
+        with monkeypatch.context() as patch:
+            solver = Mock(side_effect=AssertionError("Solver started"))
+            selection = Mock(side_effect=AssertionError("Selection started"))
+            patch.setattr(
+                driver.UltrasonicModeler, "run_local_inversion", solver,
+            )
+            patch.setattr(driver, "select_mechanical_records", selection)
+            patch.setattr(
+                driver, "build_time_paired_waveform_mech_table",
+                lambda **_: pd.DataFrame(
+                    [pair._asdict(), next_pair._asdict()]
+                ),
+            )
+            for case, changes in cases:
+                global_checkpoint = dict(global_row)
+                if case == "missing":
+                    del global_checkpoint["ordinary_local_objective"]
+                if case == "incomplete":
+                    objective = dict(global_row["ordinary_local_objective"])
+                    del objective["window"]
+                    global_checkpoint["ordinary_local_objective"] = objective
+                rejected = tmp_path / f"{case}.pkl"
+                with rejected.open("wb") as stream:
+                    pickle.dump(global_checkpoint, stream)
+                    pickle.dump(resumed_local, stream)
+                original = rejected.read_bytes()
+                with pytest.raises(
+                    ValueError, match="Ordinary local objective contract",
+                ):
+                    driver.process_uw_file(
+                        rejected.with_suffix(".tsv"),
+                        SimpleNamespace(
+                            waveform_data=next_data, metadata=metadata,
+                        ),
+                        paired, stf, dict(params, **changes), dict(base),
+                    )
+                assert rejected.read_bytes() == original
+            solver.assert_not_called()
+            selection.assert_not_called()
+
+        original = ordinary.read_bytes()
+        driver._resume_local_inversions_from_pickle(
+            existing_rows=[global_row, resumed_local], results_pkl=ordinary,
+            paired_rows=[pair, next_pair],
+            observed_waveform_data=next_data, waveform_metadata=metadata,
+            outfile_name="ordinary", params=dict(
+                params, local_inversion_workers=1,
+            ), assembly_dict=base, stf_handler=stf,
+        )
+        assert ordinary.read_bytes().startswith(original)
+        _, first, second = load_pickle_stream(ordinary)
+        assert second["rec_n"] == 43
+        assert first["spectral_gamma"] == second["spectral_gamma"] == 0.
+
+    path = tmp_path / "original.pkl"
+    with path.open("wb") as stream:
+        for row in (global_row, local_row):
+            pickle.dump(row, stream)
+    original = path.read_bytes()
+    params["local_restart"] = dict(
+        enabled=True, pickle_path=path, additional_iterations=1,
+    )
+    continued = continue_saved_waveform(
+        paired=paired, observed_waveform_data=data, waveform_metadata=metadata,
+        stf_handler=stf, params=params, base_assembly=base,
+        infile_path=tmp_path / "synthetic.tsv",
+    )
+    assert continued["local_restart"]["exact_runtime_checkpoint"]
+    assert continued["local_iteration_history"][-1]["iteration"] == 2
+    assert continued["misfit"] <= local_row["misfit"]
+    assert path.read_bytes() == original
+    if elastic:
+        assert not np.any(continued["damping_profile"])

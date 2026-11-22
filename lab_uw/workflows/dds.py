@@ -113,6 +113,144 @@ def iter_dds_files(
         yield index, path, traces, segment
 
 
+def optional_search_ppw(params, stage):
+    """Resolve the discretization used by both trials and winner."""
+    default = params.get("points_per_wavelength", 4)
+    if stage == "joint_kinematic":
+        default = params.get("gouge_thickness_points_per_wavelength", default)
+    return params.get(f"{stage}_points_per_wavelength", default)
+
+
+def optional_search_inputs(params, stage):
+    """Resolve axes after inheritance, validation and implicit zero."""
+    inputs = {"points_per_wavelength": optional_search_ppw(params, stage)}
+    if stage == "density_search":
+        from lab_uw.inversion.candidates import validate_material_axis
+
+        requested = np.asarray(
+            params.get("gouge_density_values_g_cm3", [1.9]), dtype=float,
+        ).reshape(-1)
+        inputs["density_g_cm3"] = validate_material_axis(
+            requested, "gouge density", strictly_positive=True,
+        ).tolist()
+        return inputs
+
+    axes = {
+        "velocity_contrast": (
+            ("log_contrasts", "velocity_contrast_log_values", None),
+        ),
+        "gouge_thickness": (
+            ("offsets_mm", "gouge_thickness_offset_mm_values", None),
+        ),
+        "joint_kinematic": (
+            ("log_contrasts", "joint_kinematic_log_values",
+             "velocity_contrast_log_values"),
+            ("offsets_mm", "joint_kinematic_offset_mm_values",
+             "gouge_thickness_offset_mm_values"),
+        ),
+    }
+    for axis, key, inherited in axes[stage]:
+        requested = np.asarray(
+            params.get(key, params.get(inherited, [0.])), dtype=float,
+        ).reshape(-1)
+        if not requested.size or not np.all(np.isfinite(requested)):
+            raise ValueError(f"{key} must be finite and non-empty")
+        inputs[axis] = np.unique(np.append(requested, 0.)).tolist()
+    if stage == "gouge_thickness":
+        inputs["tie_relative_tolerance"] = float(
+            params.get("gouge_thickness_tie_relative_tolerance", 1.0e-6)
+        )
+    return inputs
+
+
+def material_search_contract(params, *, mode=None):
+    """Resolve the physical grid used for the DDS material fit."""
+    from lab_uw.inversion.candidates import validate_material_axis
+
+    mode = mode or params.get("global_material_mode")
+    modes = {
+        "kelvin_voigt_fixed_density",
+        "elastic",
+        "kelvin_voigt_variable_density",
+    }
+    if mode not in modes:
+        raise ValueError("Select an explicit global_material_mode")
+    ppw = int(params.get("impedance_points_per_wavelength", 8))
+    if ppw < 2:
+        raise ValueError("Material search requires at least two PPW")
+    fixed_density = mode == "kelvin_voigt_fixed_density"
+    elastic = mode == "elastic"
+    if fixed_density and params.get("fixed_gouge_density_g_cm3") is None:
+        raise ValueError("Fixed density requires fixed_gouge_density_g_cm3")
+    axes = {
+        "velocity_cm_us": validate_material_axis(
+            params.get("impedance_velocity_values_cm_us",
+                       params["velocity_initial_list"]),
+            "velocity", strictly_positive=True,
+        ).tolist(),
+        "damping_cm2_us": validate_material_axis(
+            [0.] if elastic else params.get(
+                "impedance_damping_values", params["damping_initial_list"],
+            ),
+            "damping", strictly_positive=False,
+        ).tolist(),
+        "density_g_cm3": validate_material_axis(
+            [params["fixed_gouge_density_g_cm3"]] if fixed_density
+            else params["impedance_density_values_g_cm3"],
+            "density", strictly_positive=True,
+        ).tolist(),
+    }
+    fixed = (
+        {"density_g_cm3": axes["density_g_cm3"][0]} if fixed_density
+        else {"damping_cm2_us": 0.} if elastic else {}
+    )
+    stages = {
+        flag: optional_search_inputs(params, stage)
+        for flag, stage in (
+            ("velocity_contrast_search_enabled", "velocity_contrast"),
+            ("gouge_thickness_search_enabled", "gouge_thickness"),
+            ("joint_kinematic_search_enabled", "joint_kinematic"),
+            ("density_search_enabled", "density_search"),
+            ("post_impedance_thickness_search_enabled", "gouge_thickness"),
+        )
+        if params.get(flag)
+    }
+    if stages.keys() - {"post_impedance_thickness_search_enabled"}:
+        stages["homogeneous_seed"] = {
+            "damping_cm2_us": np.asarray(
+                params["damping_initial_list"], dtype=float
+            ).tolist(),
+            "points_per_wavelength": params["points_per_wavelength"],
+        }
+    return {
+        "mode": mode,
+        "active_parameters": [key for key in axes if key not in fixed],
+        "fixed_parameters": fixed,
+        "axes": axes,
+        "global_window_velocity_cm_us": np.asarray(
+            params["velocity_initial_list"]
+        ).tolist(),
+        "numerics": {
+            key: params[key] for key in (
+                "embedding_mode", "boundary_condition", "source_injection",
+                "receiver_quantity", "absorbing", "source_receiver_config",
+                "frequency_cutoff", "frequency_min", "normalize_waveform",
+                "misfit_duration_us", "direct_window_padding_us",
+                "min_velocity2simulate", "max_velocity2simulate",
+                "global_spectral_gamma", "global_objective_taper_fraction",
+                "steel_density_g_cm3", "side1_density_g_cm3",
+                "central_density_g_cm3", "side2_density_g_cm3",
+            ) if key in params
+        },
+        "optional_stages": stages,
+        "elastic_comparison_density_g_cm3": (
+            np.asarray(params["impedance_density_values_g_cm3"]).tolist()
+            if params.get("compare_elastic_material") else None
+        ),
+        "points_per_wavelength": ppw,
+    }
+
+
 def run_dds_forward(
     assembly, observed_waveform, observed_time, stf_handler, misfit_interval,
     params, *, velocity_limits, maximum_damping, points_per_wavelength,

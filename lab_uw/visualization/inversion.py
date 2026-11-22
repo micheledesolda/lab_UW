@@ -274,56 +274,6 @@ class InversionPlotter(PlotStyle):
         fig.tight_layout()
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
-    def plot_l2_norm_vs_velocity(
-        self,
-        velocity: np.ndarray,
-        L2norm: np.ndarray,
-        outfile_path: Optional[str] = None,
-    ) -> None:
-        """
-        Plot the L2 norm vs velocity.
-        """
-        if velocity.ndim != 1 or L2norm.ndim != 1:
-            raise ValueError("velocity and L2norm must be 1D numpy arrays.")
-        if len(velocity) != len(L2norm):
-            raise ValueError("velocity and L2norm must have the same length.")
-
-        fig, ax = plt.subplots(figsize=self.settings['figure_size'])
-
-        # Plot using semantic colors
-        ax.plot(
-            velocity,
-            L2norm,
-            color=self.get_color('synthetic'),
-            linewidth=self.settings['line_width'],
-        )
-
-        ax.set_xlabel(
-            'Velocity (cm/$\\mu$s)',
-            fontsize=self.settings['fontsize_labels'],
-            color=self.get_color('primary'),
-        )
-        ax.set_ylabel(
-            'L2 Norm of Residuals',
-            fontsize=self.settings['fontsize_labels'],
-            color=self.get_color('primary'),
-        )
-        ax.set_title(
-            'L2 Norm vs Velocity',
-            fontsize=self.settings['fontsize_title'],
-            color=self.get_color('primary'),
-        )
-        ax.tick_params(
-            axis='both',
-            which='major',
-            labelsize=self.settings['fontsize_ticks'],
-            colors=self.get_color('shadow'),
-        )
-        ax.grid(alpha=0.3, color=self.get_color('shadow'))
-
-        fig.tight_layout()
-        self.output_path_choice(fig=fig, outfile_path=outfile_path)
-
     def plot_original_vs_updated_stf(
         self,
         t: np.ndarray,
@@ -628,7 +578,7 @@ class InversionPlotter(PlotStyle):
         # Colorbar with semantic styling
         cbar = fig.colorbar(im, ax=ax, pad=0.04)
         cbar.set_label(
-            "Misfit (L2 norm)",
+            r"Misfit ($J_\gamma$)",
             fontsize=self.settings['fontsize_labels'],
             color=self.get_color('primary'),
         )

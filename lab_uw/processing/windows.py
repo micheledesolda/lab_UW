@@ -193,12 +193,8 @@ def initial_gate_window(
     return mask, origin
 
 
-def local_direct_window(
-    observed_time, assembly, stf_handler, params, compute_travel_time
-):
-    """One direct-arrival window definition shared by local inversion
-    and gate.
-    """
+def local_window_settings(stf_handler, params):
+    """Resolve the source and effective duration of the local window."""
     configured = params["local_misfit_duration_us"]
     if configured == "stf":
         stf_time = np.asarray(
@@ -218,6 +214,31 @@ def local_direct_window(
         raise ValueError(
             'local_misfit_duration_us must be "stf" or positive µs'
         )
+    return {
+        "definition": "predicted_direct_arrival",
+        "duration_source": "stf" if configured == "stf" else "configured",
+        "duration_us": duration,
+        "padding_us": float(params["direct_window_padding_us"]),
+    }
+
+
+def local_objective_settings(stf_handler, params):
+    """Settings shared by the local solver and ordinary resume."""
+    return {
+        "spectral_gamma": float(params["local_spectral_gamma"]),
+        "taper_fraction": float(params["local_objective_taper_fraction"]),
+        "window": local_window_settings(stf_handler, params),
+    }
+
+
+def local_direct_window(
+    observed_time, assembly, stf_handler, params, compute_travel_time,
+    *, window=None,
+):
+    """Compute the direct-arrival window for inversion and gate."""
+    if window is None:
+        window = local_window_settings(stf_handler, params)
+    duration = window["duration_us"]
     arrival = compute_travel_time(
         assembly_dict=assembly,
         v_gouge_1=assembly["gouge_velocity_1"],
@@ -228,7 +249,7 @@ def local_direct_window(
         arrival_min_us=arrival,
         arrival_max_us=arrival,
         stf_duration_us=duration,
-        padding_us=params["direct_window_padding_us"],
+        padding_us=window["padding_us"],
     )
     return indices, duration
 

@@ -92,10 +92,11 @@ SECTIONS = {
     },
     "global_search": {
         **_fields(
+            text="global_material_mode",
             boolean="""
-                impedance_material_search_enabled
+                compare_elastic_material
                 post_impedance_thickness_search_enabled
-                elastic_material_search_enabled density_search_enabled
+                density_search_enabled
                 velocity_contrast_search_enabled gouge_thickness_search_enabled
                 joint_kinematic_search_enabled velocity_contrast_plot_all
                 gouge_thickness_plot_all joint_kinematic_plot_all
@@ -106,6 +107,7 @@ SECTIONS = {
                 direct_window_padding_us global_spectral_gamma
                 global_objective_taper_fraction
                 gouge_thickness_tie_relative_tolerance
+                fixed_gouge_density_g_cm3
             """,
             integer="""
                 impedance_points_per_wavelength
@@ -161,10 +163,10 @@ SECTIONS = {
                 local_velocity_step_threshold_fraction
                 local_damping_step_threshold_fraction local_misfit_threshold
             """,
-            text="local_update_strategy",
+            text="local_update_strategy local_material_mode",
         ),
         "local_optimizer": _fields(
-            boolean="enabled invert_density",
+            boolean="enabled",
             integer=(
                 "memory backtracks expansions weak_cycles "
                 "checkpoint_search_history"

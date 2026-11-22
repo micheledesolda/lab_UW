@@ -131,8 +131,7 @@
     "joint_kinematic_search_enabled": false,
     "density_search_enabled": false,
     "gouge_density_values_g_cm3": [1.9],
-    "elastic_material_search_enabled": false,
-    "impedance_material_search_enabled": true,
+    "global_material_mode": "kelvin_voigt_variable_density",
     "impedance_points_per_wavelength": 4,
     "post_impedance_thickness_search_enabled": false,
     "global_spectral_gamma": 0.0,
@@ -140,11 +139,11 @@
   },
   "local_inversion": {
     "run_local_inversion": true,
+    "local_material_mode": "kelvin_voigt_variable_density",
     "n_iterations": 80,
     "local_optimizer": {
       "enabled": true,
       "parameterization": "modulus_viscosity",
-      "invert_density": true,
       "density_bounds_g_cm3": null,
       "memory": 8,
       "initial_fraction": 0.02,

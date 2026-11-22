@@ -527,7 +527,7 @@ def plot_velocity_contrast_search(
     )
     ax_misfit.plot(delta, misfit, marker="o")
     ax_misfit.scatter(delta[best], misfit[best], marker="*", s=140, zorder=3)
-    ax_misfit.set_ylabel("Misfit (L2 norm)")
+    ax_misfit.set_ylabel(r"Misfit ($J_\gamma$)")
     ax_misfit.grid(alpha=0.25)
 
     ax_velocity.plot(delta, c1, marker="o", label="gouge 1")
@@ -572,7 +572,7 @@ def plot_gouge_thickness_search(
     )
     ax_misfit.plot(offsets, misfit, marker="o")
     ax_misfit.scatter(offsets[best], misfit[best], marker="*", s=140, zorder=3)
-    ax_misfit.set_ylabel("Misfit (L2 norm)")
+    ax_misfit.set_ylabel(r"Misfit ($J_\gamma$)")
     ax_misfit.grid(alpha=0.25)
 
     ax_spectral.plot(
@@ -636,7 +636,7 @@ def plot_joint_kinematic_search(
     ax.set_xlabel(r"Velocity log-contrast $\delta_c$")
     ax.set_ylabel(r"Thickness transfer $\Delta h$ [mm]")
     ax.set_title("Joint kinematic search at constant travel time")
-    fig.colorbar(image, ax=ax, label="Misfit (L2 norm)")
+    fig.colorbar(image, ax=ax, label=r"Misfit ($J_\gamma$)")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
@@ -654,7 +654,7 @@ def plot_density_search(
     ax.plot(density, misfit, marker="o", color="tab:blue")
     ax.scatter(density[best], misfit[best], marker="*", s=150, zorder=3)
     ax.set_xlabel(r"Common gouge density [g/cm$^3$]")
-    ax.set_ylabel("Misfit (L2 norm)", color="tab:blue")
+    ax.set_ylabel(r"Misfit ($J_\gamma$)", color="tab:blue")
     ax.tick_params(axis="y", labelcolor="tab:blue")
     ax.grid(alpha=0.25)
     echo_axis = ax.twinx()

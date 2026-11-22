@@ -564,6 +564,10 @@ def resume_sequence(
         raise ValueError(
             "Adaptive resume requires a complete runtime checkpoint."
         )
+    if saved is not global_row and params.get("local_material_mode"):
+        from lab_uw.inversion.parameters import require_checkpoint_policy
+
+        require_checkpoint_policy(stored, params)
     assembly = restore_local_continuation_state(
         simulation, stored
     )

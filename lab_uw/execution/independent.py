@@ -255,6 +255,12 @@ def _run_one(
             seed_kind=seed_kind,
             seed_hash=seed_hash,
         )
+        if params.get("local_material_mode"):
+            from lab_uw.inversion.parameters import require_checkpoint_policy
+
+            require_checkpoint_policy(
+                pending["local_continuation_state"], params,
+            )
         assembly = _restore(
             simulation,
             pending["local_continuation_state"],
@@ -986,6 +992,9 @@ def resume_file(
     global_row, last, anchor, next_position = _read_prefix(
         results_pkl, paired_rows, identity=identity
     )
+    from lab_uw.workflows.continuation import require_global_material
+
+    require_global_material(global_row, params)
     if next_position == len(paired_rows):
         manifest = _load(_directory(results_pkl) / "manifest.pkl")
         _adopt_optimizer(
