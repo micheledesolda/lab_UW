@@ -8,6 +8,22 @@ import numpy as np
 from scipy.signal.windows import tukey
 
 
+def half_open_sample_slice(time, start, stop):
+    """Select samples of a sorted time axis in [start, stop)."""
+    return slice(
+        np.searchsorted(time, start, side="left"),
+        np.searchsorted(time, stop, side="left"),
+    )
+
+
+def contiguous_segments(indices):
+    """Return nonempty contiguous blocks of sorted, unique indices."""
+    unique = np.unique(indices)
+    if unique.size == 0:
+        return []
+    return np.split(unique, np.flatnonzero(np.diff(unique) > 1) + 1)
+
+
 def sample_interval_mask(interval: np.ndarray, num_samples: int) -> np.ndarray:
     """Return a record-length mask from either indices or a boolean
     mask.

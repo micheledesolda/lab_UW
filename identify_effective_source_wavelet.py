@@ -1,10 +1,4 @@
 # identify_effective_source_wavelet.py
-import os
-os.environ["MPLBACKEND"] = "TkAgg"   # or "Qt5Agg" if you installed PyQt5
-
-import matplotlib
-matplotlib.use("TkAgg", force=True)
-
 import sys
 import json
 import numpy as np
@@ -13,7 +7,8 @@ from dataclasses import dataclass
 from scipy.signal import hilbert
 import matplotlib.pyplot as plt
 
-from lab_uw.data_io.paths import ProjectPaths  # noqa: E402
+from lab_uw.data_io.paths import ProjectPaths
+from lab_uw.processing.windows import half_open_sample_slice
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler
 from lab_uw.data_io.schema import UWFrame
 from lab_uw.data_io.writers.hdf5_writer import write_stf_hdf5
@@ -198,9 +193,10 @@ def iterate_direct_arrival_times(
         if candidate_t_end > max_time:
             continue
 
-        idxD_start = np.searchsorted(observed_time, candidate_t_start)
-        idxD_end = np.searchsorted(observed_time, candidate_t_end)
-        direct_data = waveform[idxD_start:idxD_end]
+        direct = half_open_sample_slice(
+            observed_time, candidate_t_start, candidate_t_end,
+        )
+        direct_data = waveform[direct]
 
         if direct_data.size == 0:
             continue
@@ -213,8 +209,8 @@ def iterate_direct_arrival_times(
 
         reflection_info_list = compute_reflections_correlation(
             direct_wave_data=direct_data,
-            idx_Dstart=idxD_start,
-            idx_Dend=idxD_end,
+            idx_Dstart=direct.start,
+            idx_Dend=direct.stop,
             arrivals=arrivals,
             observed_time=observed_time,
             waveform=waveform
@@ -304,19 +300,16 @@ def extract_packet_amplitudes_from_arrivals(
     amp_env = []
 
     for tarr in arrivals:
-        i0 = np.searchsorted(observed_time, tarr)
-        i1 = np.searchsorted(observed_time, tarr + window_span)
-
-        i0 = max(0, i0)
-        i1 = min(observed_time.size, i1)
-
-        if i1 <= i0:
+        packet = half_open_sample_slice(
+            observed_time, tarr, tarr + window_span,
+        )
+        if packet.stop <= packet.start:
             picked_times.append(np.nan)
             amp_signed.append(np.nan)
             amp_env.append(np.nan)
             continue
 
-        iloc = np.argmax(env[i0:i1]) + i0
+        iloc = np.argmax(env[packet]) + packet.start
 
         picked_times.append(observed_time[iloc])
         amp_signed.append(waveform[iloc])
@@ -338,44 +331,52 @@ def extract_packet_amplitudes_from_arrivals(
         order=order,
     )
 
-def fit_geometric_decay(order: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
+
+def _fit_linear_decay(x, y):
+    if x.size < 2:
+        return np.nan, np.nan, None
+    slope, intercept = np.polyfit(x, y, 1)
+    stats = (
+        evaluate_linearized_fit(x, y, slope, intercept)
+        if x.size >= 3 else None
+    )
+    return slope, intercept, stats
+
+
+def fit_geometric_decay(order, amplitudes, eps=1e-12):
     mask = np.isfinite(order) & np.isfinite(amplitudes) & (amplitudes > eps)
     x = np.asarray(order[mask], dtype=float)
     y = np.log(np.asarray(amplitudes[mask], dtype=float))
+    slope, intercept, stats = _fit_linear_decay(x, y)
+    A0, g = np.exp(intercept), np.exp(slope)
+    if stats is not None:
+        stats.update(model="geometric", A0=float(A0), g=float(g))
+    return (A0, g), stats
 
-    if x.size < 2:
-        return np.nan, np.nan
 
-    m, b = np.polyfit(x, y, 1)
-    A0 = np.exp(b)
-    g = np.exp(m)
-    return A0, g
-
-def fit_power_law_decay(distances_cm: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
-    mask = np.isfinite(distances_cm) & np.isfinite(amplitudes) & (distances_cm > 0) & (amplitudes > eps)
+def fit_power_law_decay(distances_cm, amplitudes, eps=1e-12):
+    mask = (np.isfinite(distances_cm) & np.isfinite(amplitudes)
+            & (distances_cm > 0) & (amplitudes > eps))
     x = np.log(np.asarray(distances_cm[mask], dtype=float))
     y = np.log(np.asarray(amplitudes[mask], dtype=float))
+    slope, intercept, stats = _fit_linear_decay(x, y)
+    C, p = np.exp(intercept), -slope
+    if stats is not None:
+        stats.update(model="power_law", C=float(C), p=float(p))
+    return (C, p), stats
 
-    if x.size < 2:
-        return np.nan, np.nan
 
-    m, b = np.polyfit(x, y, 1)
-    C = np.exp(b)
-    p = -m
-    return C, p
-
-def fit_exponential_decay(distances_cm: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
-    mask = np.isfinite(distances_cm) & np.isfinite(amplitudes) & (amplitudes > eps)
+def fit_exponential_decay(distances_cm, amplitudes, eps=1e-12):
+    mask = (np.isfinite(distances_cm) & np.isfinite(amplitudes)
+            & (amplitudes > eps))
     x = np.asarray(distances_cm[mask], dtype=float)
     y = np.log(np.asarray(amplitudes[mask], dtype=float))
+    slope, intercept, stats = _fit_linear_decay(x, y)
+    A0, alpha = np.exp(intercept), -slope
+    if stats is not None:
+        stats.update(model="exponential", A0=float(A0), alpha=float(alpha))
+    return (A0, alpha), stats
 
-    if x.size < 2:
-        return np.nan, np.nan
-
-    m, b = np.polyfit(x, y, 1)
-    A0 = np.exp(b)
-    alpha = -m
-    return A0, alpha
 
 def plot_arrivals_and_picked_amplitudes(
     observed_time: np.ndarray,
@@ -417,15 +418,13 @@ def plot_arrivals_and_picked_amplitudes(
 
 def plot_decay_fits(
     decay_result: ReflectionDecayResult,
+    fitted_parameters,
     outfile_path: Path | None = None,
 ):
     order = decay_result.order
     dist = decay_result.distances_cm
     amp = decay_result.amplitudes_envelope
-
-    A0_geo, g = fit_geometric_decay(order, amp)
-    C_pow, p = fit_power_law_decay(dist, amp)
-    A0_exp, alpha = fit_exponential_decay(dist, amp)
+    (A0_geo, g), (C_pow, p), (A0_exp, alpha) = fitted_parameters
 
     fig, axs = plt.subplots(1, 2, figsize=(14, 5))
 
@@ -609,6 +608,9 @@ def build_reference_calibration_dict(
 
 #################################################################################################
 def main():
+    import matplotlib
+
+    matplotlib.use("TkAgg", force=True)
     base_dir = "/home/michele/Desktop/Dottorato/active_source_implementation"
     machine_name = "on_bench"
     experiment_name = "STF_pfake500_s250_multichannel"
@@ -718,8 +720,10 @@ def main():
         
         # Effective source wavelet: measured direct-arrival packet.  The HDF5
         # writer still uses the historical ``stf`` schema for compatibility.
-        i0 = int(np.searchsorted(observed_time, effective_wavelet_start))
-        i1 = int(np.searchsorted(observed_time, best_t_end))
+        interval = half_open_sample_slice(
+            observed_time, effective_wavelet_start, best_t_end,
+        )
+        i0, i1 = int(interval.start), int(interval.stop)
         effective_wavelet_data = waveform[i0:i1]
         effective_wavelet_time = observed_time[i0:i1]
 
@@ -812,25 +816,29 @@ def main():
         print("envelope amplitudes:", decay_result.amplitudes_envelope)
         print("distances [cm]:", decay_result.distances_cm)
 
-        A0_geo, g = fit_geometric_decay(decay_result.order, decay_result.amplitudes_envelope)
-        C_pow, p = fit_power_law_decay(decay_result.distances_cm, decay_result.amplitudes_envelope)
-        A0_exp, alpha = fit_exponential_decay(decay_result.distances_cm, decay_result.amplitudes_envelope)
-
-        print(f"Geometric fit:   A_n = A0 g^n      -> A0={A0_geo:.6g}, g={g:.6g}")
-        print(f"Power-law fit:   A(L) = C L^(-p)   -> C={C_pow:.6g}, p={p:.6g}")
-        print(f"Exponential fit: A(L) = A0 e^(-aL) -> A0={A0_exp:.6g}, alpha={alpha:.6g}")
-
-        geo_stats = evaluate_geometric_decay_fit(
-            decay_result.order,
-            decay_result.amplitudes_envelope
+        geo, geo_stats = fit_geometric_decay(
+            decay_result.order, decay_result.amplitudes_envelope,
         )
-        pow_stats = evaluate_power_law_decay_fit(
-            decay_result.distances_cm,
-            decay_result.amplitudes_envelope
+        power, pow_stats = fit_power_law_decay(
+            decay_result.distances_cm, decay_result.amplitudes_envelope,
         )
-        exp_stats = evaluate_exponential_decay_fit(
-            decay_result.distances_cm,
-            decay_result.amplitudes_envelope
+        exp, exp_stats = fit_exponential_decay(
+            decay_result.distances_cm, decay_result.amplitudes_envelope,
+        )
+        A0_geo, g = geo
+        C_pow, p = power
+        A0_exp, alpha = exp
+        print(
+            "Geometric fit:   A_n = A0 g^n      -> "
+            f"A0={A0_geo:.6g}, g={g:.6g}"
+        )
+        print(
+            "Power-law fit:   A(L) = C L^(-p)   -> "
+            f"C={C_pow:.6g}, p={p:.6g}"
+        )
+        print(
+            "Exponential fit: A(L) = A0 e^(-aL) -> "
+            f"A0={A0_exp:.6g}, alpha={alpha:.6g}"
         )
 
         for stats in [geo_stats, pow_stats, exp_stats]:
@@ -881,6 +889,7 @@ def main():
         try:
             plot_decay_fits(
                 decay_result=decay_result,
+                fitted_parameters=(geo, power, exp),
                 outfile_path=Path(outdir_decay) / f"{infile_path.stem}_decay_fit.png",
             )
         except Exception as e:
@@ -940,53 +949,6 @@ def evaluate_linearized_fit(x: np.ndarray, y: np.ndarray, m: float, b: float):
         "yhat": yhat,
         "resid": resid,
     }
-
-def evaluate_geometric_decay_fit(order: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
-    mask = np.isfinite(order) & np.isfinite(amplitudes) & (amplitudes > eps)
-    x = np.asarray(order[mask], dtype=float)
-    y = np.log(np.asarray(amplitudes[mask], dtype=float))
-
-    if x.size < 3:
-        return None
-
-    m, b = np.polyfit(x, y, 1)
-    stats = evaluate_linearized_fit(x, y, m, b)
-    stats["model"] = "geometric"
-    stats["A0"] = float(np.exp(b))
-    stats["g"] = float(np.exp(m))
-    return stats
-
-
-def evaluate_power_law_decay_fit(distances_cm: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
-    mask = np.isfinite(distances_cm) & np.isfinite(amplitudes) & (distances_cm > 0) & (amplitudes > eps)
-    x = np.log(np.asarray(distances_cm[mask], dtype=float))
-    y = np.log(np.asarray(amplitudes[mask], dtype=float))
-
-    if x.size < 3:
-        return None
-
-    m, b = np.polyfit(x, y, 1)
-    stats = evaluate_linearized_fit(x, y, m, b)
-    stats["model"] = "power_law"
-    stats["C"] = float(np.exp(b))
-    stats["p"] = float(-m)
-    return stats
-
-
-def evaluate_exponential_decay_fit(distances_cm: np.ndarray, amplitudes: np.ndarray, eps: float = 1e-12):
-    mask = np.isfinite(distances_cm) & np.isfinite(amplitudes) & (amplitudes > eps)
-    x = np.asarray(distances_cm[mask], dtype=float)
-    y = np.log(np.asarray(amplitudes[mask], dtype=float))
-
-    if x.size < 3:
-        return None
-
-    m, b = np.polyfit(x, y, 1)
-    stats = evaluate_linearized_fit(x, y, m, b)
-    stats["model"] = "exponential"
-    stats["A0"] = float(np.exp(b))
-    stats["alpha"] = float(-m)
-    return stats
 
 if __name__ == "__main__":
     main()

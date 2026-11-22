@@ -4,56 +4,33 @@ import os
 import pickle
 import time as tm
 from pathlib import Path
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count, get_context
 from typing import Any, Dict, Tuple
 
-import numpy as np
+if __name__ == "__main__":
+    os.environ["MPLBACKEND"] = "Agg"
+    os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
-from lab_uw.modeling.modeler import UltrasonicModeler
-from lab_uw.visualization.inversion import InversionPlotter
+import numpy as np  # noqa: E402
 
-os.environ["MPLBACKEND"] = "Agg"
-os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
+from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
+from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
+from lab_uw.visualization.inversion import InversionPlotter  # noqa: E402
 
-
-def _set_start_method():
-    import multiprocessing as mp
-    try:
-        mp.set_start_method("spawn", force=True)
-    except RuntimeError:
-        pass
-
-
-_set_start_method()
+from lab_uw.inversion.objective import (  # noqa: E402
+    SpectralIntervalTooShort, compute_log_spectral_amplitude_misfit,
+)
+from lab_uw.processing.windows import (  # noqa: E402
+    contiguous_segments, half_open_sample_slice,
+)
 
 
-# ---------------------------------------------------------------------
-# BASIC HELPERS
-# ---------------------------------------------------------------------
-def fit_trace_scale(
-    observed_waveform: np.ndarray,
-    synthetic_waveform: np.ndarray,
-    misfit_interval,
-    eps: float = 1e-12,
-) -> float:
-    if isinstance(misfit_interval, slice):
-        d = observed_waveform[misfit_interval]
-        s = synthetic_waveform[misfit_interval]
+def _packet_segments(interval, size):
+    if isinstance(interval, slice):
+        indices = np.arange(*interval.indices(size), dtype=int)
     else:
-        idx = np.asarray(misfit_interval, dtype=int)
-        d = observed_waveform[idx]
-        s = synthetic_waveform[idx]
-
-    return float(np.dot(d, s) / (np.dot(s, s) + eps))
-
-
-def split_into_contiguous_segments(idxs: np.ndarray) -> list[np.ndarray]:
-    idxs = np.sort(np.unique(np.asarray(idxs, dtype=int)))
-    if idxs.size == 0:
-        return []
-    gaps = np.where(np.diff(idxs) > 1)[0]
-    return np.split(idxs, gaps + 1)
+        indices = np.asarray(interval, dtype=int)
+    return contiguous_segments(indices)
 
 
 def fit_trace_scale_equal_packet_weight(
@@ -68,12 +45,7 @@ def fit_trace_scale_equal_packet_weight(
     Each contiguous packet window contributes equally after normalization
     by the observed packet energy.
     """
-    if isinstance(misfit_interval, slice):
-        idx = np.arange(*misfit_interval.indices(observed_waveform.size), dtype=int)
-    else:
-        idx = np.asarray(misfit_interval, dtype=int)
-
-    segments = split_into_contiguous_segments(idx)
+    segments = _packet_segments(misfit_interval, observed_waveform.size)
     if skip_first_segment and len(segments) > 1:
         segments = segments[1:]
 
@@ -103,12 +75,7 @@ def compute_packet_balanced_time_misfit(
     Equal-packet-weight L2 misfit.
     Each contiguous packet contributes one normalized residual norm.
     """
-    if isinstance(misfit_interval, slice):
-        idx = np.arange(*misfit_interval.indices(observed_waveform.size), dtype=int)
-    else:
-        idx = np.asarray(misfit_interval, dtype=int)
-
-    segments = split_into_contiguous_segments(idx)
+    segments = _packet_segments(misfit_interval, observed_waveform.size)
     if len(segments) == 0:
         return np.inf
 
@@ -134,20 +101,15 @@ def build_multiwindow_misfit_interval(
     arrivals: list[float],
     direct_arrival_span: float,
 ) -> np.ndarray:
-    idx_all = []
-    for t_start in arrivals:
-        t_end = t_start + direct_arrival_span
-        i0 = np.searchsorted(observed_time, t_start)
-        i1 = np.searchsorted(observed_time, t_end)
-        i0 = max(0, i0)
-        i1 = min(observed_time.size, i1)
-        if i1 > i0:
-            idx_all.append(np.arange(i0, i1, dtype=int))
-
-    if len(idx_all) == 0:
+    packets = []
+    for start in arrivals:
+        packet = half_open_sample_slice(
+            observed_time, start, start + direct_arrival_span,
+        )
+        packets.append(np.arange(packet.start, packet.stop, dtype=int))
+    if not packets:
         return np.array([], dtype=int)
-
-    return np.unique(np.concatenate(idx_all))
+    return np.unique(np.concatenate(packets))
 
 
 def build_reference_misfit_interval_from_calibration(
@@ -290,53 +252,6 @@ def clone_stf_handler_with_waveform(
 # ---------------------------------------------------------------------
 # OPTIONAL: WEAK COMBINED OBJECTIVE FOR GLOBAL CALIBRATION
 # ---------------------------------------------------------------------
-def compute_log_spectral_amplitude_misfit(
-    observed_waveform: np.ndarray,
-    synthetic_waveform: np.ndarray,
-    observed_time: np.ndarray,
-    misfit_interval,
-    *,
-    fmin: float | None = None,
-    fmax: float | None = None,
-    eps: float = 1e-12,
-) -> float:
-    if isinstance(misfit_interval, slice):
-        d = observed_waveform[misfit_interval]
-        s = synthetic_waveform[misfit_interval]
-        t = observed_time[misfit_interval]
-    else:
-        idx = np.asarray(misfit_interval, dtype=int)
-        d = observed_waveform[idx]
-        s = synthetic_waveform[idx]
-        t = observed_time[idx]
-
-    if d.size < 2:
-        return 0.0
-
-    dt = float(np.mean(np.diff(t)))
-    freqs = np.fft.rfftfreq(d.size, d=dt)
-
-    D = np.fft.rfft(d)
-    S = np.fft.rfft(s)
-
-    amp_obs = np.abs(D)
-    amp_syn = np.abs(S)
-
-    band = np.ones_like(freqs, dtype=bool)
-    if fmin is not None:
-        band &= (freqs >= fmin)
-    if fmax is not None:
-        band &= (freqs <= fmax)
-
-    amp_obs = amp_obs[band]
-    amp_syn = amp_syn[band]
-
-    log_obs = np.log(amp_obs + eps)
-    log_syn = np.log(amp_syn + eps)
-
-    return float(np.sum((log_obs - log_syn) ** 2))
-
-
 def compute_reference_objective(
     observed_waveform: np.ndarray,
     synthetic_waveform: np.ndarray,
@@ -375,14 +290,18 @@ def compute_reference_objective(
     )
 
     if beta_spec > 0.0:
-        spec_misfit = compute_log_spectral_amplitude_misfit(
-            observed_waveform=observed_waveform,
-            synthetic_waveform=syn,
-            observed_time=observed_time,
-            misfit_interval=misfit_interval,
-            fmin=spec_fmin,
-            fmax=spec_fmax,
-        )
+        try:
+            spec_misfit = compute_log_spectral_amplitude_misfit(
+                observed_waveform=observed_waveform,
+                synthetic_waveform=syn,
+                observed_time=observed_time,
+                misfit_interval=misfit_interval,
+                fmin=spec_fmin,
+                fmax=spec_fmax,
+            )
+        except SpectralIntervalTooShort:
+            # The packet fit has no spectral term below two samples.
+            spec_misfit = 0.0
     else:
         spec_misfit = 0.0
 
@@ -619,7 +538,7 @@ def process_waveform(
 
     ncpu = min(cpu_count(), params.get("max_workers", cpu_count()))
     nproc = max(1, ncpu)
-    with Pool(processes=nproc) as pool:
+    with get_context("spawn").Pool(processes=nproc) as pool:
         results = pool.map(process_reference_candidate, args_list)
 
     results = sorted(results, key=lambda r: r["total_misfit"])

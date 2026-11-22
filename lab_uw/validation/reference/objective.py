@@ -17,6 +17,8 @@ from typing import Any, Iterable, Optional, Sequence
 
 import numpy as np
 
+from lab_uw.processing.windows import half_open_sample_slice
+
 
 @dataclass(frozen=True)
 class PacketMetric:
@@ -56,11 +58,10 @@ def packet_indices(
     span_us: float,
 ) -> np.ndarray:
     time = np.asarray(time_us, dtype=float).reshape(-1)
-    i0 = int(np.searchsorted(time, float(start_us), side="left"))
-    i1 = int(np.searchsorted(time, float(start_us + span_us), side="left"))
-    i0 = max(0, min(i0, time.size))
-    i1 = max(i0, min(i1, time.size))
-    return np.arange(i0, i1, dtype=int)
+    interval = half_open_sample_slice(
+        time, float(start_us), float(start_us + span_us),
+    )
+    return np.arange(interval.start, interval.stop, dtype=int)
 
 
 def signed_correlation(a: np.ndarray, b: np.ndarray, eps: float = 1e-15) -> float:

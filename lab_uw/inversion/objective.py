@@ -3,7 +3,7 @@
 from typing import Any, Dict, NamedTuple
 
 import numpy as np
-from lab_uw.processing.windows import taper_weights
+from lab_uw.processing.windows import contiguous_segments, taper_weights
 
 
 def _waveform_interval_indices(interval, size: int) -> np.ndarray:
@@ -281,12 +281,6 @@ def _compute_waveform_misfit(
     contiguous block.
     """
 
-    def _split_into_segments(idxs: np.ndarray) -> list[np.ndarray]:
-        """Split an index array into a list of contiguous blocks."""
-        idxs = np.sort(np.unique(idxs))
-        gaps = np.where(np.diff(idxs) > 1)[0]
-        return np.split(idxs, gaps + 1)
-
     if synthetic_waveform.ndim != 1 or observed_waveform.ndim != 1:
         raise ValueError("Waveforms must be 1‑D arrays")
     if synthetic_waveform.size != observed_waveform.size:
@@ -299,7 +293,7 @@ def _compute_waveform_misfit(
 
     if equal_segment_weight:
         values = []
-        for segment in _split_into_segments(idx):
+        for segment in contiguous_segments(idx):
             values.append(
                 relative_waveform_objective(
                     observed_waveform,
@@ -351,6 +345,50 @@ def fit_trace_scale(
     return max(0.0, scale) if nonnegative else scale
 
 
+class SpectralIntervalTooShort(ValueError):
+    """The selected waveform interval has fewer than two samples."""
+
+
+def _band_amplitude_spectra(
+    observed_waveform, synthetic_waveform, observed_time, misfit_interval,
+    fmin, fmax,
+):
+    if isinstance(misfit_interval, slice):
+        d = observed_waveform[misfit_interval]
+        s = synthetic_waveform[misfit_interval]
+        t = observed_time[misfit_interval]
+    else:
+        idx = np.asarray(misfit_interval, dtype=int)
+        d = observed_waveform[idx]
+        s = synthetic_waveform[idx]
+        t = observed_time[idx]
+
+    if d.size < 2:
+        raise SpectralIntervalTooShort(
+            "Misfit interval too short for spectral analysis."
+        )
+
+    dt = float(np.mean(np.diff(t)))
+    freqs = np.fft.rfftfreq(d.size, d=dt)
+
+    D = np.fft.rfft(d)
+    S = np.fft.rfft(s)
+
+    amp_obs = np.abs(D)
+    amp_syn = np.abs(S)
+
+    band = np.ones_like(freqs, dtype=bool)
+    if fmin is not None:
+        band &= freqs >= fmin
+    if fmax is not None:
+        band &= freqs <= fmax
+
+    freqs = freqs[band]
+    amp_obs = amp_obs[band]
+    amp_syn = amp_syn[band]
+    return freqs, amp_obs, amp_syn
+
+
 def fit_spectral_amplitude_scale(
     observed_waveform: np.ndarray,
     synthetic_waveform: np.ndarray,
@@ -376,38 +414,10 @@ def fit_spectral_amplitude_scale(
     amp_syn : ndarray
         Synthetic amplitude spectrum on that band.
     """
-    if isinstance(misfit_interval, slice):
-        d = observed_waveform[misfit_interval]
-        s = synthetic_waveform[misfit_interval]
-        t = observed_time[misfit_interval]
-    else:
-        idx = np.asarray(misfit_interval, dtype=int)
-        d = observed_waveform[idx]
-        s = synthetic_waveform[idx]
-        t = observed_time[idx]
-
-    if d.size < 2:
-        raise ValueError("Misfit interval too short for spectral analysis.")
-
-    dt = float(np.mean(np.diff(t)))
-    freqs = np.fft.rfftfreq(d.size, d=dt)
-
-    D = np.fft.rfft(d)
-    S = np.fft.rfft(s)
-
-    amp_obs = np.abs(D)
-    amp_syn = np.abs(S)
-
-    band = np.ones_like(freqs, dtype=bool)
-    if fmin is not None:
-        band &= freqs >= fmin
-    if fmax is not None:
-        band &= freqs <= fmax
-
-    freqs = freqs[band]
-    amp_obs = amp_obs[band]
-    amp_syn = amp_syn[band]
-
+    freqs, amp_obs, amp_syn = _band_amplitude_spectra(
+        observed_waveform, synthetic_waveform, observed_time,
+        misfit_interval, fmin, fmax,
+    )
     scale = np.dot(amp_obs, amp_syn) / (np.dot(amp_syn, amp_syn) + eps)
 
     return scale, freqs, amp_obs, amp_syn
@@ -445,37 +455,10 @@ def compute_log_spectral_amplitude_misfit(
             eps=eps,
         )
     else:
-        if isinstance(misfit_interval, slice):
-            d = observed_waveform[misfit_interval]
-            s = synthetic_waveform[misfit_interval]
-            t = observed_time[misfit_interval]
-        else:
-            idx = np.asarray(misfit_interval, dtype=int)
-            d = observed_waveform[idx]
-            s = synthetic_waveform[idx]
-            t = observed_time[idx]
-
-        if d.size < 2:
-            raise ValueError(
-                "Misfit interval too short for spectral analysis.")
-
-        dt = float(np.mean(np.diff(t)))
-        freqs = np.fft.rfftfreq(d.size, d=dt)
-
-        D = np.fft.rfft(d)
-        S = np.fft.rfft(s)
-
-        amp_obs = np.abs(D)
-        amp_syn = np.abs(S)
-
-        band = np.ones_like(freqs, dtype=bool)
-        if fmin is not None:
-            band &= freqs >= fmin
-        if fmax is not None:
-            band &= freqs <= fmax
-
-        amp_obs = amp_obs[band]
-        amp_syn = amp_syn[band]
+        _, amp_obs, amp_syn = _band_amplitude_spectra(
+            observed_waveform, synthetic_waveform, observed_time,
+            misfit_interval, fmin, fmax,
+        )
         scale = 1.0
 
     log_obs = np.log(amp_obs + eps)

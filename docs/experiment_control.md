@@ -109,6 +109,19 @@ guadagno stimato sull’arrivo diretto in acciaio. Nei percorsi DDS ordinari
 il sintetico mantiene scala 1. Le risposte di sorgente e ricevitore sono
 identificabili qui come risposta effettiva complessiva.
 
+### Ingressi di calibrazione
+
+| Ingresso | Dati richiesti | Prodotti e uso nel DDS | Scelte dell’utente |
+| --- | --- | --- | --- |
+| `identify_effective_source_wavelet.py` | Tracce B-scan del riferimento e metadati del blocco | Wavelet efficace in `stf.h5`, finestre e misure dei pacchetti in `*_reference_calibration.json`, figure. L’HDF5 può alimentare il percorso STF ordinario del DDS. | Esperimento, polarizzazione, filtro e impostazioni dei pacchetti nello script. Finestra iniziale del diretto con picking. |
+| `source_receiver_simulation_parameters_patched_v3.py` | B-scan, metadati del blocco, STF HDF5 e JSON dei pacchetti | Fit bilanciato tra pacchetti, risultati pickle e figure. L’HDF5 opzionale contiene la STF del candidato vincente. Il fattore d’ampiezza stimato nel dominio del tempo è registrato separatamente nei risultati. L’HDF5 può essere scelto come STF ordinaria. | Esperimento, STF, filtro, spazio di ricerca, pesi dell’obiettivo e salvataggi nello script. |
+| `poetry run python -m lab_uw.validation.reference` | Traccia in acciaio, wavelet, JSON dei pacchetti e geometria del riferimento | Fit della scala sul diretto e verifica sulle riflessioni. Con `--source-duration-us` esporta il prodotto `*.source.npz` per `calibrated_source_path` del DDS. | Ingressi, polarizzazione, filtro, geometria e durata della sorgente tramite CLI. |
+| `run_local_stf_inversion` e `run_local_source_receiver_inversion` in `inversion/instrument_response.py` | Modello inizializzato, traccia osservata e finestra per il confronto | Calibrazione iterativa della forma della STF oppure dei pesi spaziali. Aggiornano il modello in memoria. | Iterazioni, vincoli e diagnostica tramite argomenti dell’API. |
+
+Per scegliere un prodotto HDF5 come STF ordinaria, imposta `stf_h5_path`
+e lo `stf_name` del profilo. Il percorso `calibrated_source_path` usa
+il prodotto NPZ con guadagno incorporato e identità verificabile.
+
 La scansione seleziona `record_numbers` (`null` usa il primo record valido),
 propaga una volta per tripla velocità–damping–densità e valuta ogni
 `gain_values` sulla risposta unitaria scalata. Il minimo è diagnostico e
