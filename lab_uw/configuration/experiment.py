@@ -12,7 +12,6 @@ from uuid import uuid4
 import numpy as np
 
 from lab_uw.directory_manager import DirectoryManager
-from lab_uw.orchestration_selection import validate_polarization
 
 from ._schema import (
     EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, SECTIONS, _fields,
@@ -55,6 +54,30 @@ def _number(value):
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_profile_grids(wave_type, result):
+    if wave_type not in ("_s", "_p"):
+        raise ValueError("wave_type deve essere '_s' oppure '_p'.")
+    for key in ("velocity_values_cm_us", "impedance_velocity_values_cm_us"):
+        values = np.asarray(result[key], dtype=float)
+        if (
+            values.ndim != 1
+            or not len(values)
+            or not np.all(np.isfinite(values))
+            or np.any(values <= 0)
+        ):
+            raise ValueError(f"Griglia {key} non valida per {wave_type}.")
+    for key in ("damping_values_cm2_us", "impedance_damping_values_cm2_us"):
+        values = np.asarray(result[key], dtype=float)
+        if (
+            values.ndim != 1
+            or not len(values)
+            or not np.all(np.isfinite(values))
+            or np.any(values < 0)
+        ):
+            raise ValueError(f"Griglia {key} non valida per {wave_type}.")
+    return result
 
 
 def _grid(value, field):
@@ -160,7 +183,7 @@ def _validate_runtime(params, wave_type):
         BoundaryCondition, ReceiverQuantity, SourceInjection,
     )
     from lab_uw.inversion.parameters import settings as validate_material
-    from lab_uw.orchestration_restart import DEFAULT_ADDITIONAL_ITERATIONS
+    from lab_uw.data_io.adaptive_results import DEFAULT_ADDITIONAL_ITERATIONS
     from lab_uw.modeling.operators import (
         SpatialBoundaryMode, SpatialNormalization,
     )
@@ -376,7 +399,7 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
         for bound in ("minimum_velocity_cm_us", "maximum_velocity_cm_us"):
             if profile[bound] is not None and profile[bound] <= 0:
                 raise ValueError(f"profiles.{key}.{bound} must be positive")
-        settings[key] = validate_polarization(key, {key: profile})
+        settings[key] = _validate_profile_grids(key, profile)
     polarization = settings[wave_type]
 
     paths = DirectoryManager(experiment.get("base_directory")).paths

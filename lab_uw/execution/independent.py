@@ -17,6 +17,7 @@ import numpy as np
 from . import selection
 from lab_uw.data_io.adaptive_results import (
     build_checkpoint_row, write_plan_diagnostics, write_checkpoint,
+    merge_iteration_history,
 )
 from lab_uw.inversion.kinematics import (
     ensure_reference,
@@ -26,10 +27,6 @@ from lab_uw.inversion.parameters import (
     settings as optimizer_settings,
     policy_digest,
     policy_changes,
-)
-from lab_uw.orchestration_restart import (
-    enrich_local_checkpoint,
-    merge_iteration_history,
 )
 
 SCHEMA = 1
@@ -746,17 +743,26 @@ def _execute(
                 " safely infer the original seed."
             )
         ensure_reference(simulation)
-        signal, noise = selection._masks(
-            simulation,
-            s,
-            stf_handler=stf_handler,
-            params=params,
-            compute_travel_time=functions["compute_dds_travel_time"],
-        )
+        frozen = params.get("_adaptive_preselection")
+        if (
+            frozen is not None and s["signal_window_us"] is None
+            and s["signal_window_source"] == "local"
+        ):
+            # The data-only gate used the anchor geometry before
+            # fitting.
+            # Keep those masks when consuming its frozen decisions.
+            signal, noise = frozen["signal_mask"], frozen["noise_mask"]
+        else:
+            signal, noise = selection._masks(
+                simulation,
+                s,
+                stf_handler=stf_handler,
+                params=params,
+                compute_travel_time=functions["compute_dds_travel_time"],
+            )
         global_seed = functions["_capture_local_continuation_state"](
             assembly, simulation
         )
-        global_seed = enrich_local_checkpoint(global_seed, simulation)
         ii = np.concatenate(
             [global_seed["idx_dict"][name] for name in REGIONS]
         )

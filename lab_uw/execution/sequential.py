@@ -12,12 +12,10 @@ import io
 
 import numpy as np
 
-from lab_uw.orchestration_restart import (
-    _restore_runtime,
-    merge_iteration_history,
-)
 from lab_uw.data_io.adaptive_results import (
     build_checkpoint_row, record_gate, write_checkpoint,
+    restore_checkpoint_runtime,
+    merge_iteration_history,
 )
 from lab_uw.inversion.objective import relative_waveform_objective
 from .selection import (
@@ -586,7 +584,7 @@ def resume_sequence(
     observed = np.asarray(
         observed_waveform_data[int(paired_rows[saved_position].uw_idx)]
     )
-    _restore_runtime(
+    restore_checkpoint_runtime(
         simulation,
         stored,
         observed,

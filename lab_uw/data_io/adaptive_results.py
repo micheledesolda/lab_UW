@@ -1,5 +1,4 @@
-"""Recorded reference/current-wave comparison used by the adaptive gate.
-"""
+"""Persist DDS continuation state and adaptive gate products."""
 
 from __future__ import annotations
 import csv
@@ -9,10 +8,12 @@ import pickle
 import tempfile
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, Dict, TYPE_CHECKING
 import numpy as np
-from lab_uw.inversion.kinematics import result_fields
-from lab_uw.orchestration_restart import enrich_local_checkpoint
-from lab_uw.visualization.data import plot_adaptive_gate
+if TYPE_CHECKING:
+    from lab_uw.modeling.modeler import UltrasonicModeler
+
+DEFAULT_ADDITIONAL_ITERATIONS = 200
 
 GATE_CSV_COLUMNS = [
     "reference_rec_n",
@@ -103,6 +104,8 @@ def record_gate(
         return d
     stem = _gate_stem(prefix, d)
     (output / f"{stem}.json").write_text(json.dumps(d, indent=2) + "\n")
+    from lab_uw.visualization.data import plot_adaptive_gate
+
     plot_adaptive_gate(
         time, a, b, signal_mask, noise_mask, d, output / f"{stem}.png"
     )
@@ -181,12 +184,256 @@ def write_checkpoint(path, row):
 
 def build_checkpoint_row(build_row, assembly, simulation, result):
     row = build_row(int(assembly["rec_n"]), assembly, simulation, result)
-    row["local_continuation_state"] = enrich_local_checkpoint(
-        row["local_continuation_state"], simulation
-    )
-    row.update(result_fields(simulation))
     row["adaptive_initial_consistency"] = deepcopy(
         getattr(simulation, "adaptive_initial_consistency", None)
     )
     row["local_anchor_stride"] = row["local_records_per_worker"] = 1
     return row
+
+
+def load_pickle_stream(
+    pkl_path: Path,
+    *,
+    repair_incomplete_tail: bool = False,
+) -> list[dict]:
+    """Load an append-only pickle stream.
+
+    A process interruption can leave only the final pickle object
+    truncated.
+    When ``repair_incomplete_tail`` is true, that incomplete tail is
+    removed
+    while every previously completed object is preserved.
+    """
+
+    pkl_path = Path(pkl_path)
+    if not pkl_path.exists():
+        return []
+
+    rows = []
+    file_size = pkl_path.stat().st_size
+    last_complete_offset = 0
+    damaged_offset = None
+    damaged_error = None
+
+    with open(pkl_path, "rb") as stream:
+        while stream.tell() < file_size:
+            object_offset = stream.tell()
+            try:
+                row = pickle.load(stream)
+            except (EOFError, pickle.UnpicklingError) as error:
+                damaged_offset = object_offset
+                damaged_error = error
+                break
+            if not isinstance(row, dict):
+                raise TypeError(
+                    f"pickle row at byte {object_offset} is not a dictionary"
+                )
+            rows.append(row)
+            last_complete_offset = stream.tell()
+
+    if damaged_offset is not None:
+        if not repair_incomplete_tail:
+            raise RuntimeError(
+                f"incomplete pickle object at byte {damaged_offset} in "
+                f"{pkl_path}: {damaged_error}"
+            ) from damaged_error
+        with open(pkl_path, "rb+") as stream:
+            stream.truncate(last_complete_offset)
+        print(
+            "resume: removed incomplete pickle tail at byte "
+            f"{damaged_offset}; preserved {len(rows)} complete rows",
+            flush=True,
+        )
+
+    return rows
+
+
+def enrich_local_checkpoint(state, simulation):
+    """Add O(nx+nt) runtime data; the existing continuation fields are
+    unchanged.
+    """
+    runtime = {
+        "schema": 1,
+        "grid": deepcopy(vars(simulation.grid_handler)),
+        "simulation_time": deepcopy(vars(simulation.sim_time_handler)),
+        "source_time_function": simulation.source_handler.time_function.copy(),
+        "simulation": {},
+    }
+    for name in (
+        "observed_time",
+        "observed_waveform",
+        "misfit_interval",
+        "normalization_interval",
+        "embedding_mode",
+        "boundary_condition",
+        "boundary_impedance",
+        "source_injection",
+        "receiver_quantity",
+        "frequency_cutoff",
+        "absorbing",
+        "maximum_damping",
+        "source_amplitude",
+        "source_receiver_config",
+        "geometry_type",
+        "wave_type",
+        "sample_dimensions",
+        "orchestration_optimizer_limits",
+    ):
+        if hasattr(simulation, name):
+            runtime["simulation"][name] = deepcopy(getattr(simulation, name))
+    state["restart_runtime"] = runtime
+    return state
+
+
+def merge_iteration_history(previous, current):
+    old = deepcopy(previous)
+    new = deepcopy(current)
+    offset = max((int(row["iteration"]) for row in old), default=0)
+    if not old:
+        return new, offset
+    for row in new:
+        if int(row["iteration"]) == 0:
+            continue
+        row["iteration"] = offset + int(row["iteration"])
+        old.append(row)
+    return old, offset
+
+
+def restore_checkpoint_runtime(simulation, state, observed, observed_time):
+    runtime = state.get("restart_runtime")
+    if runtime is None:
+        return False
+    saved = runtime["simulation"]
+    if not np.array_equal(
+        observed_time, saved["observed_time"]
+    ) or not np.array_equal(observed, saved["observed_waveform"]):
+        raise ValueError(
+            "Dato o preprocessing diversi da quelli del checkpoint: non "
+            "è la stessa inversione."
+        )
+    for name, value in runtime["grid"].items():
+        setattr(simulation.grid_handler, name, deepcopy(value))
+    for name, value in runtime["simulation_time"].items():
+        setattr(simulation.sim_time_handler, name, deepcopy(value))
+    for name, value in saved.items():
+        setattr(simulation, name, deepcopy(value))
+    simulation.source_handler.time_function = runtime[
+        "source_time_function"
+    ].copy()
+    return True
+
+
+def capture_local_continuation_state(
+    assembly_dict: Dict[str, Any],
+    simulation: UltrasonicModeler,
+) -> Dict[str, Any]:
+    """Return the compact state required to continue a local inversion
+    lane.
+
+    The complete ``UltrasonicModeler`` is intentionally not sent through
+    a
+    multiprocessing queue: it may retain large transient allocations.
+    The
+    next process starts from the common seed and receives only the
+    accepted
+    material/grid state and the scalar inversion metadata.
+    """
+
+    simulation_attributes = {}
+    for attribute_name in (
+        "synthetic_waveform",
+        "model_reuse_diagnostics",
+        "trace_scale",
+        "reference_trace_scale",
+        "source_calibration",
+        "misfit",
+        "average_gouge_velocity",
+        "average_gouge_damping",
+        "objective_components",
+        "local_update_strategy",
+        "local_inversion_history",
+        "amplitude_scale_mode",
+        "local_density_inverted",
+        "local_density_bounds_g_cm3",
+        "spectral_gamma",
+        "objective_taper_fraction",
+        'kinematic_velocity_m_s',
+        'kinematic_arrival_us',
+        'kinematic_diagnostics',
+        '_kinematic_reference',
+        '_kinematic_cache',
+    ):
+        if hasattr(simulation, attribute_name):
+            simulation_attributes[attribute_name] = deepcopy(
+                getattr(simulation, attribute_name)
+            )
+
+    velocity_handler = simulation.velocity_model_handler
+    return enrich_local_checkpoint(
+        {
+            "assembly_dict": deepcopy(assembly_dict),
+            "grid_spatial_axis": simulation.grid_handler.spatial_axis.copy(),
+            "grid_total_grid_points": int(
+                simulation.grid_handler.total_grid_points
+            ),
+            "velocity_array": velocity_handler.velocity_array.copy(),
+            "damping_array": velocity_handler.damping_array.copy(),
+            "density_array": velocity_handler.density_array.copy(),
+            "velocity_x": velocity_handler.x.copy(),
+            "idx_dict": deepcopy(velocity_handler.idx_dict),
+            "source_spatial_function": (
+                simulation.source_handler.spatial_function.copy()
+            ),
+            "receiver_spatial_function": (
+                simulation.receiver_handler.spatial_function.copy()
+            ),
+            "simulation_attributes": simulation_attributes,
+        },
+        simulation,
+    )
+
+
+def restore_local_continuation_state(
+    simulation: UltrasonicModeler,
+    continuation_state: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Restore a compact lane checkpoint into a fresh worker-local
+    model.
+    """
+
+    from lab_uw.data_io.calibrated_source import require_checkpoint_source
+
+    require_checkpoint_source(simulation, continuation_state)
+
+    simulation.grid_handler.spatial_axis = continuation_state[
+        "grid_spatial_axis"
+    ].copy()
+    simulation.grid_handler.total_grid_points = int(
+        continuation_state["grid_total_grid_points"]
+    )
+
+    velocity_handler = simulation.velocity_model_handler
+    velocity_handler.velocity_array = continuation_state[
+        "velocity_array"
+    ].copy()
+    velocity_handler.damping_array = continuation_state["damping_array"].copy()
+    velocity_handler.density_array = continuation_state["density_array"].copy()
+    velocity_handler.x = continuation_state["velocity_x"].copy()
+    velocity_handler.idx_dict = deepcopy(continuation_state["idx_dict"])
+
+    simulation.source_handler.spatial_function = continuation_state[
+        "source_spatial_function"
+    ].copy()
+    simulation.receiver_handler.spatial_function = continuation_state[
+        "receiver_spatial_function"
+    ].copy()
+    simulation.wavefield_forward = None
+
+    for attribute_name, value in continuation_state[
+        "simulation_attributes"
+    ].items():
+        setattr(simulation, attribute_name, deepcopy(value))
+
+    assembly_dict = deepcopy(continuation_state["assembly_dict"])
+    simulation.assembly_dict = assembly_dict
+    return assembly_dict

@@ -4,9 +4,12 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
+from typing import Any, Dict
 
 import numpy as np
+import pandas as pd
 
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (
@@ -680,3 +683,247 @@ def annotate_global(
         )
         row["adaptive_resume_identity"] = identity
         return resume_fingerprint(identity)
+
+
+def build_time_paired_waveform_mech_table(
+    observed_waveform_data: np.ndarray,
+    waveform_metadata: Dict[str, Any],
+    mechanical_dataframe: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Pair UW waveforms to mechanical samples using time in seconds.
+
+    Assumptions:
+      - waveform_metadata["time_ax_acquisition"] is in seconds
+      - mechanical_dataframe["time_s"] is in seconds
+
+    The UW axis is treated as relative to the UW file start; we shift it
+    by the first
+    mechanical time (start of synced slice) to get absolute seconds.
+    """
+
+    n_uw = len(observed_waveform_data)
+
+    if "time_s" not in mechanical_dataframe.columns:
+        raise ValueError(
+            "mechanical_dataframe must contain a 'time_s' column in seconds."
+        )
+
+    mech_df = (
+        mechanical_dataframe.sort_values("time_s")
+        .reset_index()
+        .rename(columns={"index": "Index"})
+        .reset_index(drop=True)
+    )
+
+    t_uw_rel_s = waveform_metadata.get("time_ax_acquisition", None)
+    if t_uw_rel_s is None:
+        # Fallback: distribute across mech window
+        mech_time = mech_df["time_s"].to_numpy()
+        if mech_time.size < 2:
+            raise ValueError(
+                "Mechanical dataframe has insufficient time_s samples "
+                "for pairing."
+            )
+        t_uw_abs_s = np.linspace(mech_time[0], mech_time[-1], n_uw)
+    else:
+        t_uw_rel_s = np.asarray(t_uw_rel_s, dtype=float)
+        if t_uw_rel_s.size != n_uw:
+            raise ValueError(
+                "time_ax_acquisition length "
+                f"({t_uw_rel_s.size}) != number of waveforms ({n_uw})."
+            )
+        t0_mech_s = float(mech_df["time_s"].iloc[0])
+        t_uw_abs_s = t_uw_rel_s + t0_mech_s
+
+    uw_df = (
+        pd.DataFrame(
+            {"uw_time_s": t_uw_abs_s, "uw_idx": np.arange(n_uw, dtype=int)}
+        )
+        .sort_values("uw_time_s")
+        .reset_index(drop=True)
+    )
+
+    # Tolerance: half the mechanical sampling interval (this is the
+    # right scale)
+    mech_time = mech_df["time_s"].to_numpy()
+    if mech_time.size > 2:
+        mech_dt = float(np.median(np.diff(mech_time)))
+        tol_s = 0.5 * mech_dt if np.isfinite(mech_dt) and mech_dt > 0 else None
+    else:
+        tol_s = None
+
+    paired = pd.merge_asof(
+        uw_df,
+        mech_df,
+        left_on="uw_time_s",
+        right_on="time_s",
+        direction="nearest",
+        tolerance=tol_s,  # optional; can remove if you prefer never skipping
+    )
+
+    paired["match_error_s"] = np.abs(paired["uw_time_s"] - paired["time_s"])
+    return paired
+
+
+def preprocessing_waveform_count(params):
+    """With selection, sample only after matching the original
+    acquisition times.
+    """
+    if params.get("local_restart", {}).get("enabled", False):
+        return None
+    if params.get("mechanical_selection", {}).get("enabled", False):
+        return None
+    return params.get("num_waveform2process")
+
+
+def _interval(value):
+    if len(value) != 2:
+        raise ValueError(
+            "L'intervallo meccanico deve contenere inizio e fine, in secondi."
+        )
+    start, end = map(float, value)
+    if not np.isfinite(start) or not np.isfinite(end) or start >= end:
+        raise ValueError(
+            "L'intervallo deve avere tempi finiti e inizio < fine."
+        )
+    return start, end
+
+
+def _write_json(path, payload):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+
+
+def _paired_interval_mask(paired, start, end):
+    return paired["uw_time_s"].between(start, end) & paired["time_s"].notna()
+
+
+def resolve_mechanical_interval(mechanical, paired, settings, chooser=None):
+    """Resolve once per execution and persist absolute mechanical
+    seconds for P and S.
+    """
+    if "_resolved_interval_s" in settings:
+        return _interval(settings["_resolved_interval_s"])
+    path = Path(settings["selection_file"])
+    identity = settings["experiment_key"]
+    explicit = settings.get("time_interval_s")
+    if explicit is not None:
+        interval = _interval(explicit)
+    elif path.exists() and not settings.get("reselect", False):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            payload.get("schema") != 1
+            or payload.get("experiment_key") != identity
+        ):
+            raise ValueError(
+                "Selezione salvata incompatibile con questo esperimento: "
+                f"{path}"
+            )
+        interval = _interval(payload["time_interval_s"])
+    else:
+        if chooser is None:
+            from lab_uw.visualization.interactive import (
+                choose_interval_graphically,
+            )
+
+            selected = choose_interval_graphically(
+                mechanical,
+                paired,
+                parse_interval=_interval,
+                paired_mask=_paired_interval_mask,
+            )
+        else:
+            selected = chooser(mechanical, paired)
+        interval = _interval(selected)
+    _write_json(
+        path,
+        {
+            "schema": 1,
+            "experiment_key": identity,
+            "time_interval_s": list(interval),
+            "time_units": "s",
+            "bounds": "inclusive",
+        },
+    )
+    settings["_resolved_interval_s"] = list(interval)
+    return interval
+
+
+def select_mechanical_records(
+    paired, mechanical, params, infile_path, chooser=None
+):
+    """Filter already paired rows; keep original uw_idx, mechanical
+    Index and times.
+    """
+    settings = params.get("mechanical_selection", {})
+    if not settings.get("enabled", False):
+        return paired
+    start, end = resolve_mechanical_interval(
+        mechanical, paired, settings, chooser=chooser
+    )
+    valid = _paired_interval_mask(paired, start, end)
+    if "Index" in paired:
+        valid &= paired["Index"].notna()
+    selected = paired.loc[valid].copy()
+    count = params.get("num_waveform2process")
+    if count is not None:
+        if isinstance(count, bool) or int(count) != count or int(count) < 1:
+            raise ValueError(
+                "num_waveform2process deve essere None oppure un intero "
+                "positivo."
+            )
+        if len(selected) > int(count):
+            positions = np.linspace(
+                0, len(selected) - 1, int(count), dtype=int
+            )
+            selected = selected.iloc[positions].copy()
+    print(
+        f"Intervallo meccanico [{start:g}, {end:g}] s: "
+        f"{int(valid.sum())} onde disponibili, {len(selected)} selezionate "
+        f"in {Path(infile_path).name}.",
+        flush=True,
+    )
+    if selected.empty:
+        return selected
+    # Never renumber the source records: continuation/resume relies on
+    # them.
+    selected = selected.reset_index(drop=True)
+    values = selected[["uw_idx", "uw_time_s", "Index"]].to_numpy(dtype=float)
+    digest = hashlib.sha256(
+        np.ascontiguousarray(values, dtype="<f8").tobytes()
+    ).hexdigest()
+    stem = Path(infile_path).name.split(".")[0]
+    output = Path(params["outdir_path_l2norm"]) / stem
+    manifest = output.with_suffix(".mechanical_selection.json")
+    signature = {
+        "schema": 1,
+        "experiment_key": settings["experiment_key"],
+        "input_name": Path(infile_path).name,
+        "time_interval_s": [start, end],
+        "selected_records_sha256": digest,
+        "number_of_selected_waveforms": len(selected),
+    }
+    results = output.with_suffix(".pkl")
+    if (
+        params.get("resume_from_pickle", False)
+        and results.exists()
+        and results.stat().st_size
+    ):
+        if (
+            not manifest.exists()
+            or json.loads(manifest.read_text(encoding="utf-8")) != signature
+        ):
+            raise ValueError(
+                "Il pickle esistente usa una selezione diversa o non "
+                "documentata. "
+                "Per questa selezione usa una nuova cartella di output."
+            )
+    _write_json(manifest, signature)
+    return selected

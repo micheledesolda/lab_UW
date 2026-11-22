@@ -50,13 +50,15 @@ from lab_uw.visualization.material_maps import (  # noqa: E402
 )
 from lab_uw.utils import evaluate_snr
 
-from lab_uw.orchestration_selection import (
-    preprocessing_waveform_count, select_mechanical_records,
+from lab_uw.data_io.adaptive_results import (  # noqa: E402
+    capture_local_continuation_state, load_pickle_stream,
+    restore_local_continuation_state,
+)
+from lab_uw.execution.selection import (  # noqa: E402
+    build_time_paired_waveform_mech_table, preprocessing_waveform_count,
+    select_mechanical_records,
 )
 
-from lab_uw.orchestration_restart import (
-    continue_saved_waveform, enrich_local_checkpoint, restart_requested,
-)
 
 def resolve_worker_count(
     params: Dict[str, Any],
@@ -160,59 +162,6 @@ def extract_gouge_profiles(sim) -> Dict[str, Any]:
         "gouge_2": _layer_payload("gouge_2", "gouge_thickness_2"),
     }
 
-def load_pickle_stream(
-    pkl_path: Path,
-    *,
-    repair_incomplete_tail: bool = False,
-) -> list[dict]:
-    """Load an append-only pickle stream.
-
-    A process interruption can leave only the final pickle object truncated.
-    When ``repair_incomplete_tail`` is true, that incomplete tail is removed
-    while every previously completed object is preserved.
-    """
-
-    pkl_path = Path(pkl_path)
-    if not pkl_path.exists():
-        return []
-
-    rows = []
-    file_size = pkl_path.stat().st_size
-    last_complete_offset = 0
-    damaged_offset = None
-    damaged_error = None
-
-    with open(pkl_path, "rb") as stream:
-        while stream.tell() < file_size:
-            object_offset = stream.tell()
-            try:
-                row = pickle.load(stream)
-            except (EOFError, pickle.UnpicklingError) as error:
-                damaged_offset = object_offset
-                damaged_error = error
-                break
-            if not isinstance(row, dict):
-                raise TypeError(
-                    f"pickle row at byte {object_offset} is not a dictionary"
-                )
-            rows.append(row)
-            last_complete_offset = stream.tell()
-
-    if damaged_offset is not None:
-        if not repair_incomplete_tail:
-            raise RuntimeError(
-                f"incomplete pickle object at byte {damaged_offset} in "
-                f"{pkl_path}: {damaged_error}"
-            ) from damaged_error
-        with open(pkl_path, "rb+") as stream:
-            stream.truncate(last_complete_offset)
-        print(
-            "resume: removed incomplete pickle tail at byte "
-            f"{damaged_offset}; preserved {len(rows)} complete rows",
-            flush=True,
-        )
-
-    return rows
 
 def _safe_float(x, default=np.nan) -> float:
     try:
@@ -496,87 +445,6 @@ def plot_profile_evolution_from_pickle(
         fig.savefig(out_damp_png, dpi=200)
         plt.close(fig)
 
-def build_time_paired_waveform_mech_table(
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    mechanical_dataframe: pd.DataFrame,
-) -> pd.DataFrame:
-    """
-    Pair UW waveforms to mechanical samples using time in seconds.
-
-    Assumptions:
-      - waveform_metadata["time_ax_acquisition"] is in seconds
-      - mechanical_dataframe["time_s"] is in seconds
-
-    The UW axis is treated as relative to the UW file start; we shift it by the first
-    mechanical time (start of synced slice) to get absolute seconds.
-    """
-
-    n_uw = len(observed_waveform_data)
-
-    if "time_s" not in mechanical_dataframe.columns:
-        raise ValueError("mechanical_dataframe must contain a 'time_s' column in seconds.")
-
-    mech_df = (
-        mechanical_dataframe.sort_values("time_s")
-        .reset_index()
-        .rename(columns={"index": "Index"})
-        .reset_index(drop=True)
-    )
-
-    t_uw_rel_s = waveform_metadata.get("time_ax_acquisition", None)
-    if t_uw_rel_s is None:
-        # Fallback: distribute across mech window
-        mech_time = mech_df["time_s"].to_numpy()
-        if mech_time.size < 2:
-            raise ValueError("Mechanical dataframe has insufficient time_s samples for pairing.")
-        t_uw_abs_s = np.linspace(mech_time[0], mech_time[-1], n_uw)
-    else:
-        t_uw_rel_s = np.asarray(t_uw_rel_s, dtype=float)
-        if t_uw_rel_s.size != n_uw:
-            raise ValueError(
-                f"time_ax_acquisition length ({t_uw_rel_s.size}) != number of waveforms ({n_uw})."
-            )
-        t0_mech_s = float(mech_df["time_s"].iloc[0])
-        t_uw_abs_s = t_uw_rel_s + t0_mech_s
-
-    uw_df = (
-        pd.DataFrame({"uw_time_s": t_uw_abs_s, "uw_idx": np.arange(n_uw, dtype=int)})
-        .sort_values("uw_time_s")
-        .reset_index(drop=True)
-    )
-
-    # Tolerance: half the mechanical sampling interval (this is the right scale)
-    mech_time = mech_df["time_s"].to_numpy()
-    if mech_time.size > 2:
-        mech_dt = float(np.median(np.diff(mech_time)))
-        tol_s = 0.5 * mech_dt if np.isfinite(mech_dt) and mech_dt > 0 else None
-    else:
-        tol_s = None
-
-    paired = pd.merge_asof(
-        uw_df,
-        mech_df,
-        left_on="uw_time_s",
-        right_on="time_s",
-        direction="nearest",
-        tolerance=tol_s,   # optional; can remove if you prefer never skipping
-    )
-
-    paired["match_error_s"] = np.abs(paired["uw_time_s"] - paired["time_s"])
-    return paired
-
-def load_pickle_log(path):
-    out = []
-    if not path.exists():
-        return out
-    with open(path, "rb") as f:
-        while True:
-            try:
-                out.append(pickle.load(f))
-            except EOFError:
-                break
-    return out
 
 def min_assembly_velocity(assembly_dict: Dict[str, Any]):
     wt = assembly_dict["wave_type"]
@@ -890,7 +758,7 @@ def _build_local_result_row(
     # checkpoint.  The state deliberately excludes the full space-time
     # wavefield, so its size is O(nx + nt), not O(nx * nt).
     result_row["local_continuation_state"] = (
-        _capture_local_continuation_state(assembly_dict, simulation)
+        capture_local_continuation_state(assembly_dict, simulation)
     )
     result_row["local_stopping"] = deepcopy(getattr(simulation, "local_stop_diagnostics", None))
     # KINEMATIC_VELOCITY_LABEL_V1
@@ -929,124 +797,13 @@ def _initialize_local_inversion_worker(
     }
 
 
-def _capture_local_continuation_state(
-    assembly_dict: Dict[str, Any],
-    simulation: UltrasonicModeler,
-) -> Dict[str, Any]:
-    """Return the compact state required to continue a local inversion lane.
-
-    The complete ``UltrasonicModeler`` is intentionally not sent through a
-    multiprocessing queue: it may retain large transient allocations.  The
-    next process starts from the common seed and receives only the accepted
-    material/grid state and the scalar inversion metadata.
-    """
-
-    simulation_attributes = {}
-    for attribute_name in (
-        "synthetic_waveform",
-        "model_reuse_diagnostics",
-        "trace_scale",
-        "reference_trace_scale",
-        "source_calibration",
-        "misfit",
-        "average_gouge_velocity",
-        "average_gouge_damping",
-        "objective_components",
-        "local_update_strategy",
-        "local_inversion_history",
-        "amplitude_scale_mode",
-        "local_density_inverted",
-        "local_density_bounds_g_cm3",
-        "spectral_gamma",
-        "objective_taper_fraction",
-        'kinematic_velocity_m_s',
-        'kinematic_arrival_us',
-        'kinematic_diagnostics',
-        '_kinematic_reference',
-        '_kinematic_cache',
-    ):
-        if hasattr(simulation, attribute_name):
-            simulation_attributes[attribute_name] = deepcopy(
-                getattr(simulation, attribute_name)
-            )
-
-    velocity_handler = simulation.velocity_model_handler
-    return enrich_local_checkpoint({
-        "assembly_dict": deepcopy(assembly_dict),
-        "grid_spatial_axis": simulation.grid_handler.spatial_axis.copy(),
-        "grid_total_grid_points": int(
-            simulation.grid_handler.total_grid_points
-        ),
-        "velocity_array": velocity_handler.velocity_array.copy(),
-        "damping_array": velocity_handler.damping_array.copy(),
-        "density_array": velocity_handler.density_array.copy(),
-        "velocity_x": velocity_handler.x.copy(),
-        "idx_dict": deepcopy(velocity_handler.idx_dict),
-        "source_spatial_function": (
-            simulation.source_handler.spatial_function.copy()
-        ),
-        "receiver_spatial_function": (
-            simulation.receiver_handler.spatial_function.copy()
-        ),
-        "simulation_attributes": simulation_attributes,
-    }, simulation)
-
-
-def _restore_local_continuation_state(
-    simulation: UltrasonicModeler,
-    continuation_state: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Restore a compact lane checkpoint into a fresh worker-local model."""
-
-    from lab_uw.data_io.calibrated_source import require_checkpoint_source
-    require_checkpoint_source(simulation, continuation_state)
-
-
-    simulation.grid_handler.spatial_axis = continuation_state[
-        "grid_spatial_axis"
-    ].copy()
-    simulation.grid_handler.total_grid_points = int(
-        continuation_state["grid_total_grid_points"]
-    )
-
-    velocity_handler = simulation.velocity_model_handler
-    velocity_handler.velocity_array = continuation_state[
-        "velocity_array"
-    ].copy()
-    velocity_handler.damping_array = continuation_state[
-        "damping_array"
-    ].copy()
-    velocity_handler.density_array = continuation_state[
-        "density_array"
-    ].copy()
-    velocity_handler.x = continuation_state["velocity_x"].copy()
-    velocity_handler.idx_dict = deepcopy(continuation_state["idx_dict"])
-
-    simulation.source_handler.spatial_function = continuation_state[
-        "source_spatial_function"
-    ].copy()
-    simulation.receiver_handler.spatial_function = continuation_state[
-        "receiver_spatial_function"
-    ].copy()
-    simulation.wavefield_forward = None
-
-    for attribute_name, value in continuation_state[
-        "simulation_attributes"
-    ].items():
-        setattr(simulation, attribute_name, deepcopy(value))
-
-    assembly_dict = deepcopy(continuation_state["assembly_dict"])
-    simulation.assembly_dict = assembly_dict
-    return assembly_dict
-
-
 def _adaptive_callbacks():
     """Expose the driver operations needed by the adaptive runners."""
     return dict(
         _build_local_result_row=_build_local_result_row,
-        _capture_local_continuation_state=_capture_local_continuation_state,
+        _capture_local_continuation_state=capture_local_continuation_state,
         _rebuild_simulation_from_saved_row=_rebuild_simulation_from_saved_row,
-        _restore_local_continuation_state=_restore_local_continuation_state,
+        _restore_local_continuation_state=restore_local_continuation_state,
         _run_parallel_local_inversions=_run_parallel_local_inversions,
         compute_dds_travel_time=compute_dds_travel_time,
         local_refine_waveform=local_refine_waveform,
@@ -1084,7 +841,7 @@ def _run_local_inversion_chunk(
     if continuation_state is None:
         assembly_lane = deepcopy(context["assembly_seed"])
     else:
-        assembly_lane = _restore_local_continuation_state(
+        assembly_lane = restore_local_continuation_state(
             simulation,
             continuation_state,
         )
@@ -1172,7 +929,7 @@ def _run_local_inversion_chunk(
         flush=True,
     )
 
-    continuation_state = _capture_local_continuation_state(
+    continuation_state = capture_local_continuation_state(
         assembly_lane,
         simulation,
     )
@@ -1885,7 +1642,7 @@ def _resume_checkpoint_state(
     continuation_state = (
         deepcopy(stored_state)
         if stored_state is not None
-        else _capture_local_continuation_state(assembly, simulation)
+        else capture_local_continuation_state(assembly, simulation)
     )
     return assembly, simulation, continuation_state
 
@@ -2192,9 +1949,14 @@ def process_uw_file(
         waveform_metadata=waveform_metadata,
         mechanical_dataframe=mechanical_dataframe,
     )
-    if restart_requested(params):
+    if params.get("local_restart", {}).get("enabled", False):
+        from lab_uw.workflows.continuation import continue_saved_waveform
+
         continue_saved_waveform(
-            globals(),
+            rebuild_simulation=_rebuild_simulation_from_saved_row,
+            restore_state=restore_local_continuation_state,
+            build_result_row=_build_local_result_row,
+            compute_travel_time=compute_dds_travel_time,
             paired=paired,
             observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata,
@@ -2222,6 +1984,7 @@ def process_uw_file(
     selection = select_and_export(
         update_assembly=update_assembly_dict_with_mech_data,
         evaluate_snr=evaluate_snr, predict_windows=predict_event_windows,
+        compute_travel_time=compute_dds_travel_time,
         paired=paired,
         observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
         stf_handler=stf_handler, params=params, assembly_dict=assembly_dict, infile_path=infile_path)
@@ -2754,7 +2517,7 @@ def process_uw_file(
                     global_row["teeth_continuous_poisson_list"] = elastic["coarse"]["poisson_list"]
                 global_row["global_continuation_state"] = (
                     None if result_global.get("teeth_bank_metadata") is not None
-                    else _capture_local_continuation_state(assembly_dict, sim_g)
+                    else capture_local_continuation_state(assembly_dict, sim_g)
                 )
                 global_row["local_anchor_stride"] = int(
                     params.get("local_anchor_stride", 10)

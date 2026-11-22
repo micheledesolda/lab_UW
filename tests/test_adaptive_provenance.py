@@ -13,7 +13,7 @@ import pytest
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.execution import independent, selection, sequential
 from lab_uw.inversion.parameters import settings as optimizer_settings
-from lab_uw.orchestration_restart import enrich_local_checkpoint
+from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
 from lab_uw.workflows.adaptive_preselection import select_and_export
 
 
@@ -74,6 +74,7 @@ def prepare(acquisition, tmp_path, monkeypatch):
                 ),
                 update_assembly=partial(_update_assembly, thickness=thickness),
                 evaluate_snr=lambda *_: 10.0,
+                compute_travel_time=Mock(side_effect=AssertionError),
                 predict_windows=Mock(
                     side_effect=AssertionError("Explicit window supplied")
                 ),
@@ -249,3 +250,103 @@ def test_export_refuses_to_replace_incompatible_existing_npz(
     with pytest.raises(ValueError, match="Incompatible adaptive export"):
         prepare()
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("wave_type", ["_p", "_s"])
+@pytest.mark.parametrize(
+    ("velocities", "explicit"),
+    [((None, None), None), ((.4, None), None), ((None, .36), None),
+     ((.4, .36), None), ((.4, None), [4.25, 6.])],
+    ids=["both-missing", "second-missing", "first-missing", "both-present",
+         "explicit-overrides-local"],
+)
+def test_preselection_uses_local_window_at_first_snr_anchor(
+    tmp_path, wave_type, velocities, explicit,
+):
+    from local_optimization_FWI_velocity_1D import (
+        compute_dds_travel_time,
+        predict_event_windows,
+        update_assembly_dict_with_mech_data,
+    )
+
+    from lab_uw.configuration.experiment import (
+        DEFAULT_CONTROL_FILE, read_control_file, resolve_experiment,
+    )
+
+    time = np.arange(0., 9., .125)
+    data = np.stack((np.ones_like(time), np.full_like(time, 2.),
+                     np.full_like(time, 2.1)))
+    paired = pd.DataFrame({
+        "uw_idx": [0, 1, 2], "uw_time_s": [10., 11., 13.],
+        "time_s": [20., 21., 23.], "Index": [40, 43, 49],
+        "records_na": [40, 43, 49], "rgt_lt_mm": [1.5, 2.5, 3.],
+        "ec_disp_mm": [0., .1, .2], "normal_stress_MPa": [4.] * 3,
+        "shear_stress_MPa": [1., 2., 3.],
+    })
+    document = read_control_file(DEFAULT_CONTROL_FILE)
+    document["experiment"]["wave_type"] = wave_type
+    params = resolve_experiment(
+        document, control_path=DEFAULT_CONTROL_FILE,
+    )["params"]
+    params.update(
+        outdir_path_l2norm=tmp_path, minimum_SNR=1.,
+        adaptive_noise_preselection={"enabled": True},
+        misfit_duration_us=3., local_misfit_duration_us=1.5,
+        direct_window_padding_us=0.,
+    )
+    params["adaptive_inversion"].update(
+        enabled=True, mode="independent", gate_enabled=False,
+        signal_window_source="local", signal_window_us=explicit,
+        noise_window_us=[0., 1.],
+    )
+    side = dict(z_pzt2grove=1., h_grooves=0., velocity_p=1., velocity_s=1.)
+    assembly = dict(
+        wave_type=wave_type, steel_only_time_wave=3., side1_params=side,
+        side2_params=side,
+        central_params=dict(z=1., h_grooves=0., velocity_p=1., velocity_s=1.),
+    )
+    anchor_geometry = dict(assembly)
+    update_assembly_dict_with_mech_data(
+        anchor_geometry, next(paired.iloc[1:].itertuples(index=False)),
+    )
+    median = float(np.median(params["velocity_initial_list"]))
+    first, second = (
+        median if velocity is None else velocity for velocity in velocities
+    )
+    arrival = compute_dds_travel_time(anchor_geometry, first, second)
+    lo, hi = explicit if explicit is not None else (arrival, arrival + 1.5)
+    expected_mask = (time >= lo) & (time <= hi)
+    expected_time = time[expected_mask]
+
+    for include_null, stf_duration in ((False, .5), (True, .5), (True, 1.)):
+        supplied = {
+            f"gouge_velocity_{index}": velocity
+            for index, velocity in enumerate(velocities, start=1)
+            if include_null or velocity is not None
+        }
+        candidate = dict(assembly, **supplied)
+        result = select_and_export(
+            paired=paired, observed_waveform_data=data,
+            waveform_metadata={"time_ax_waveform": time},
+            stf_handler=SimpleNamespace(
+                waveform_data=np.array([1., 0.]),
+                metadata={"time_ax_waveform": np.array([0., stf_duration])},
+            ),
+            params=params, assembly_dict=candidate,
+            infile_path=tmp_path / "local-gate.tsv",
+            update_assembly=update_assembly_dict_with_mech_data,
+            evaluate_snr=lambda _, trace, __: trace[0] - 1.,
+            predict_windows=predict_event_windows,
+            compute_travel_time=compute_dds_travel_time,
+        )
+        assert result["paired"]["Index"].tolist() == [43, 49]
+        assert result["paired"]["uw_idx"].tolist() == [1, 2]
+        frozen = params["_adaptive_preselection"]
+        np.testing.assert_array_equal(frozen["signal_mask"], expected_mask)
+        assert frozen["selected_records"] == [43, 49]
+        assert candidate == dict(assembly, **supplied)
+        with np.load(result["path"], allow_pickle=False) as archive:
+            metadata = json.loads(archive["metadata_json"].item())
+            assert metadata["signal_window_us"] == [
+                expected_time[0], expected_time[-1],
+            ]

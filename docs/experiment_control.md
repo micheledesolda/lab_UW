@@ -163,6 +163,16 @@ della base. I gruppi e le chiavi ammessi sono dichiarati in
 - La scansione del guadagno richiede la sorgente calibrata e il forward
   FD. La preselezione può esportare e terminare oppure proseguire verso
   la modalità indipendente o la scansione del guadagno.
+- Nella preselezione adattiva `signal_window_us` prevale se esplicito.
+  Con `null` e `signal_window_source: "local"`, l’arrivo viene calcolato
+  sulla geometria del primo record che supera l’SNR. Si usano le
+  velocità dei gouge già disponibili. Per ciascuna chiave assente o
+  con valore `None`, la mediana della griglia omogenea della
+  polarizzazione attiva è una nuova scelta preliminare, usata soltanto
+  per il gate prima del fit. La durata segue
+  `local_misfit_duration_us`, incluso il valore esplicito `"stf"`.
+  Il runner indipendente usa le maschere di questo piano congelato.
+  La finestra della successiva inversione locale è risolta dal solutore.
 - Per una continuazione sulla stessa onda, usare
   `restart.local_restart.enabled` e impostare
   `local_inversion.reduce_factor` secondo la run che si intende

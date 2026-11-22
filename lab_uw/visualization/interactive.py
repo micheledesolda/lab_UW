@@ -123,3 +123,165 @@ class InteractivePlotter(Plotter):
                 pickle.dump(picked_times, f)
 
         return picked_times
+
+
+def choose_interval_graphically(
+    mechanical, paired, *, parse_interval, paired_mask
+):
+    """Use an embedded Tk canvas, independently of the orchestration's
+    Agg backend.
+    """
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        from matplotlib.backends.backend_tkagg import (
+            FigureCanvasTkAgg,
+            NavigationToolbar2Tk,
+        )
+        from matplotlib.figure import Figure
+
+        root = tk.Tk()
+    except Exception as exc:
+        # Tk raises TclError when DISPLAY is absent. Do not silently
+        # select all data.
+        raise RuntimeError(
+            "Selezione grafica non disponibile. Installa python3-tk/usa "
+            "un desktop, "
+            "oppure imposta "
+            "mechanical_selection['time_interval_s']=(inizio_s, fine_s)."
+        ) from exc
+    root.title("Intervallo meccanico da invertire")
+    figure = Figure(figsize=(11, 6), constrained_layout=True)
+    axis = figure.add_subplot(111)
+    mechanical = mechanical.sort_values("time_s")
+    times = mechanical["time_s"].to_numpy(dtype=float)
+    if not len(times) or not np.all(np.isfinite(times)):
+        root.destroy()
+        raise ValueError(
+            "Il dato meccanico non contiene un asse time_s valido."
+        )
+    stresses = [
+        name
+        for name in ("shear_stress_MPa", "normal_stress_MPa")
+        if name in mechanical
+    ]
+    for name in stresses:
+        axis.plot(times, mechanical[name], label=name, linewidth=1)
+    axis.set(
+        xlabel="Tempo dell'esperimento [s]",
+        ylabel="Stress [MPa]",
+        title=("Due click: inizio e fine. "
+               "Oppure scrivi i tempi e premi Conferma."),
+    )
+    axis.grid(alpha=0.25)
+    if stresses:
+        axis.legend(loc="upper left")
+    displacement = next(
+        (
+            name
+            for name in ("lp_disp_mm", "ec_disp_mm", "disp_mm", "slip_mm")
+            if name in mechanical
+        ),
+        None,
+    )
+    if displacement:
+        other = axis.twinx()
+        other.plot(
+            times, mechanical[displacement], color="tab:green", alpha=0.6
+        )
+        other.set_ylabel(displacement + " [mm]")
+    matched_times = paired["uw_time_s"].to_numpy(dtype=float)
+    axis.plot(
+        matched_times,
+        np.full(len(matched_times), 0.02),
+        "|",
+        color="black",
+        transform=axis.get_xaxis_transform(),
+        markersize=5,
+    )
+    canvas = FigureCanvasTkAgg(figure, master=root)
+    canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+    toolbar = NavigationToolbar2Tk(canvas, root)
+    toolbar.update()
+    controls = tk.Frame(root)
+    controls.pack(fill=tk.X)
+    tk.Label(controls, text="Inizio [s]").pack(side=tk.LEFT)
+    start_var = tk.StringVar(value=f"{times[0]:.9g}")
+    tk.Entry(controls, textvariable=start_var, width=18).pack(side=tk.LEFT)
+    tk.Label(controls, text="Fine [s]").pack(side=tk.LEFT)
+    end_var = tk.StringVar(value=f"{times[-1]:.9g}")
+    tk.Entry(controls, textvariable=end_var, width=18).pack(side=tk.LEFT)
+    status = tk.StringVar(
+        value="La fascia selezionata comprende entrambi gli estremi."
+    )
+    tk.Label(root, textvariable=status).pack()
+    state = {"result": None, "clicks": [], "patch": None}
+
+    def highlight():
+        try:
+            a, b = sorted((float(start_var.get()), float(end_var.get())))
+        except ValueError:
+            return
+        if state["patch"] is not None:
+            state["patch"].remove()
+        state["patch"] = axis.axvspan(a, b, color="orange", alpha=0.2)
+        canvas.draw_idle()
+
+    def on_click(event):
+        if (
+            event.xdata is None
+            or event.inaxes is None
+            or event.button != 1
+            or toolbar.mode
+        ):
+            return
+        if len(state["clicks"]) == 2:
+            state["clicks"] = []
+        state["clicks"].append(float(event.xdata))
+        if len(state["clicks"]) == 1:
+            start_var.set(f"{state['clicks'][0]:.9g}")
+            status.set("Ora scegli la fine dell'intervallo.")
+        else:
+            a, b = sorted(state["clicks"])
+            start_var.set(f"{a:.9g}")
+            end_var.set(f"{b:.9g}")
+            status.set("Premi Conferma per salvare e avviare la selezione.")
+            highlight()
+
+    def confirm():
+        try:
+            value = parse_interval((start_var.get(), end_var.get()))
+            if value[0] < times[0] or value[1] > times[-1]:
+                raise ValueError(
+                    "Scegli tempi compresi nel tratto meccanico visualizzato."
+                )
+            if not np.any(paired_mask(paired, *value)):
+                raise ValueError(
+                    "Nell'intervallo non ci sono onde associate al dato "
+                    "meccanico."
+                )
+        except (TypeError, ValueError) as exc:
+            messagebox.showerror(
+                "Intervallo non valido", str(exc), parent=root
+            )
+            return
+        state["result"] = value
+        root.destroy()
+
+    def reset():
+        state["clicks"] = []
+        start_var.set(f"{times[0]:.9g}")
+        end_var.set(f"{times[-1]:.9g}")
+        highlight()
+
+    tk.Button(controls, text="Mostra intervallo", command=highlight).pack(
+        side=tk.LEFT
+    )
+    tk.Button(controls, text="Intero tratto", command=reset).pack(side=tk.LEFT)
+    tk.Button(controls, text="Conferma", command=confirm).pack(side=tk.RIGHT)
+    canvas.mpl_connect("button_press_event", on_click)
+    highlight()
+    root.mainloop()
+    if state["result"] is None:
+        raise RuntimeError("Selezione annullata: nessuna inversione avviata.")
+    return state["result"]

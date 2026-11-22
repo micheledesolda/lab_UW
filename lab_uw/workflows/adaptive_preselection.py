@@ -63,6 +63,7 @@ def select_and_export(
     update_assembly,
     evaluate_snr,
     predict_windows,
+    compute_travel_time,
     paired,
     observed_waveform_data,
     waveform_metadata,
@@ -162,11 +163,19 @@ def select_and_export(
         raise ValueError(
             "No acquisition passes minimum_SNR for the adaptive reference."
         )
-    # _window computes the same analytic direct window as the global
-    # search.
-    # _masks applies the adaptive signal/noise overrides exactly as
-    # before.
-    if s["signal_window_us"] is None:
+    automatic = s["signal_window_us"] is None
+    local = automatic and s["signal_window_source"] == "local"
+    if local:
+        # There is no fitted model at this stage. Use the anchor
+        # geometry and any supplied velocities, otherwise the median
+        # of the configured homogeneous velocity grid.
+        seed_velocity = float(np.median(params["velocity_initial_list"]))
+        for key in ("gouge_velocity_1", "gouge_velocity_2"):
+            if first.get(key) is None:
+                first[key] = seed_velocity
+        initial = None
+        origin = "local direct-arrival window at the first SNR anchor"
+    elif automatic:
         initial, origin = initial_gate_window(
             valid_rows[anchor:],
             time,
@@ -180,7 +189,13 @@ def select_and_export(
         initial = np.ones(len(time), dtype=bool)
         origin = "adaptive_inversion.signal_window_us"
     signal, noise = selection._masks(
-        SimpleNamespace(observed_time=time, misfit_interval=initial), s
+        SimpleNamespace(
+            observed_time=time, misfit_interval=initial, assembly_dict=first
+        ),
+        s,
+        stf_handler=stf_handler,
+        params=params,
+        compute_travel_time=compute_travel_time,
     )
     manifest = dict(
         anchor=anchor,
@@ -209,7 +224,10 @@ def select_and_export(
         direct_window_padding_us=params.get("direct_window_padding_us"),
         velocity_initial_list=params.get("velocity_initial_list"),
     )
-    if s["signal_window_us"] is None:
+    if local:
+        inputs["local_misfit_duration_us"] = params["local_misfit_duration_us"]
+        inputs["local_signal_mask"] = signal
+    elif automatic:
         inputs["misfit_duration_us"] = params["misfit_duration_us"]
     digest = hashlib.sha256(
         json.dumps(_plain(inputs), sort_keys=True, allow_nan=False).encode()
