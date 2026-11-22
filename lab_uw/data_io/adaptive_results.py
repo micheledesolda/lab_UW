@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 import csv
+from contextlib import contextmanager
+import gzip
 import json
 import os
 import pickle
@@ -182,8 +184,149 @@ def write_checkpoint(path, row):
         Path(temporary).unlink(missing_ok=True)
 
 
-def build_checkpoint_row(build_row, assembly, simulation, result):
-    row = build_row(int(assembly["rec_n"]), assembly, simulation, result)
+def _gouge_profiles(sim) -> Dict[str, Any]:
+    """
+    Extract profiles, layer coordinates eta and thickness in cm.
+    """
+    model = sim.velocity_model_handler
+    idx = model.idx_dict
+
+    def _layer_payload(layer_key, thickness_cm_key):
+        gidx = np.asarray(idx[layer_key], dtype=int)
+
+        v = model.velocity_array[gidx].copy()
+
+        d = None
+        if getattr(model, "damping_array", None) is not None:
+            d = model.damping_array[gidx].copy()
+
+        # normalized coordinate along the layer (0..1)
+        eta = np.linspace(0.0, 1.0, gidx.size, dtype=float)
+
+        thickness_cm = float(sim.assembly_dict.get(thickness_cm_key, np.nan))
+
+        return {
+            "eta": eta,
+            "velocity": v,
+            "damping": d,
+            "npts": int(gidx.size),
+            "thickness_cm": thickness_cm,
+        }
+
+    return {
+        "gouge_1": _layer_payload("gouge_1", "gouge_thickness_1"),
+        "gouge_2": _layer_payload("gouge_2", "gouge_thickness_2"),
+    }
+
+
+def build_local_result_row(
+    rec_n: int,
+    assembly_dict: Dict[str, Any],
+    simulation: UltrasonicModeler,
+    result_local: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build the serialisable payload saved for one local inversion."""
+
+    gouge_payload = _gouge_profiles(simulation)
+    objective = getattr(simulation, "objective_components", {})
+    local_spectral = result_local.get("local_spectral_diagnostics")
+
+    result_row = {
+        "rec_n": rec_n,
+        "idx_wave": int(assembly_dict["idx_wave"]),
+        "acquisition_time_s": float(assembly_dict["acquisition_time"]),
+        "normal_stress_MPa": float(assembly_dict["normal_stress"]),
+        "shear_stress_MPa": float(assembly_dict["shear_stress"]),
+        "ec_disp_mm": float(assembly_dict["ec_disp_mm"]),
+        "gouge_thickness_1_cm": float(assembly_dict["gouge_thickness_1"]),
+        "gouge_thickness_2_cm": float(assembly_dict["gouge_thickness_2"]),
+        "x_axis_cm": simulation.grid_handler.spatial_axis.copy(),
+        "misfit": float(simulation.misfit),
+        "relative_l2_misfit": objective.get("relative_l2"),
+        "amplitude_misfit": objective.get("amplitude_misfit"),
+        "spectral_shape_misfit": objective.get("spectral_shape_misfit"),
+        "phase_misfit": objective.get("phase_misfit"),
+        "synthetic_to_recorded_amplitude_ratio": objective.get(
+            "amplitude_ratio"
+        ),
+        "waveform_correlation": objective.get("correlation"),
+        "spectral_gamma": objective.get("spectral_gamma"),
+        "local_update_strategy": getattr(
+            simulation, "local_update_strategy", "material_search",
+        ),
+        "local_iteration_history": deepcopy(
+            list(getattr(simulation, "local_inversion_history", []))
+        ),
+        "reference_trace_scale": float(simulation.reference_trace_scale),
+        "local_spectral_shape_distance": (
+            None
+            if local_spectral is None
+            else local_spectral["recorded_vs_simulated_distance"]
+        ),
+        "local_stf_recorded_spectral_shape_distance": (
+            None
+            if local_spectral is None
+            else local_spectral["stf_vs_recorded_distance"]
+        ),
+        "local_spectral_frequency_min_mhz": (
+            None
+            if local_spectral is None
+            else local_spectral["frequency_min_mhz"]
+        ),
+        "local_spectral_frequency_max_mhz": (
+            None
+            if local_spectral is None
+            else local_spectral["frequency_max_mhz"]
+        ),
+        "avg_gouge_velocity": float(
+            getattr(simulation, "average_gouge_velocity", np.nan)
+        ),
+        "avg_gouge_damping": float(
+            getattr(simulation, "average_gouge_damping", np.nan)
+        ),
+        "velocity_profile": (
+            simulation.velocity_model_handler.velocity_array.copy()
+        ),
+        "damping_profile": (
+            simulation.velocity_model_handler.damping_array.copy()
+            if hasattr(simulation.velocity_model_handler, "damping_array")
+            else None
+        ),
+        "gouge_1_eta": gouge_payload["gouge_1"]["eta"],
+        "gouge_1_velocity": gouge_payload["gouge_1"]["velocity"],
+        "gouge_1_damping": gouge_payload["gouge_1"]["damping"],
+        "gouge_1_thickness_cm": gouge_payload["gouge_1"]["thickness_cm"],
+        "gouge_2_eta": gouge_payload["gouge_2"]["eta"],
+        "gouge_2_velocity": gouge_payload["gouge_2"]["velocity"],
+        "gouge_2_damping": gouge_payload["gouge_2"]["damping"],
+        "gouge_2_thickness_cm": gouge_payload["gouge_2"]["thickness_cm"],
+    }
+    # From this version onward every completed record is also a restart
+    # checkpoint.  The state deliberately excludes the full space-time
+    # wavefield, so its size is O(nx + nt), not O(nx * nt).
+    result_row["local_continuation_state"] = (
+        capture_local_continuation_state(assembly_dict, simulation)
+    )
+    result_row["local_stopping"] = deepcopy(
+        getattr(simulation, "local_stop_diagnostics", None)
+    )
+    # KINEMATIC_VELOCITY_LABEL_V1
+    from lab_uw.inversion.kinematics import result_fields
+    result_row.update(result_fields(simulation))
+    # LOCAL_MATERIAL_COORDINATES_V1_RESULT
+    from lab_uw.inversion.parameters import annotate_result
+    annotate_result(result_row, simulation)
+    from lab_uw.data_io.calibrated_source import annotate_source
+    annotate_source(result_row, getattr(simulation, "stf_handler", None))
+    from lab_uw.execution.reuse import annotate_result as annotate_reuse
+    annotate_reuse(result_row, simulation)
+    return result_row
+
+
+def build_checkpoint_row(assembly, simulation, result):
+    row = build_local_result_row(
+        int(assembly["rec_n"]), assembly, simulation, result,
+    )
     row["adaptive_initial_consistency"] = deepcopy(
         getattr(simulation, "adaptive_initial_consistency", None)
     )
@@ -191,61 +334,60 @@ def build_checkpoint_row(build_row, assembly, simulation, result):
     return row
 
 
-def load_pickle_stream(
-    pkl_path: Path,
-    *,
-    repair_incomplete_tail: bool = False,
-) -> list[dict]:
-    """Load an append-only pickle stream.
+@contextmanager
+def open_pickle_stream(path):
+    """Open a plain or gzip result stream by file signature."""
+    with Path(path).open("rb") as stream:
+        if stream.peek(2).startswith(b"\x1f\x8b"):
+            with gzip.GzipFile(fileobj=stream) as compressed:
+                yield compressed
+        else:
+            yield stream
 
-    A process interruption can leave only the final pickle object
-    truncated.
-    When ``repair_incomplete_tail`` is true, that incomplete tail is
-    removed
-    while every previously completed object is preserved.
-    """
 
-    pkl_path = Path(pkl_path)
-    if not pkl_path.exists():
-        return []
+def iter_pickle_objects(stream, *, stop_offset=None):
+    """Read objects up to a raw stream boundary or to regular EOF."""
+    while (
+        stream.tell() < stop_offset
+        if stop_offset is not None else stream.peek(1)
+    ):
+        item = pickle.load(stream)
+        if stop_offset is not None and stream.tell() > stop_offset:
+            raise pickle.UnpicklingError("object crosses the read boundary")
+        yield item
 
-    rows = []
-    file_size = pkl_path.stat().st_size
-    last_complete_offset = 0
-    damaged_offset = None
-    damaged_error = None
 
-    with open(pkl_path, "rb") as stream:
-        while stream.tell() < file_size:
-            object_offset = stream.tell()
-            try:
-                row = pickle.load(stream)
-            except (EOFError, pickle.UnpicklingError) as error:
-                damaged_offset = object_offset
-                damaged_error = error
-                break
-            if not isinstance(row, dict):
-                raise TypeError(
-                    f"pickle row at byte {object_offset} is not a dictionary"
-                )
-            rows.append(row)
-            last_complete_offset = stream.tell()
-
-    if damaged_offset is not None:
-        if not repair_incomplete_tail:
+def iter_result_rows(path):
+    """Read a raw DDS stream without treating a decode error as EOF."""
+    path = Path(path)
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        offset = 0
+        try:
+            for row in iter_pickle_objects(stream, stop_offset=size):
+                if not isinstance(row, dict):
+                    raise TypeError(
+                        f"pickle row at byte {offset} is not a dictionary"
+                    )
+                offset = stream.tell()
+                yield row
+        except (EOFError, pickle.UnpicklingError) as error:
             raise RuntimeError(
-                f"incomplete pickle object at byte {damaged_offset} in "
-                f"{pkl_path}: {damaged_error}"
-            ) from damaged_error
-        with open(pkl_path, "rb+") as stream:
-            stream.truncate(last_complete_offset)
-        print(
-            "resume: removed incomplete pickle tail at byte "
-            f"{damaged_offset}; preserved {len(rows)} complete rows",
-            flush=True,
-        )
+                f"Cannot decode pickle object at byte {offset} in {path}: "
+                f"{error}. Restart stopped. The stream has no trusted "
+                "boundary for automatic repair. Use a verified checkpoint."
+            ) from error
 
-    return rows
+
+def load_pickle_stream(pkl_path: Path, *, fields=None) -> list[dict]:
+    """Read result rows with an optional field projection."""
+    path = Path(pkl_path)
+    if not path.exists():
+        return []
+    rows = iter_result_rows(path)
+    if fields is None:
+        return list(rows)
+    return [{key: row[key] for key in fields if key in row} for row in rows]
 
 
 def enrich_local_checkpoint(state, simulation):
@@ -311,16 +453,24 @@ def restore_checkpoint_runtime(simulation, state, observed, observed_time):
             "Dato o preprocessing diversi da quelli del checkpoint: non "
             "è la stessa inversione."
         )
+    apply_checkpoint_runtime(simulation, runtime)
+    return True
+
+
+def apply_checkpoint_runtime(simulation, runtime, *, observed_waveform=None):
+    """Copy the saved grid, clock and source into the active model."""
     for name, value in runtime["grid"].items():
         setattr(simulation.grid_handler, name, deepcopy(value))
     for name, value in runtime["simulation_time"].items():
         setattr(simulation.sim_time_handler, name, deepcopy(value))
-    for name, value in saved.items():
-        setattr(simulation, name, deepcopy(value))
+    for name, value in runtime["simulation"].items():
+        if name != "observed_waveform" or observed_waveform is None:
+            setattr(simulation, name, deepcopy(value))
+    if observed_waveform is not None:
+        simulation.observed_waveform = np.asarray(observed_waveform).copy()
     simulation.source_handler.time_function = runtime[
         "source_time_function"
     ].copy()
-    return True
 
 
 def capture_local_continuation_state(

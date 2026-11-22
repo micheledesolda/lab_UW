@@ -724,7 +724,7 @@ class UltrasonicModeler:
                 "instead of invoking the legacy adjoint."
             )
 
-    def _require_local_model_adjoint_configuration(self) -> None:
+    def require_local_model_adjoint_configuration(self) -> None:
         """Accept only model inversions whose discrete adjoint is
         verified.
         """

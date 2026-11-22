@@ -1,5 +1,6 @@
 """Regression tests for adaptive DDS provenance and export identity."""
 
+import io
 import json
 import pickle
 from functools import partial
@@ -140,16 +141,14 @@ def _save_completed_run(path, runner, params, rows, acquisition):
         restore_calls()
         return {}
 
-    callbacks = {
-        "_rebuild_simulation_from_saved_row": lambda **_: ({}, simulation),
-        "_restore_local_continuation_state": restore,
-    }
-    return callbacks, restore_calls
+    return lambda **_: ({}, simulation), restore, restore_calls
 
 
 @pytest.mark.parametrize("runner", [sequential, independent],
                          ids=["sequential", "independent"])
-@pytest.mark.parametrize("change", ["stress", "trace", "same", "controls"])
+@pytest.mark.parametrize("change", [
+    "stress", "trace", "same", "controls", "frame", "tail",
+])
 def test_resume_checks_completed_preselection(
     runner, change, prepare, acquisition, tmp_path, monkeypatch, capsys,
 ):
@@ -161,7 +160,7 @@ def test_resume_checks_completed_preselection(
     with monkeypatch.context() as patch:
         scan = Mock(side_effect=AssertionError("Rehashed prepared traces"))
         patch.setattr(selection, "update_array_digest", scan)
-        callbacks, restore_calls = _save_completed_run(
+        rebuild, restore, restore_calls = _save_completed_run(
             path, runner, params, rows, acquisition
         )
         scan.assert_not_called()
@@ -199,12 +198,42 @@ def test_resume_checks_completed_preselection(
         waveform_metadata=acquisition["waveform_metadata"],
         stf_handler=acquisition["stf_handler"],
     )
-    if change in ("stress", "trace"):
+    resume["rebuild_simulation"] = rebuild
+    if runner is independent:
+        resume["run_workers"] = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(
+        runner, "restore_local_continuation_state",
+        restore,
+    )
+    if change in ("frame", "tail"):
+        if change == "frame":
+            from test_local_report import damage_middle_frame
+
+            stream = io.BytesIO(original)
+            pickle.load(stream)
+            first_end = stream.tell()
+            pickle.load(stream)
+            middle_end = stream.tell()
+            original = damage_middle_frame(original, first_end)
+            assert pickle.loads(original[middle_end:])["idx_wave"] == 3
+        else:
+            original = original[:-2]
+        path.write_bytes(original)
+        before = {p: p.read_bytes()
+                  for p in tmp_path.rglob("*") if p.is_file()}
+        resume["rebuild_simulation"] = Mock(side_effect=AssertionError)
+        with pytest.raises(RuntimeError, match="no trusted boundary"):
+            runner.resume_file(**resume)
+        resume["rebuild_simulation"].assert_not_called()
+        restore_calls.assert_not_called()
+        assert {p: p.read_bytes()
+                for p in tmp_path.rglob("*") if p.is_file()} == before
+    elif change in ("stress", "trace"):
         with pytest.raises(ValueError, match="data or active settings differ"):
-            runner.resume_file(callbacks, **resume)
+            runner.resume_file(**resume)
         restore_calls.assert_not_called()
     else:
-        runner.resume_file(callbacks, **resume)
+        runner.resume_file(**resume)
         assert "all selected records already saved" in capsys.readouterr().out
         assert restore_calls.call_count == int(runner is sequential)
     assert path.read_bytes() == original

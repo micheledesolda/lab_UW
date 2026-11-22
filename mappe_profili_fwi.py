@@ -11,12 +11,10 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import csv
-import gzip
 from io import BytesIO, TextIOWrapper
 import json
 import math
 from pathlib import Path
-import pickle
 import sys
 import warnings
 import zipfile
@@ -74,28 +72,31 @@ def save_npz(path, **arrays):
 
 def stream_rows(path):
     """Legge uno alla volta i pickle concatenati, anche se compressi gzip."""
-    with path.open("rb") as probe:
-        compressed = probe.read(2) == b"\x1f\x8b"
-    opener = gzip.open if compressed else open
-    with opener(path, "rb") as stream:
-        while stream.peek(1):
-            try:
-                obj = pickle.load(stream)
-            except ModuleNotFoundError as exc:
-                raise ValueError(
-                    f"Il pickle richiede il modulo {exc.name!r}. Usa lo stesso ambiente "
-                    "dell'inversione, oppure --project-root /percorso/lab_UW. "
-                    "I file .analysis.pkl.gz e i cache NPZ normalmente non lo richiedono."
-                ) from exc
-            except (EOFError, pickle.UnpicklingError) as exc:
-                raise ValueError(
-                    f"Pickle incompleto o non leggibile: {path}. "
-                    "Se la run e ancora attiva, usa una copia del file dopo un salvataggio completo."
-                ) from exc
-            if isinstance(obj, dict):
-                yield obj
-            elif isinstance(obj, (list, tuple)):
-                yield from (row for row in obj if isinstance(row, dict))
+    from lab_uw.data_io.adaptive_results import (
+        iter_pickle_objects, open_pickle_stream,
+    )
+    from pickle import UnpicklingError
+
+    with open_pickle_stream(path) as stream:
+        try:
+            for obj in iter_pickle_objects(stream):
+                if isinstance(obj, dict):
+                    yield obj
+                elif isinstance(obj, (list, tuple)):
+                    yield from (row for row in obj if isinstance(row, dict))
+        except ModuleNotFoundError as exc:
+            raise ValueError(
+                f"Il pickle richiede il modulo {exc.name!r}. Usa lo stesso "
+                "ambiente dell'inversione, oppure --project-root "
+                "/percorso/lab_UW. I file .analysis.pkl.gz e i cache NPZ "
+                "normalmente non lo richiedono."
+            ) from exc
+        except (EOFError, UnpicklingError) as exc:
+            raise ValueError(
+                f"Pickle incompleto o non leggibile: {path}. "
+                "Se la run e ancora attiva, usa una copia del file dopo "
+                "un salvataggio completo."
+            ) from exc
 
 
 def native_profile(row, gouge):

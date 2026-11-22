@@ -173,7 +173,7 @@ def run_medium_properties_inversion(
         raise RuntimeError(
             "No forward-simulation results. Call `forward_simulation()` first."
         )
-    self._require_local_model_adjoint_configuration()
+    self.require_local_model_adjoint_configuration()
     # KINEMATIC_VELOCITY_LABEL_V1
     from lab_uw.inversion.kinematics import (
         ensure_reference,

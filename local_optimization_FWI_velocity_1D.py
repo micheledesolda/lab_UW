@@ -49,13 +49,15 @@ from lab_uw.visualization.material_maps import (  # noqa: E402
 )
 
 from lab_uw.data_io.adaptive_results import (  # noqa: E402
-    capture_local_continuation_state, load_pickle_stream,
+    build_local_result_row, capture_local_continuation_state,
+    load_pickle_stream,
     restore_local_continuation_state,
 )
 from lab_uw.execution.selection import (  # noqa: E402
     build_time_paired_waveform_mech_table,
-    select_mechanical_records,
+    select_mechanical_records, update_assembly_dict_with_mech_data,
 )
+from lab_uw.execution.local import local_refine_waveform  # noqa: E402
 
 
 def resolve_worker_count(
@@ -124,326 +126,6 @@ def _plot_homogeneous_search_maps(results, output_path, *, spectral_gamma):
         plt.close(fig)
 
 
-def extract_gouge_profiles(sim) -> Dict[str, Any]:
-    """
-    Extract gouge-only velocity & damping profiles from the simulation handler.
-    Saves a per-layer coordinate 'eta' in [0,1] (dimensionless) and thickness (cm).
-    """
-    idx = sim.velocity_model_handler.idx_dict
-
-    def _layer_payload(layer_key: str, thickness_cm_key: str) -> Dict[str, Any]:
-        gidx = np.asarray(idx[layer_key], dtype=int)
-
-        v = sim.velocity_model_handler.velocity_array[gidx].copy()
-
-        d = None
-        if hasattr(sim.velocity_model_handler, "damping_array") and sim.velocity_model_handler.damping_array is not None:
-            d = sim.velocity_model_handler.damping_array[gidx].copy()
-
-        # normalized coordinate along the layer (0..1)
-        eta = np.linspace(0.0, 1.0, gidx.size, dtype=float)
-
-        # physical thickness (cm) from assembly_dict stored in sim (or fallback to NaN)
-        # In your code, assembly_dict is inside the modeler instance as self.assembly_dict
-        thickness_cm = float(sim.assembly_dict.get(thickness_cm_key, np.nan))
-
-        return {
-            "eta": eta,
-            "velocity": v,
-            "damping": d,
-            "npts": int(gidx.size),
-            "thickness_cm": thickness_cm,
-        }
-
-    return {
-        "gouge_1": _layer_payload("gouge_1", "gouge_thickness_1"),
-        "gouge_2": _layer_payload("gouge_2", "gouge_thickness_2"),
-    }
-
-
-def _safe_float(x, default=np.nan) -> float:
-    try:
-        return float(x)
-    except Exception:
-        return default
-
-def _resample_1d(x: np.ndarray, y: np.ndarray, x_ref: np.ndarray) -> np.ndarray:
-    """
-    Interpolate y(x) onto x_ref. Outside: NaN.
-    """
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    x_ref = np.asarray(x_ref, dtype=float)
-
-    order = np.argsort(x)
-    x = x[order]
-    y = y[order]
-
-    out = np.full_like(x_ref, np.nan, dtype=float)
-    inside = (x_ref >= x[0]) & (x_ref <= x[-1])
-    if np.any(inside):
-        out[inside] = np.interp(x_ref[inside], x, y)
-    return out
-
-def plot_gouge_layer_colormap_with_shear(
-    pkl_path: Path,
-    out_png: Path,
-    *,
-    layer: int,            # 1 or 2
-    n_eta: int = 128,      # vertical resolution for the colormap
-) -> None:
-    rows = load_pickle_stream(pkl_path)
-
-    # collect rows that have the required gouge payload
-    key_eta = f"gouge_{layer}_eta"
-    key_v   = f"gouge_{layer}_velocity"
-    key_d   = f"gouge_{layer}_damping"
-
-    rows2 = []
-    for r in rows:
-        if ("acquisition_time_s" in r) and ("shear_stress_MPa" in r) and (key_eta in r) and (key_v in r):
-            if r.get(key_v, None) is not None:
-                rows2.append(r)
-
-    if not rows2:
-        raise RuntimeError(f"No gouge_{layer} profile rows found in {pkl_path}.")
-
-    # sort by acquisition time
-    rows2.sort(key=lambda r: _safe_float(r["acquisition_time_s"]))
-
-    t = np.array([_safe_float(r["acquisition_time_s"]) for r in rows2], dtype=float)
-    shear = np.array([_safe_float(r["shear_stress_MPa"]) for r in rows2], dtype=float)
-
-    # reference vertical coordinate: eta in [0,1]
-    eta_ref = np.linspace(0.0, 1.0, n_eta, dtype=float)
-
-    vel_mat = []
-    damp_mat = []
-    have_damp = True
-
-    thickness_cm = np.array([_safe_float(r.get(f"gouge_{layer}_thickness_cm", np.nan)) for r in rows2], dtype=float)
-
-    for r in rows2:
-        eta = np.asarray(r[key_eta], dtype=float)
-        v   = np.asarray(r[key_v], dtype=float)
-
-        vel_mat.append(_resample_1d(eta, v, eta_ref))
-
-        d = r.get(key_d, None)
-        if d is None:
-            have_damp = False
-            damp_mat.append(np.full_like(eta_ref, np.nan, dtype=float))
-        else:
-            d = np.asarray(d, dtype=float)
-            damp_mat.append(_resample_1d(eta, d, eta_ref))
-
-    vel_mat = np.vstack(vel_mat)   # (nt, n_eta)
-    damp_mat = np.vstack(damp_mat)
-
-    # ---- Plot: 2 panels (velocity, damping), time on x, eta on y ----
-    fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
-
-    # Velocity colormap
-    ax = axes[0]
-    im = ax.imshow(
-        vel_mat.T,                         # transpose -> y=eta, x=time
-        aspect="auto",
-        origin="lower",
-        interpolation="nearest",
-        extent=[t[0], t[-1], eta_ref[0], eta_ref[-1]],
-    )
-    ax.set_ylabel("Gouge coordinate η (0→1)")
-    ax.set_title(f"Gouge {layer}: velocity evolution (colormap) + shear stress (line)")
-    fig.colorbar(im, ax=ax, label="Velocity (cm/µs)")
-
-    ax_s = ax.twinx()
-    ax_s.plot(t, shear)
-    ax_s.set_ylabel("Shear stress (MPa)")
-    ax.grid(True, linestyle="--", linewidth=0.5)
-
-    # Damping colormap
-    ax = axes[1]
-    im = ax.imshow(
-        damp_mat.T,
-        aspect="auto",
-        origin="lower",
-        interpolation="nearest",
-        extent=[t[0], t[-1], eta_ref[0], eta_ref[-1]],
-    )
-    ax.set_xlabel("Acquisition time (s)")
-    ax.set_ylabel("Gouge coordinate η (0→1)")
-    ax.set_title(f"Gouge {layer}: damping evolution (colormap) + shear stress (line)")
-    fig.colorbar(im, ax=ax, label="Damping (cm^2/µs)")
-
-    ax_s = ax.twinx()
-    ax_s.plot(t, shear)
-    ax_s.set_ylabel("Shear stress (MPa)")
-    ax.grid(True, linestyle="--", linewidth=0.5)
-
-    # Optional: annotate thickness evolution (not as axis, but as info)
-    if np.isfinite(thickness_cm).any():
-        # show min/max thickness in figure footer
-        th_ok = thickness_cm[np.isfinite(thickness_cm)]
-        fig.text(
-            0.01, 0.01,
-            f"Thickness (cm) over plotted records: min={th_ok.min():.3f}, max={th_ok.max():.3f}. "
-            f"Colormap y-axis uses normalized η; thickness shrink is encoded in the saved thickness values.",
-            fontsize=9
-        )
-
-    fig.tight_layout()
-    fig.savefig(out_png, dpi=200)
-    plt.close(fig)
-
-def plot_shear_and_avg_velocity_from_pickle(pkl_path: Path, out_png: Path) -> None:
-    rows = [r for r in load_pickle_stream(pkl_path)
-            if "acquisition_time_s" in r and "shear_stress_MPa" in r and "avg_gouge_velocity" in r]
-    if not rows:
-        raise RuntimeError("No local velocity rows found in pickle.")
-    rows.sort(key=lambda r: _safe_float(r["acquisition_time_s"]))
-    t = np.array([_safe_float(r["acquisition_time_s"]) for r in rows])
-    shear = np.array([_safe_float(r["shear_stress_MPa"]) for r in rows])
-    mean = np.array([1e4 * _safe_float(r["avg_gouge_velocity"]) for r in rows])
-    kin = np.array([_safe_float(r.get("kinematic_velocity_m_s")) for r in rows])
-    fig, ax1 = plt.subplots()
-    ax2 = ax1.twinx()
-    ax1.plot(t, shear, color="tab:orange", label="Shear stress")
-    ax2.plot(t, mean, "--", color="0.6", label="Arithmetic mean of model parameters")
-    ax2.plot(t, kin, color="tab:blue", marker=".", label="Arrival-equivalent gouge velocity")
-    ax1.set_xlabel("Time (s)")
-    ax1.set_ylabel("Shear stress (MPa)")
-    ax2.set_ylabel("Gouge velocity [m/s]")
-    ax2.legend(loc="best")
-    if not np.isfinite(kin).any():
-        ax2.set_title("Kinematic velocity unavailable in saved records")
-    ax1.grid(True, which="both", linestyle="--", linewidth=0.5)
-    fig.tight_layout()
-    fig.savefig(out_png, dpi=200)
-    plt.close(fig)
-
-
-def build_common_x_ref(rows_with_profiles: list[dict], *, dx_target: float | None = None) -> np.ndarray:
-    """
-    Build a common physical x-axis (cm).
-    Strategy: use the earliest (typically largest) domain as reference.
-    If later grids shrink, we will fill outside-domain with NaNs.
-    """
-    # Sort by time
-    rows_sorted = sorted(rows_with_profiles, key=lambda r: _safe_float(r["acquisition_time_s"]))
-    x0 = np.asarray(rows_sorted[0]["x_axis_cm"], dtype=float)
-
-    if dx_target is None:
-        # estimate dx from first axis
-        if x0.size < 2:
-            raise ValueError("x_axis_cm too short to infer dx.")
-        dx_target = float(np.median(np.diff(x0)))
-
-    # Build uniform reference axis spanning the first record
-    x_ref = np.arange(x0.min(), x0.max() + 0.5 * dx_target, dx_target, dtype=float)
-    return x_ref
-
-
-def resample_profile_to_x_ref(x: np.ndarray, y: np.ndarray, x_ref: np.ndarray) -> np.ndarray:
-    """
-    Interpolate y(x) onto x_ref.
-    Outside the original domain: NaN (so plots show missing where grid shrank).
-    """
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-
-    # Ensure strictly increasing for interpolation
-    order = np.argsort(x)
-    x = x[order]
-    y = y[order]
-
-    y_ref = np.full_like(x_ref, np.nan, dtype=float)
-    inside = (x_ref >= x[0]) & (x_ref <= x[-1])
-    if np.any(inside):
-        y_ref[inside] = np.interp(x_ref[inside], x, y)
-    return y_ref
-
-
-def plot_profile_evolution_from_pickle(
-    pkl_path: Path,
-    out_vel_png: Path,
-    out_damp_png: Path,
-) -> None:
-    rows = load_pickle_stream(pkl_path)
-
-    # Keep only rows that contain profiles and x axis
-    prof_rows = []
-    for r in rows:
-        if (r.get("velocity_profile", None) is not None) and (r.get("x_axis_cm", None) is not None):
-            if "acquisition_time_s" in r:
-                prof_rows.append(r)
-
-    if not prof_rows:
-        raise RuntimeError("No rows with velocity_profile + x_axis_cm found in pickle.")
-
-    prof_rows.sort(key=lambda r: _safe_float(r["acquisition_time_s"]))
-
-    # Common physical x reference (cm)
-    x_ref = build_common_x_ref(prof_rows)
-
-    # Build matrices
-    t = np.array([_safe_float(r["acquisition_time_s"]) for r in prof_rows], dtype=float)
-
-    vel_mat = []
-    damp_mat = []
-    have_damp = True
-
-    for r in prof_rows:
-        x = np.asarray(r["x_axis_cm"], dtype=float)
-        v = np.asarray(r["velocity_profile"], dtype=float)
-        vel_mat.append(resample_profile_to_x_ref(x, v, x_ref))
-
-        d = r.get("damping_profile", None)
-        if d is None:
-            have_damp = False
-        else:
-            d = np.asarray(d, dtype=float)
-            damp_mat.append(resample_profile_to_x_ref(x, d, x_ref))
-
-    vel_mat = np.vstack(vel_mat)  # shape: (nt, nx_ref)
-
-    # ---- Velocity heatmap ----
-    fig, ax = plt.subplots()
-    im = ax.imshow(
-        vel_mat,
-        aspect="auto",
-        origin="lower",
-        interpolation="nearest",
-        extent=[x_ref[0], x_ref[-1], t[0], t[-1]],
-    )
-    ax.set_xlabel("x (cm)")
-    ax.set_ylabel("Time (s)")
-    ax.set_title("Velocity profile evolution")
-    fig.colorbar(im, ax=ax)
-    fig.tight_layout()
-    fig.savefig(out_vel_png, dpi=200)
-    plt.close(fig)
-
-    # ---- Damping heatmap (if present) ----
-    if have_damp and damp_mat:
-        damp_mat = np.vstack(damp_mat)
-
-        fig, ax = plt.subplots()
-        im = ax.imshow(
-            damp_mat,
-            aspect="auto",
-            origin="lower",
-            interpolation="nearest",
-            extent=[x_ref[0], x_ref[-1], t[0], t[-1]],
-        )
-        ax.set_xlabel("x (cm)")
-        ax.set_ylabel("Time (s)")
-        ax.set_title("Damping profile evolution")
-        fig.colorbar(im, ax=ax)
-        fig.tight_layout()
-        fig.savefig(out_damp_png, dpi=200)
-        plt.close(fig)
-
-
 def min_assembly_velocity(assembly_dict: Dict[str, Any]):
     wt = assembly_dict["wave_type"]
     velocities = [
@@ -476,38 +158,6 @@ def max_assembly_velocity(assembly_dict: Dict[str, Any]):
         ])
     return max(velocities)
         
-def update_assembly_dict_with_mech_data(
-    assembly_dict: Dict[str, Any],
-    mech_data: Tuple,
-) -> None:
-    """
-    Update assembly_dict with per-waveform mechanical data entry
-    """
-
-    try: 
-        assembly_dict["gouge_thickness_1"]      = mech_data.rgt_lt_mm / 10.0     # one layer thickness in mm -> convert to cm
-        assembly_dict["gouge_thickness_2"]      = mech_data.rgt_lt_mm / 10.0     # for now, layers are assumed to have same thickness
-        assembly_dict["ec_disp_mm"]             = mech_data.ec_disp_mm
-        assembly_dict["rec_n"]                  = int(mech_data.records_na)
-
-    except AttributeError:
-        assembly_dict["gouge_thickness_1"]      = mech_data.lt_ec_mm / (10.0)     # entire layer thickness in mm -> divide by 2 (2 layer) and convert to cm
-        assembly_dict["gouge_thickness_2"]      = mech_data.lt_ec_mm / (10.0)     # for now, layers are assumed to have same thickness
-        assembly_dict["ec_disp_mm"]             = mech_data.lp_disp_mm
-        assembly_dict["rec_n"]                  = mech_data.Index
-
-    assembly_dict["normal_stress"]          = mech_data.normal_stress_MPa
-    assembly_dict["shear_stress"]           = mech_data.shear_stress_MPa
-    assembly_dict["acquisition_time"]       = mech_data.time_s
-    assembly_dict['idx_wave']               = mech_data.uw_idx
-    # define assembly sample_dimensions all together. It is usefull for handling forward modeling 
-    assembly_dict["sample_dimensions"] = [
-                                            assembly_dict["side1_params"]["z_pzt2grove"],
-                                            assembly_dict["gouge_thickness_1"] ,
-                                            assembly_dict["central_params"]["z"],
-                                            assembly_dict["gouge_thickness_2"],
-                                            assembly_dict["side2_params"]["z_pzt2grove"],
-                                        ]
         
 def set_assembly_dict_guessed_with_gouge_velocity_and_damping(
     assembly_dict: Dict[str, Any],
@@ -612,106 +262,6 @@ def plot_with_windows(time_us, waveform, windows, title="Waveform with predicted
 _LOCAL_INVERSION_WORKER_CONTEXT: Dict[str, Any] = {}
 
 
-def _build_local_result_row(
-    rec_n: int,
-    assembly_dict: Dict[str, Any],
-    simulation: UltrasonicModeler,
-    result_local: Dict[str, Any],
-) -> Dict[str, Any]:
-    """Build the serialisable payload saved for one local inversion."""
-
-    gouge_payload = extract_gouge_profiles(simulation)
-    objective = getattr(simulation, "objective_components", {})
-    local_spectral = result_local.get("local_spectral_diagnostics")
-
-    result_row = {
-        "rec_n": rec_n,
-        "idx_wave": int(assembly_dict["idx_wave"]),
-        "acquisition_time_s": float(assembly_dict["acquisition_time"]),
-        "normal_stress_MPa": float(assembly_dict["normal_stress"]),
-        "shear_stress_MPa": float(assembly_dict["shear_stress"]),
-        "ec_disp_mm": float(assembly_dict["ec_disp_mm"]),
-        "gouge_thickness_1_cm": float(assembly_dict["gouge_thickness_1"]),
-        "gouge_thickness_2_cm": float(assembly_dict["gouge_thickness_2"]),
-        "x_axis_cm": simulation.grid_handler.spatial_axis.copy(),
-        "misfit": float(simulation.misfit),
-        "relative_l2_misfit": objective.get("relative_l2"),
-        "amplitude_misfit": objective.get("amplitude_misfit"),
-        "spectral_shape_misfit": objective.get("spectral_shape_misfit"),
-        "phase_misfit": objective.get("phase_misfit"),
-        "synthetic_to_recorded_amplitude_ratio": objective.get(
-            "amplitude_ratio"
-        ),
-        "waveform_correlation": objective.get("correlation"),
-        "spectral_gamma": objective.get("spectral_gamma"),
-        "local_update_strategy": getattr(simulation, "local_update_strategy", "material_search"),
-        "local_iteration_history": list(
-            getattr(simulation, "local_inversion_history", [])
-        ),
-        "reference_trace_scale": float(simulation.reference_trace_scale),
-        "local_spectral_shape_distance": (
-            None
-            if local_spectral is None
-            else local_spectral["recorded_vs_simulated_distance"]
-        ),
-        "local_stf_recorded_spectral_shape_distance": (
-            None
-            if local_spectral is None
-            else local_spectral["stf_vs_recorded_distance"]
-        ),
-        "local_spectral_frequency_min_mhz": (
-            None
-            if local_spectral is None
-            else local_spectral["frequency_min_mhz"]
-        ),
-        "local_spectral_frequency_max_mhz": (
-            None
-            if local_spectral is None
-            else local_spectral["frequency_max_mhz"]
-        ),
-        "avg_gouge_velocity": float(
-            getattr(simulation, "average_gouge_velocity", np.nan)
-        ),
-        "avg_gouge_damping": float(
-            getattr(simulation, "average_gouge_damping", np.nan)
-        ),
-        "velocity_profile": (
-            simulation.velocity_model_handler.velocity_array.copy()
-        ),
-        "damping_profile": (
-            simulation.velocity_model_handler.damping_array.copy()
-            if hasattr(simulation.velocity_model_handler, "damping_array")
-            else None
-        ),
-        "gouge_1_eta": gouge_payload["gouge_1"]["eta"],
-        "gouge_1_velocity": gouge_payload["gouge_1"]["velocity"],
-        "gouge_1_damping": gouge_payload["gouge_1"]["damping"],
-        "gouge_1_thickness_cm": gouge_payload["gouge_1"]["thickness_cm"],
-        "gouge_2_eta": gouge_payload["gouge_2"]["eta"],
-        "gouge_2_velocity": gouge_payload["gouge_2"]["velocity"],
-        "gouge_2_damping": gouge_payload["gouge_2"]["damping"],
-        "gouge_2_thickness_cm": gouge_payload["gouge_2"]["thickness_cm"],
-    }
-    # From this version onward every completed record is also a restart
-    # checkpoint.  The state deliberately excludes the full space-time
-    # wavefield, so its size is O(nx + nt), not O(nx * nt).
-    result_row["local_continuation_state"] = (
-        capture_local_continuation_state(assembly_dict, simulation)
-    )
-    result_row["local_stopping"] = deepcopy(getattr(simulation, "local_stop_diagnostics", None))
-    # KINEMATIC_VELOCITY_LABEL_V1
-    from lab_uw.inversion.kinematics import result_fields
-    result_row.update(result_fields(simulation))
-    # LOCAL_MATERIAL_COORDINATES_V1_RESULT
-    from lab_uw.inversion.parameters import annotate_result
-    annotate_result(result_row, simulation)
-    from lab_uw.data_io.calibrated_source import annotate_source
-    annotate_source(result_row, getattr(simulation, "stf_handler", None))
-    from lab_uw.execution.reuse import annotate_result as annotate_reuse
-    annotate_reuse(result_row, simulation)
-    return result_row
-
-
 def _initialize_local_inversion_worker(
     paired_rows,
     observed_waveform_data: np.ndarray,
@@ -735,22 +285,6 @@ def _initialize_local_inversion_worker(
     }
 
 
-def _adaptive_callbacks():
-    """Expose the driver operations needed by the adaptive runners."""
-    return dict(
-        _build_local_result_row=_build_local_result_row,
-        _capture_local_continuation_state=capture_local_continuation_state,
-        _rebuild_simulation_from_saved_row=_rebuild_simulation_from_saved_row,
-        _restore_local_continuation_state=restore_local_continuation_state,
-        _run_parallel_local_inversions=_run_parallel_local_inversions,
-        compute_dds_travel_time=compute_dds_travel_time,
-        local_refine_waveform=local_refine_waveform,
-        update_assembly_dict_with_mech_data=(
-            update_assembly_dict_with_mech_data
-        ),
-    )
-
-
 def _run_local_inversion_chunk(
     row_positions: list[int],
     continuation_state: Dict[str, Any] | None = None,
@@ -762,7 +296,7 @@ def _run_local_inversion_chunk(
 
     if selection.is_independent(_LOCAL_INVERSION_WORKER_CONTEXT["params"]):
         return independent.run_chunk(
-            _adaptive_callbacks(), _LOCAL_INVERSION_WORKER_CONTEXT,
+            _LOCAL_INVERSION_WORKER_CONTEXT,
             row_positions, continuation_state,
         )
 
@@ -841,7 +375,7 @@ def _run_local_inversion_chunk(
 
         simulation = accepted_simulation
 
-        local_row = _build_local_result_row(
+        local_row = build_local_result_row(
             rec_n=rec_n,
             assembly_dict=assembly_lane,
             simulation=simulation,
@@ -1684,7 +1218,7 @@ def _resume_local_inversions_from_pickle(
         anchor_simulation = result_local.get("simulation_handler")
         if anchor_simulation is None:
             raise RuntimeError("resume could not refine the anchor waveform")
-        anchor_local_row = _build_local_result_row(
+        anchor_local_row = build_local_result_row(
             rec_n=anchor_rec_n,
             assembly_dict=anchor_assembly,
             simulation=anchor_simulation,
@@ -1806,42 +1340,6 @@ def _resume_local_inversions_from_pickle(
             stream.flush()
 
 
-def _write_local_summary_plots(
-    pkl_path: Path,
-    params: Dict[str, Any],
-) -> None:
-    if not params.get("run_local_inversion", True):
-        print("Local inversion disabled: skipped local profile-evolution plots.")
-        return
-
-    out_g1 = pkl_path.with_name(
-        pkl_path.stem + "_gouge1_profiles_vs_time_with_shear.png"
-    )
-    plot_gouge_layer_colormap_with_shear(pkl_path, out_g1, layer=1)
-    print(f"Saved: {out_g1}")
-
-    out_g2 = pkl_path.with_name(
-        pkl_path.stem + "_gouge2_profiles_vs_time_with_shear.png"
-    )
-    plot_gouge_layer_colormap_with_shear(pkl_path, out_g2, layer=2)
-    print(f"Saved: {out_g2}")
-
-    out1 = pkl_path.with_name(
-        pkl_path.stem + "_shear_and_vkin_vs_time.png"
-    )
-    plot_shear_and_avg_velocity_from_pickle(pkl_path, out1)
-    print(f"Saved: {out1}")
-
-    out_vel = pkl_path.with_name(
-        pkl_path.stem + "_velocity_profiles_vs_time.png"
-    )
-    out_dmp = pkl_path.with_name(
-        pkl_path.stem + "_damping_profiles_vs_time.png"
-    )
-    plot_profile_evolution_from_pickle(pkl_path, out_vel, out_dmp)
-    print(f"Saved: {out_vel}")
-    print(f"Saved: {out_dmp}")
-
 # Function Definitions
 def process_uw_file(
     infile_path: Path,
@@ -1862,6 +1360,7 @@ def process_uw_file(
     """
 
     from lab_uw.configuration.experiment import validate_global_search
+    from lab_uw.workflows.local_report import write_local_summary
 
     validate_global_search(params)
     # ADAPTIVE_NOISE_REFERENCE_V1
@@ -1870,7 +1369,20 @@ def process_uw_file(
         annotate_global, enabled, is_independent, prepare_params,
     )
 
-    runner = independent if is_independent(params) else sequential
+    if is_independent(params):
+        from functools import partial
+
+        run_sequence = partial(
+            independent.run_sequence,
+            run_workers=_run_parallel_local_inversions,
+        )
+        resume_file = partial(
+            independent.resume_file,
+            run_workers=_run_parallel_local_inversions,
+        )
+    else:
+        run_sequence = sequential.run_sequence
+        resume_file = sequential.resume_file
     params = prepare_params(params)
     outdir_path_l2norm = params["outdir_path_l2norm"]
     start_time = tm.time()
@@ -1892,9 +1404,6 @@ def process_uw_file(
 
         continue_saved_waveform(
             rebuild_simulation=_rebuild_simulation_from_saved_row,
-            restore_state=restore_local_continuation_state,
-            build_result_row=_build_local_result_row,
-            compute_travel_time=compute_dds_travel_time,
             paired=paired,
             observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata,
@@ -1983,14 +1492,13 @@ def process_uw_file(
     # sys.exit()
 
     results_pkl = outfile_path.with_suffix(".pkl")
-    results_summary = []      # list of dicts for pandas
-    results_by_rec_n = {}     # rec_n -> dict
 
     if enabled(params) and results_pkl.exists() and results_pkl.stat().st_size:
         if not params.get("resume_from_pickle", True):
             raise ValueError("Adaptive results already exist: enable resume_from_pickle or use a new output folder.")
-        runner.resume_file(
-            _adaptive_callbacks(), results_pkl=results_pkl,
+        resume_file(
+            rebuild_simulation=_rebuild_simulation_from_saved_row,
+            results_pkl=results_pkl,
             paired_rows=paired_rows,
             observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata,
@@ -1998,9 +1506,7 @@ def process_uw_file(
             params=params, assembly_dict=assembly_dict,
             stf_handler=stf_handler,
         )
-        sequential.write_summary(
-            _write_local_summary_plots, results_pkl, params
-        )
+        write_local_summary(results_pkl, params)
         return
     if (
         params.get("resume_from_pickle", True)
@@ -2008,10 +1514,7 @@ def process_uw_file(
         and results_pkl.exists()
         and results_pkl.stat().st_size > 0
     ):
-        existing_rows = load_pickle_stream(
-            results_pkl,
-            repair_incomplete_tail=True,
-        )
+        existing_rows = load_pickle_stream(results_pkl)
         if existing_rows:
             if params.get("elastic_material_search_enabled", False):
                 global_rows = [r for r in existing_rows if _is_global_result_row(r)]
@@ -2037,9 +1540,8 @@ def process_uw_file(
                 assembly_dict=assembly_dict,
                 stf_handler=stf_handler,
             )
-            sequential.write_summary(
-                _write_local_summary_plots, results_pkl, params
-            )
+            del existing_rows
+            write_local_summary(results_pkl, params)
             print(
                 f"--- {tm.time() - start_time:.2f} seconds for resuming "
                 f"{infile_path.name} ---"
@@ -2471,8 +1973,6 @@ def process_uw_file(
                     global_row, paired_rows, waveform_metadata, stf_handler,
                     params, observed_waveform_data,
                 )
-                results_summary.append(global_row)
-                results_by_rec_n[rec_n] = global_row
                 pickle.dump(global_row, f_results, protocol=pickle.HIGHEST_PROTOCOL)
                 f_results.flush()
 
@@ -2480,8 +1980,8 @@ def process_uw_file(
             # 2) LOCAL refine on subsequent waveforms
             # -----------------------------
             if enabled(params):
-                runner.run_sequence(
-                    _adaptive_callbacks(), paired_rows=paired_rows,
+                run_sequence(
+                    paired_rows=paired_rows,
                     start_position=row_position,
                     observed_waveform_data=observed_waveform_data,
                     waveform_metadata=waveform_metadata,
@@ -2511,7 +2011,7 @@ def process_uw_file(
 
             last_good_result = result_local
             sim = last_good_result["simulation_handler"]
-            local_row = _build_local_result_row(
+            local_row = build_local_result_row(
                 rec_n=rec_n,
                 assembly_dict=assembly_dict,
                 simulation=sim,
@@ -2524,8 +2024,6 @@ def process_uw_file(
                 params.get("local_records_per_worker", 3)
             )
 
-            results_summary.append(local_row)
-            results_by_rec_n[rec_n] = local_row
             pickle.dump(local_row, f_results, protocol=pickle.HIGHEST_PROTOCOL)
             f_results.flush()
 
@@ -2556,9 +2054,6 @@ def process_uw_file(
                     stf_handler=stf_handler,
                 )
                 for _, parallel_row in parallel_rows:
-                    parallel_rec_n = int(parallel_row["rec_n"])
-                    results_summary.append(parallel_row)
-                    results_by_rec_n[parallel_rec_n] = parallel_row
                     pickle.dump(
                         parallel_row,
                         f_results,
@@ -2567,7 +2062,7 @@ def process_uw_file(
                     f_results.flush()
                 break
 
-    sequential.write_summary(_write_local_summary_plots, results_pkl, params)
+    write_local_summary(results_pkl, params)
     print(f"--- {tm.time() - start_time:.2f} seconds for processing {infile_path.name} ---")
 
 
@@ -4281,139 +3776,6 @@ def global_search_run(args):
         gouge_velocity, L2norm_new, misfit_interval, gouge_damping,
         float(spectral["recorded_vs_simulated_distance"]),
     )
-
-def local_refine_waveform(
-    outfile_name: str,
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-    simulation: UltrasonicModeler,
-    stf_handler: UltrasonicDataHandler,
-) -> Dict[str, Union[float, np.ndarray, None]]:
-    """
-    Local-only continuation step: forward_simulation + inject prior model + run_local_inversion.
-    No global grid search.
-
-    Does not change I/O of forward_simulation or run_local_inversion; it only sets initial model arrays.
-    """
-
-    # ADAPTIVE_REUSE_WITHOUT_FORWARD_V1
-    if params.get("_adaptive_reuse", False):
-        from lab_uw.execution.reuse import reuse_without_forward
-        return reuse_without_forward(simulation, assembly_dict, params)
-    simulation.model_reuse_diagnostics = None
-
-    plot_save_interval = params["plot_save_interval"]
-    movie_save_interval = params["movie_save_interval"]
-    outdir_path_image = params["outdir_path_image"]
-    plot_sequence_index = int(
-        assembly_dict.get(
-            "_local_plot_counter",
-            assembly_dict["idx_wave"],
-        )
-    )
-
-    save_plot = (
-        plot_sequence_index % plot_save_interval == 0
-    )
-
-    save_movie = (
-        assembly_dict["idx_wave"] % movie_save_interval == 0
-    )
-
-    if save_plot:
-        record_output_path = Path(outdir_path_image / f"{outfile_name}")
-        record_output_path.mkdir(parents=True, exist_ok=True)
-        local_output_path = record_output_path / "local_inversion"
-        local_output_path.mkdir(parents=True, exist_ok=True)
-    else:
-        record_output_path = None
-        local_output_path = None
-    if save_movie:
-        movie_output_path = outdir_path_image / f"{outfile_name}.mp4"
-    else: movie_output_path = None
-
-    from lab_uw.processing.windows import local_direct_window
-    misfit_interval, stf_duration = local_direct_window(
-        simulation.observed_time, assembly_dict, stf_handler, params,
-        compute_dds_travel_time,
-    )
-    # Adaptive data gate is calibrated on one fixed signal window.
-    # Use EXACTLY that window for each local objective as well.
-    if (params['adaptive_inversion']['enabled']
-            and (params['adaptive_inversion']['signal_window_source'] == 'local'
-                 or params['adaptive_inversion']['signal_window_us'] is not None)
-            and hasattr(simulation, 'adaptive_signal_mask')):
-        misfit_interval = np.flatnonzero(simulation.adaptive_signal_mask)
-        if misfit_interval.size == 0:
-            raise ValueError('Adaptive signal window is empty')
-    simulation.misfit_interval = misfit_interval
-    simulation.assembly_dict = assembly_dict
-
-    # Only projected L-BFGS drives the local inversion. Its step sizes,
-    # acceptance and convergence controls live in params["local_optimizer"].
-    from lab_uw.inversion.local_setup import configure_local_optimizer
-    configure_local_optimizer(simulation, params)
-    simulation.run_local_inversion(
-        n_iterations=params["n_iterations"],
-        stf_duration=stf_duration,
-        spectral_gamma=float(params["local_spectral_gamma"]),
-        objective_taper_fraction=float(params["local_objective_taper_fraction"]),
-        update_strategy="material_search",
-        amplitude_scale_mode="profiled",
-        enable_plotting=save_plot,
-        make_movie=False,
-        plot_output_path=local_output_path,
-        plot_name_prefix=outfile_name,
-        movie_output_path=movie_output_path,
-        retain_wavefield=bool(params["local_retain_wavefield"]),
-    )
-
-    # Diagnose the model that was actually accepted by the local inversion.
-    # Compute the scalar for every waveform, but write figures only for the
-    # records selected by plot_save_interval.
-    local_spectral_result = None
-    if params["local_spectral_diagnostics_enabled"]:
-        spectral_output_directory = (
-            local_output_path
-            if record_output_path is not None
-            else None
-        )
-        local_spectral_result = simulation.write_direct_arrival_spectral_diagnostics(
-            output_directory=spectral_output_directory,
-            frequency_min_mhz=float(params.get("frequency_min", 0.0)),
-            frequency_max_mhz=float(params["frequency_cutoff"]),
-        )
-        print(
-            "post-local direct-arrival spectral shape distance: "
-            f"Df={local_spectral_result['recorded_vs_simulated_distance']:.4f} "
-            f"over {local_spectral_result['frequency_min_mhz']:.2f}-"
-            f"{local_spectral_result['frequency_max_mhz']:.2f} MHz"
-        )
-
-    # Carry the layer means into the next waveform only as travel-time/window
-    # predictors.  The full nodal profiles remain in the simulation handler
-    # and are the actual starting model of the next local inversion.
-    idx_dict = simulation.velocity_model_handler.idx_dict
-    for layer_number in (1, 2):
-        layer_indices = idx_dict[f"gouge_{layer_number}"]
-        assembly_dict[f"gouge_velocity_{layer_number}"] = float(
-            np.mean(simulation.velocity_model_handler.velocity_array[layer_indices])
-        )
-        assembly_dict[f"gouge_damping_{layer_number}"] = float(
-            np.mean(simulation.velocity_model_handler.damping_array[layer_indices])
-        )
-
-    # Return in the same schema as global_search_homogeneus
-    return {
-        "gouge_velocity_list": None,
-        "best_gouge_velocity": assembly_dict["gouge_velocity_1"],
-        "gouge_damping_list": None,
-        "best_gouge_damping": assembly_dict["gouge_damping_1"],
-        "L2norm_waveform_list": None,
-        "local_spectral_diagnostics": local_spectral_result,
-        "simulation_handler": simulation
-    }
-
 
 def _load_experiment_cli():
     """Resolve CLI inputs before any experiment data is accessed."""

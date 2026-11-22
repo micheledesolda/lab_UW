@@ -685,6 +685,31 @@ def annotate_global(
         return resume_fingerprint(identity)
 
 
+def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
+    """Update the DDS assembly from one synchronized record."""
+    try:
+        thickness = mech_data.rgt_lt_mm / 10.0  # mm to cm per gouge
+        displacement = mech_data.ec_disp_mm
+        record = int(mech_data.records_na)
+    except AttributeError:
+        thickness = mech_data.lt_ec_mm / 10.0
+        displacement = mech_data.lp_disp_mm
+        record = mech_data.Index
+
+    assembly_dict.update(
+        gouge_thickness_1=thickness, gouge_thickness_2=thickness,
+        ec_disp_mm=displacement, rec_n=record,
+        normal_stress=mech_data.normal_stress_MPa,
+        shear_stress=mech_data.shear_stress_MPa,
+        acquisition_time=mech_data.time_s, idx_wave=mech_data.uw_idx,
+        sample_dimensions=[
+            assembly_dict["side1_params"]["z_pzt2grove"], thickness,
+            assembly_dict["central_params"]["z"], thickness,
+            assembly_dict["side2_params"]["z_pzt2grove"],
+        ],
+    )
+
+
 def build_time_paired_waveform_mech_table(
     observed_waveform_data: np.ndarray,
     waveform_metadata: Dict[str, Any],

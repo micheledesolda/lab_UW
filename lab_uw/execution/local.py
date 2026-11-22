@@ -1,0 +1,144 @@
+"""Prepare and execute one local inversion from an accepted model."""
+
+from pathlib import Path
+from typing import Any, Dict, Union
+
+import numpy as np
+
+from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.modeling.modeler import UltrasonicModeler
+
+
+def local_refine_waveform(
+    outfile_name: str,
+    params: Dict[str, Any],
+    assembly_dict: Dict[str, Any],
+    simulation: UltrasonicModeler,
+    stf_handler: UltrasonicDataHandler,
+) -> Dict[str, Union[float, np.ndarray, None]]:
+    """Refine the accepted model on the current waveform."""
+
+    # ADAPTIVE_REUSE_WITHOUT_FORWARD_V1
+    if params.get("_adaptive_reuse", False):
+        from lab_uw.execution.reuse import reuse_without_forward
+        return reuse_without_forward(simulation, assembly_dict, params)
+    simulation.model_reuse_diagnostics = None
+
+    plot_save_interval = params["plot_save_interval"]
+    movie_save_interval = params["movie_save_interval"]
+    outdir_path_image = params["outdir_path_image"]
+    plot_sequence_index = int(
+        assembly_dict.get(
+            "_local_plot_counter",
+            assembly_dict["idx_wave"],
+        )
+    )
+
+    save_plot = (
+        plot_sequence_index % plot_save_interval == 0
+    )
+
+    save_movie = (
+        assembly_dict["idx_wave"] % movie_save_interval == 0
+    )
+
+    if save_plot:
+        record_output_path = Path(outdir_path_image / f"{outfile_name}")
+        record_output_path.mkdir(parents=True, exist_ok=True)
+        local_output_path = record_output_path / "local_inversion"
+        local_output_path.mkdir(parents=True, exist_ok=True)
+    else:
+        record_output_path = None
+        local_output_path = None
+    if save_movie:
+        movie_output_path = outdir_path_image / f"{outfile_name}.mp4"
+    else:
+        movie_output_path = None
+
+    from lab_uw.processing.windows import local_direct_window
+    misfit_interval, stf_duration = local_direct_window(
+        simulation.observed_time, assembly_dict, stf_handler, params,
+        compute_dds_travel_time,
+    )
+    # Adaptive data gate is calibrated on one fixed signal window.
+    # Use EXACTLY that window for each local objective as well.
+    adaptive = params["adaptive_inversion"]
+    if (
+        adaptive["enabled"]
+        and (adaptive["signal_window_source"] == "local"
+             or adaptive["signal_window_us"] is not None)
+        and hasattr(simulation, "adaptive_signal_mask")
+    ):
+        misfit_interval = np.flatnonzero(simulation.adaptive_signal_mask)
+        if misfit_interval.size == 0:
+            raise ValueError('Adaptive signal window is empty')
+    simulation.misfit_interval = misfit_interval
+    simulation.assembly_dict = assembly_dict
+
+    # Only projected L-BFGS drives the local inversion. Its step sizes,
+    # acceptance and convergence controls live in local_optimizer.
+    from lab_uw.inversion.local_setup import configure_local_optimizer
+    configure_local_optimizer(simulation, params)
+    simulation.run_local_inversion(
+        n_iterations=params["n_iterations"],
+        stf_duration=stf_duration,
+        spectral_gamma=float(params["local_spectral_gamma"]),
+        objective_taper_fraction=float(
+            params["local_objective_taper_fraction"],
+        ),
+        update_strategy="material_search",
+        amplitude_scale_mode="profiled",
+        enable_plotting=save_plot,
+        make_movie=False,
+        plot_output_path=local_output_path,
+        plot_name_prefix=outfile_name,
+        movie_output_path=movie_output_path,
+        retain_wavefield=bool(params["local_retain_wavefield"]),
+    )
+
+    # Retain the scalar even when figures are disabled for this record.
+    local_spectral_result = None
+    if params["local_spectral_diagnostics_enabled"]:
+        spectral_output_directory = (
+            local_output_path
+            if record_output_path is not None
+            else None
+        )
+        diagnostic = simulation.write_direct_arrival_spectral_diagnostics
+        local_spectral_result = diagnostic(
+            output_directory=spectral_output_directory,
+            frequency_min_mhz=float(params.get("frequency_min", 0.0)),
+            frequency_max_mhz=float(params["frequency_cutoff"]),
+        )
+        distance = local_spectral_result["recorded_vs_simulated_distance"]
+        print(
+            "post-local direct-arrival spectral shape distance: "
+            f"Df={distance:.4f} "
+            f"over {local_spectral_result['frequency_min_mhz']:.2f}-"
+            f"{local_spectral_result['frequency_max_mhz']:.2f} MHz"
+        )
+
+    # Layer means predict arrival times. The next solve starts from the
+    # full nodal profiles.
+    model = simulation.velocity_model_handler
+    idx_dict = model.idx_dict
+    for layer_number in (1, 2):
+        layer_indices = idx_dict[f"gouge_{layer_number}"]
+        assembly_dict[f"gouge_velocity_{layer_number}"] = float(
+            np.mean(model.velocity_array[layer_indices])
+        )
+        assembly_dict[f"gouge_damping_{layer_number}"] = float(
+            np.mean(model.damping_array[layer_indices])
+        )
+
+    # Return in the same schema as global_search_homogeneus
+    return {
+        "gouge_velocity_list": None,
+        "best_gouge_velocity": assembly_dict["gouge_velocity_1"],
+        "gouge_damping_list": None,
+        "best_gouge_damping": assembly_dict["gouge_damping_1"],
+        "L2norm_waveform_list": None,
+        "local_spectral_diagnostics": local_spectral_result,
+        "simulation_handler": simulation
+    }

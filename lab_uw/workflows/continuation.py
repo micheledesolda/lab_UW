@@ -9,9 +9,11 @@ import pickle
 
 import numpy as np
 
+from lab_uw.modeling.geometry import compute_dds_travel_time
 from lab_uw.data_io.adaptive_results import (
     DEFAULT_ADDITIONAL_ITERATIONS,
-    load_pickle_stream,
+    build_local_result_row, load_pickle_stream,
+    restore_local_continuation_state,
     merge_iteration_history,
     restore_checkpoint_runtime,
 )
@@ -86,7 +88,6 @@ def _legacy_window(
     assembly,
     simulation,
     params,
-    compute_travel_time,
     settings,
 ):
     """Recover the window used before layer means were updated for the
@@ -142,7 +143,7 @@ def _legacy_window(
                 "Imposta local_restart['misfit_interval_us'] con gli "
                 "estremi della run originale."
             )
-    arrival = compute_travel_time(assembly, float(c1), float(c2))
+    arrival = compute_dds_travel_time(assembly, float(c1), float(c2))
     stf = simulation.stf_handler
     stf_time = np.asarray(stf.metadata["time_ax_waveform"])
     return direct_misfit_interval(
@@ -213,9 +214,6 @@ def continue_saved_waveform(
     base_assembly,
     infile_path,
     rebuild_simulation,
-    restore_state,
-    build_result_row,
-    compute_travel_time,
     configuration=None,
 ):
     """Run one new local batch and write a separate global+local
@@ -232,7 +230,7 @@ def continue_saved_waveform(
     )
     # Reading is non-mutating: never repair/truncate the source pickle
     # here.
-    rows = load_pickle_stream(source_pickle, repair_incomplete_tail=False)
+    rows = load_pickle_stream(source_pickle)
     globals_ = [row for row in rows if "global_best_misfit" in row]
     if len(globals_) != 1:
         raise ValueError(
@@ -279,7 +277,7 @@ def continue_saved_waveform(
         params=params,
         base_assembly=base_assembly,
     )
-    assembly = restore_state(simulation, state)
+    assembly = restore_local_continuation_state(simulation, state)
     exact_runtime = restore_checkpoint_runtime(
         simulation, state, observed, observed_time
     )
@@ -307,7 +305,6 @@ def continue_saved_waveform(
             assembly,
             simulation,
             params,
-            compute_travel_time,
             settings,
         )
     gamma = float(
@@ -468,7 +465,7 @@ def continue_saved_waveform(
                 frequency_max_mhz=params["frequency_cutoff"],
             )
         )
-    result_row = build_result_row(
+    result_row = build_local_result_row(
         int(saved["rec_n"]), assembly, simulation, result
     )
     result_row["density_profile"] = (

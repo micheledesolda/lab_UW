@@ -16,9 +16,14 @@ import numpy as np
 
 from . import selection
 from lab_uw.data_io.adaptive_results import (
-    build_checkpoint_row, write_plan_diagnostics, write_checkpoint,
+    apply_checkpoint_runtime, iter_result_rows, build_checkpoint_row,
+    capture_local_continuation_state,
+    restore_local_continuation_state, write_plan_diagnostics, write_checkpoint,
     merge_iteration_history,
 )
+from lab_uw.modeling.geometry import compute_dds_travel_time
+from .local import local_refine_waveform
+from .selection import update_assembly_dict_with_mech_data
 from lab_uw.inversion.kinematics import (
     ensure_reference,
     reference_from_state,
@@ -106,11 +111,11 @@ def _fresh_state(state):
     return state
 
 
-def _restore(functions, simulation, state, observed, time, *, exact=False):
+def _restore(simulation, state, observed, time, *, exact=False):
     """Restore the complete clock/source as well as the compact material
     state.
     """
-    assembly = functions["_restore_local_continuation_state"](
+    assembly = restore_local_continuation_state(
         simulation, state
     )
     rt = state["restart_runtime"]
@@ -124,17 +129,7 @@ def _restore(functions, simulation, state, observed, time, *, exact=False):
         raise ValueError(
             "Pending checkpoint does not contain this SAME waveform."
         )
-    for k, v in rt["grid"].items():
-        setattr(simulation.grid_handler, k, deepcopy(v))
-    for k, v in rt["simulation_time"].items():
-        setattr(simulation.sim_time_handler, k, deepcopy(v))
-    for k, v in saved.items():
-        if k != "observed_waveform":
-            setattr(simulation, k, deepcopy(v))
-    simulation.source_handler.time_function = rt[
-        "source_time_function"
-    ].copy()
-    simulation.observed_waveform = np.asarray(observed).copy()
+    apply_checkpoint_runtime(simulation, rt, observed_waveform=observed)
     simulation.wavefield_forward = None
     return assembly
 
@@ -159,54 +154,39 @@ def _read_prefix(path, paired_rows, *, identity=None):
     fingerprint = None
     last = None
     completed = []
-    end = 0
-    truncated = None
-    with Path(path).open("rb") as stream:
-        size = Path(path).stat().st_size
-        while stream.tell() < size:
-            try:
-                row = pickle.load(stream)
-            except EOFError:
-                truncated = end
-                break
-            except pickle.UnpicklingError as error:
-                if "truncated" in str(error).lower():
-                    truncated = end
-                    break
-                raise
-            end = stream.tell()
-            if "global_best_misfit" in row:
-                if global_row is not None or completed:
-                    raise ValueError(
-                        "Independent stream has multiple/misordered global"
-                        " rows."
-                    )
-                global_row = row
-                if identity is not None:
-                    fingerprint = selection.check_resume_identity(
-                        global_row, identity
-                    )
-            else:
-                meta = row.get("adaptive_independent")
-                if not meta or meta.get("schema") != SCHEMA:
-                    raise ValueError(
-                        "Sequential/legacy results cannot be mixed with"
-                        " independent results."
-                    )
-                if (
-                    fingerprint is not None
-                    and meta["fingerprint"] != fingerprint
-                ):
-                    raise ValueError(
-                        "Saved independent result fingerprint differs."
-                    )
-                position = positions[int(row["idx_wave"])]
-                if position != int(meta["position"]):
-                    raise ValueError(
-                        "Saved independent record position differs."
-                    )
-                completed.append(position)
-                last = row
+    for row in iter_result_rows(path):
+        if "global_best_misfit" in row:
+            if global_row is not None or completed:
+                raise ValueError(
+                    "Independent stream has multiple/misordered global"
+                    " rows."
+                )
+            global_row = row
+            if identity is not None:
+                fingerprint = selection.check_resume_identity(
+                    global_row, identity
+                )
+        else:
+            meta = row.get("adaptive_independent")
+            if not meta or meta.get("schema") != SCHEMA:
+                raise ValueError(
+                    "Sequential/legacy results cannot be mixed with"
+                    " independent results."
+                )
+            if (
+                fingerprint is not None
+                and meta["fingerprint"] != fingerprint
+            ):
+                raise ValueError(
+                    "Saved independent result fingerprint differs."
+                )
+            position = positions[int(row["idx_wave"])]
+            if position != int(meta["position"]):
+                raise ValueError(
+                    "Saved independent record position differs."
+                )
+            completed.append(position)
+            last = row
     if global_row is None:
         raise ValueError(
             "No global reference checkpoint in the independent stream."
@@ -217,32 +197,7 @@ def _read_prefix(path, paired_rows, *, identity=None):
             "Independent result stream must be a chronological prefix"
             " without duplicates or gaps."
         )
-    return global_row, last, anchor, anchor + len(completed), truncated
-
-
-def _repair_tail(path, truncate_to):
-    if truncate_to is None:
-        return
-    path = Path(path)
-    with path.open("rb") as f:
-        f.seek(truncate_to)
-        tail = f.read()
-    backup = path.with_name(
-        path.name
-        + ".incomplete_tail_"
-        + hashlib.sha256(tail).hexdigest()[:12]
-        + ".bak"
-    )
-    if not backup.exists():
-        backup.write_bytes(tail)
-    elif backup.read_bytes() != tail:
-        raise ValueError("Conflicting incomplete-tail backup.")
-    with path.open("r+b") as f:
-        f.truncate(truncate_to)
-    print(
-        f"Independent resume: incomplete tail retained at {backup}.",
-        flush=True,
-    )
+    return global_row, last, anchor, anchor + len(completed)
 
 
 def _check_job(row, manifest, position, *, seed_kind, seed_hash):
@@ -262,7 +217,6 @@ def _check_job(row, manifest, position, *, seed_kind, seed_hash):
 
 
 def _run_one(
-    functions,
     context,
     position,
     *,
@@ -301,7 +255,6 @@ def _run_one(
             seed_hash=seed_hash,
         )
         assembly = _restore(
-            functions,
             simulation,
             pending["local_continuation_state"],
             observed,
@@ -315,11 +268,11 @@ def _run_one(
         )
     else:
         assembly = _restore(
-            functions, simulation, _fresh_state(state), observed, time
+            simulation, _fresh_state(state), observed, time
         )
         simulation.local_inversion_history = []
         simulation.local_stop_diagnostics = None
-    functions["update_assembly_dict_with_mech_data"](
+    update_assembly_dict_with_mech_data(
         assembly_dict=assembly, mech_data=pair
     )
     assembly["_local_plot_counter"] = position - manifest["anchor"]
@@ -338,7 +291,7 @@ def _run_one(
     grid_before = simulation.grid_handler.spatial_axis.copy()
     suffix = "_reference_local" if role == "reference" else ""
     stem = f'{context["outfile_name"]}{suffix}_rec_n_{int(assembly["rec_n"])}'
-    result = functions["local_refine_waveform"](
+    result = local_refine_waveform(
         outfile_name=stem,
         params=local_params,
         assembly_dict=assembly,
@@ -362,9 +315,7 @@ def _run_one(
     )
     complete = ready or not s["require_verified_reference"]
     entry = manifest["plan"][position]
-    row = build_checkpoint_row(
-        functions["_build_local_result_row"], assembly, simulation, result
-    )
+    row = build_checkpoint_row(assembly, simulation, result)
     row["adaptive_state"] = {
         "schema": SCHEMA,
         "fingerprint": manifest["fingerprint"],
@@ -424,7 +375,7 @@ def _run_one(
     return row
 
 
-def run_chunk(functions, context, row_positions, continuation_state=None):
+def run_chunk(context, row_positions, continuation_state=None):
     """Hook called by the EXISTING one-process-per-chunk scheduler."""
     if len(row_positions) != 1:
         raise ValueError(
@@ -470,7 +421,6 @@ def run_chunk(functions, context, row_positions, continuation_state=None):
         flush=True,
     )
     row = _run_one(
-        functions,
         context,
         position,
         state=manifest["seed"],
@@ -487,7 +437,7 @@ def run_chunk(functions, context, row_positions, continuation_state=None):
     return row_positions, [(position, row)], None
 
 
-def _reuse_row(functions, context, manifest, position, reference):
+def _reuse_row(context, manifest, position, reference):
     """Keep historical model-reuse behavior, including mechanical grid
     shrink.
     """
@@ -498,7 +448,6 @@ def _reuse_row(functions, context, manifest, position, reference):
     )
     simulation = deepcopy(context["simulation_seed"])
     assembly = _restore(
-        functions,
         simulation,
         reference["local_continuation_state"],
         observed,
@@ -506,7 +455,7 @@ def _reuse_row(functions, context, manifest, position, reference):
             "observed_time"
         ],
     )
-    functions["update_assembly_dict_with_mech_data"](
+    update_assembly_dict_with_mech_data(
         assembly_dict=assembly, mech_data=pair
     )
     assembly["_local_plot_counter"] = position - manifest["anchor"]
@@ -529,7 +478,7 @@ def _reuse_row(functions, context, manifest, position, reference):
     )
     p.pop("_adaptive_resume_monitor", None)
     grid_before = simulation.grid_handler.spatial_axis.copy()
-    result = functions["local_refine_waveform"](
+    result = local_refine_waveform(
         outfile_name=(
             f'{context["outfile_name"]}_rec_n_{int(assembly["rec_n"])}'
         ),
@@ -539,9 +488,7 @@ def _reuse_row(functions, context, manifest, position, reference):
         stf_handler=context["stf_handler"],
     )
     simulation = result["simulation_handler"]
-    row = build_checkpoint_row(
-        functions["_build_local_result_row"], assembly, simulation, result
-    )
+    row = build_checkpoint_row(assembly, simulation, result)
     row["adaptive_state"] = {
         "schema": SCHEMA,
         "fingerprint": manifest["fingerprint"],
@@ -616,7 +563,7 @@ def _misfit_progress(row):
     return text
 
 
-def _commit(functions, context, manifest, stream, next_position, last):
+def _commit(context, manifest, stream, next_position, last):
     """Commit only a chronological prefix; later finished jobs remain in
     spool.
     """
@@ -642,7 +589,7 @@ def _commit(functions, context, manifest, stream, next_position, last):
                     "A reused waveform has no completed reference."
                 )
             row = _reuse_row(
-                functions, context, manifest, next_position, last
+                context, manifest, next_position, last
             )
         pickle.dump(row, stream, protocol=pickle.HIGHEST_PROTOCOL)
         stream.flush()
@@ -699,13 +646,12 @@ def _adopt_optimizer(manifest, params, directory, completed_count):
 
 
 def _execute(
-    functions,
     *,
+    run_workers,
     fingerprint,
     last,
     anchor,
     next_position,
-    truncate_to,
     results_pkl,
     paired_rows,
     observed_waveform_data,
@@ -758,9 +704,9 @@ def _execute(
                 s,
                 stf_handler=stf_handler,
                 params=params,
-                compute_travel_time=functions["compute_dds_travel_time"],
+                compute_travel_time=compute_dds_travel_time,
             )
-        global_seed = functions["_capture_local_continuation_state"](
+        global_seed = capture_local_continuation_state(
             assembly, simulation
         )
         ii = np.concatenate(
@@ -787,7 +733,7 @@ def _execute(
             "fingerprint": fingerprint,
             "anchor": anchor,
             "reference_rec_n": selection.record_id(
-                functions["update_assembly_dict_with_mech_data"],
+                update_assembly_dict_with_mech_data,
                 assembly,
                 paired_rows[anchor],
             ),
@@ -802,14 +748,13 @@ def _execute(
             "seed_hash": None,
         }
         manifest["plan"] = selection.plan_records(
-            functions["update_assembly_dict_with_mech_data"],
+            update_assembly_dict_with_mech_data,
             manifest,
             paired_rows,
             observed_waveform_data,
             params,
         )
     directory.mkdir(parents=True, exist_ok=True)
-    _repair_tail(results_pkl, truncate_to)
     _clear_transients(simulation)
     worker_params = dict(params)
     worker_params["local_anchor_stride"] = 1
@@ -853,7 +798,6 @@ def _execute(
                 row = pending
             else:
                 row = _run_one(
-                    functions,
                     context,
                     anchor,
                     state=manifest["global_seed"],
@@ -890,7 +834,7 @@ def _execute(
         stream = Path(results_pkl).open("ab")
     try:
         next_position, last = _commit(
-            functions, context, manifest, stream, next_position, last
+            context, manifest, stream, next_position, last
         )
         specs = []
         for position, entry in manifest["plan"].items():
@@ -926,7 +870,7 @@ def _execute(
             flush=True,
         )
         if specs:
-            for _, row in functions["_run_parallel_local_inversions"](
+            for _, row in run_workers(
                 paired_rows=paired_rows,
                 remaining_positions=[s["positions"][0] for s in specs],
                 observed_waveform_data=observed_waveform_data,
@@ -938,7 +882,6 @@ def _execute(
                 lane_specs=specs,
             ):
                 next_position, last = _commit(
-                    functions,
                     context,
                     manifest,
                     stream,
@@ -946,7 +889,7 @@ def _execute(
                     last,
                 )
         next_position, last = _commit(
-            functions, context, manifest, stream, next_position, last
+            context, manifest, stream, next_position, last
         )
         pending = []
         for position, entry in manifest["plan"].items():
@@ -974,8 +917,8 @@ def _execute(
 
 
 def run_sequence(
-    functions,
     *,
+    run_workers,
     paired_rows,
     start_position,
     observed_waveform_data,
@@ -989,7 +932,7 @@ def run_sequence(
     fingerprint,
 ):
     path = Path(stream.name)
-    global_row, last, anchor, next_position, truncated = _read_prefix(
+    global_row, last, anchor, next_position = _read_prefix(
         path, paired_rows
     )
     if anchor != start_position or next_position != anchor:
@@ -1001,12 +944,11 @@ def run_sequence(
     if selection.resume_fingerprint(saved) != fingerprint:
         raise ValueError("New independent reference identity differs.")
     return _execute(
-        functions,
+        run_workers=run_workers,
         fingerprint=fingerprint,
         last=last,
         anchor=anchor,
         next_position=next_position,
-        truncate_to=truncated,
         results_pkl=path,
         paired_rows=paired_rows,
         observed_waveform_data=observed_waveform_data,
@@ -1021,8 +963,9 @@ def run_sequence(
 
 
 def resume_file(
-    functions,
     *,
+    rebuild_simulation,
+    run_workers,
     results_pkl,
     paired_rows,
     observed_waveform_data,
@@ -1040,7 +983,7 @@ def resume_file(
         params,
         observed_waveform_data,
     )
-    global_row, last, anchor, next_position, truncated = _read_prefix(
+    global_row, last, anchor, next_position = _read_prefix(
         results_pkl, paired_rows, identity=identity
     )
     if next_position == len(paired_rows):
@@ -1051,13 +994,12 @@ def resume_file(
             _directory(results_pkl),
             next_position - anchor,
         )
-        _repair_tail(results_pkl, truncated)
         print(
             "Independent resume: all selected records already saved.",
             flush=True,
         )
         return
-    assembly, simulation = functions["_rebuild_simulation_from_saved_row"](
+    assembly, simulation = rebuild_simulation(
         saved_row=global_row,
         global_row=global_row,
         paired_row=paired_rows[anchor],
@@ -1069,7 +1011,6 @@ def resume_file(
     )
     state = global_row["global_continuation_state"]
     assembly = _restore(
-        functions,
         simulation,
         state,
         np.asarray(
@@ -1081,12 +1022,11 @@ def resume_file(
     if not hasattr(simulation, "_kinematic_reference"):
         ensure_reference(simulation, reference_from_state(state))
     return _execute(
-        functions,
+        run_workers=run_workers,
         fingerprint=selection.resume_fingerprint(identity),
         last=last,
         anchor=anchor,
         next_position=next_position,
-        truncate_to=truncated,
         results_pkl=results_pkl,
         paired_rows=paired_rows,
         observed_waveform_data=observed_waveform_data,

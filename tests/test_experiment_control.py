@@ -346,9 +346,9 @@ def test_independent_worker_policy_reaches_dispatch(
         return iter(())
 
     independent._execute(
-        {"_run_parallel_local_inversions": dispatch},
+        run_workers=dispatch,
         fingerprint="fixture",
-        last=None, anchor=0, next_position=0, truncate_to=None,
+        last=None, anchor=0, next_position=0,
         results_pkl=result, paired_rows=[None], observed_waveform_data=None,
         waveform_metadata={"time_ax_waveform": [0.]}, outfile_name="fixture",
         params=params, assembly={}, simulation=None, stf_handler=None,

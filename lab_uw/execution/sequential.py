@@ -13,7 +13,8 @@ import io
 import numpy as np
 
 from lab_uw.data_io.adaptive_results import (
-    build_checkpoint_row, record_gate, write_checkpoint,
+    iter_result_rows, build_checkpoint_row,
+    restore_local_continuation_state, record_gate, write_checkpoint,
     restore_checkpoint_runtime,
     merge_iteration_history,
 )
@@ -30,6 +31,9 @@ from .selection import (
     settings,
     validate,
 )
+from lab_uw.modeling.geometry import compute_dds_travel_time
+from .local import local_refine_waveform
+from .selection import update_assembly_dict_with_mech_data
 from lab_uw.inversion.kinematics import (
     ensure_reference,
     reference_from_state,
@@ -87,7 +91,6 @@ def _adopt_optimizer_policy(state, params):
 
 
 def _write_row(
-    functions,
     stream,
     simulation,
     assembly,
@@ -97,20 +100,7 @@ def _write_row(
     decision,
     grid_before,
 ):
-    row = build_checkpoint_row(
-        functions["_build_local_result_row"], assembly, simulation, result
-    )
-    for name in (
-        "_kinematic_reference",
-        "_kinematic_cache",
-        "kinematic_velocity_m_s",
-        "kinematic_arrival_us",
-        "kinematic_diagnostics",
-    ):
-        if hasattr(simulation, name):
-            row["local_continuation_state"]["simulation_attributes"][
-                name
-            ] = deepcopy(getattr(simulation, name))
+    row = build_checkpoint_row(assembly, simulation, result)
     stopping = getattr(simulation, "local_stop_diagnostics", None) or {}
     if stopping and stopping.get("initial_misfit") is not None:
         gain = float(stopping["initial_misfit"]) - float(simulation.misfit)
@@ -166,7 +156,6 @@ def _pending_path(results_pkl):
 
 
 def run_sequence(
-    functions,
     *,
     paired_rows,
     start_position,
@@ -189,7 +178,7 @@ def run_sequence(
             s,
             stf_handler=stf_handler,
             params=params,
-            compute_travel_time=functions["compute_dds_travel_time"],
+            compute_travel_time=compute_dds_travel_time,
         )
         state = {
             "schema": 1,
@@ -213,12 +202,12 @@ def run_sequence(
     }
     simulation.adaptive_signal_mask = state["signal_mask"].copy()
     simulation.adaptive_noise_mask = state["noise_mask"].copy()
-    simulation._require_local_model_adjoint_configuration()
+    simulation.require_local_model_adjoint_configuration()
     ensure_reference(simulation)
     optimized = reused = 0
     for position in range(start_position, len(paired_rows)):
         row = paired_rows[position]
-        functions["update_assembly_dict_with_mech_data"](
+        update_assembly_dict_with_mech_data(
             assembly_dict=assembly, mech_data=row
         )
         observed = np.asarray(observed_waveform_data[int(row.uw_idx)])
@@ -337,7 +326,7 @@ def run_sequence(
             int(assembly.get("_local_plot_counter", 0)) + 1
         )
         grid_before = simulation.grid_handler.spatial_axis.copy()
-        result = functions["local_refine_waveform"](
+        result = local_refine_waveform(
             outfile_name=f'{outfile_name}_rec_n_{int(assembly["rec_n"])}',
             params=local_params,
             assembly_dict=assembly,
@@ -414,7 +403,6 @@ def run_sequence(
             )
             buffer = io.BytesIO()
             payload = _write_row(
-                functions,
                 buffer,
                 simulation,
                 assembly,
@@ -445,7 +433,6 @@ def run_sequence(
         ):
             state.pop(key, None)
         _write_row(
-            functions,
             stream,
             simulation,
             assembly,
@@ -491,8 +478,8 @@ def run_sequence(
 
 
 def resume_sequence(
-    functions,
     *,
+    rebuild_simulation,
     existing_rows,
     results_pkl,
     paired_rows,
@@ -502,7 +489,6 @@ def resume_sequence(
     params,
     assembly_dict,
     stf_handler,
-    truncate_to=None,
 ):
     validate(params)
     globals_ = [r for r in existing_rows if "global_best_misfit" in r]
@@ -561,7 +547,7 @@ def resume_sequence(
         raise ValueError(
             "Saved reference predates the material optimizer."
         )
-    _, simulation = functions["_rebuild_simulation_from_saved_row"](
+    _, simulation = rebuild_simulation(
         saved_row=global_row,
         global_row=global_row,
         paired_row=paired_rows[anchor],
@@ -578,7 +564,7 @@ def resume_sequence(
         raise ValueError(
             "Adaptive resume requires a complete runtime checkpoint."
         )
-    assembly = functions["_restore_local_continuation_state"](
+    assembly = restore_local_continuation_state(
         simulation, stored
     )
     observed = np.asarray(
@@ -635,26 +621,6 @@ def resume_sequence(
                 f" {backup}.",
                 flush=True,
             )
-    if truncate_to is not None:
-        path = Path(results_pkl)
-        with path.open("rb") as f:
-            f.seek(truncate_to)
-            tail = f.read()
-        backup = path.with_name(
-            path.name
-            + ".incomplete_tail_"
-            + hashlib.sha256(tail).hexdigest()[:12]
-            + ".bak"
-        )
-        if not backup.exists():
-            backup.write_bytes(tail)
-        with path.open("r+b") as f:
-            f.truncate(truncate_to)
-        print(
-            "Adaptive resume: incomplete tail backed up to"
-            f" {backup.name}.",
-            flush=True,
-        )
     if start >= len(paired_rows):
         print(
             "Adaptive resume: all selected records already saved.",
@@ -663,7 +629,6 @@ def resume_sequence(
         return
     with Path(results_pkl).open("ab") as stream:
         run_sequence(
-            functions,
             paired_rows=paired_rows,
             start_position=start,
             observed_waveform_data=observed_waveform_data,
@@ -679,46 +644,31 @@ def resume_sequence(
         )
 
 
-def resume_file(functions, **kwargs):
+def resume_file(*, rebuild_simulation, **kwargs):
     """Keep only small progress metadata and the last full checkpoint in
     memory.
     """
     path = Path(kwargs["results_pkl"])
     rows = []
     last = None
-    end = 0
-    truncate = None
-    with path.open("rb") as stream:
-        size = path.stat().st_size
-        while stream.tell() < size:
-            try:
-                row = pickle.load(stream)
-            except EOFError:
-                truncate = end
-                break
-            except pickle.UnpicklingError as error:
-                if "truncated" in str(error).lower():
-                    truncate = end
-                    break
-                raise
-            end = stream.tell()
-            if "global_best_misfit" in row:
-                if last is not None:
-                    raise ValueError(
-                        "A global row appears after local rows; adaptive"
-                        " stream is invalid."
-                    )
-                rows.append(row)
-            else:
-                if last is not None:
-                    rows[-1] = {
-                        "idx_wave": last["idx_wave"],
-                        "adaptive_state": (
-                            {} if "adaptive_state" in last else None
-                        ),
-                    }
-                rows.append(row)
-                last = row
+    for row in iter_result_rows(path):
+        if "global_best_misfit" in row:
+            if last is not None:
+                raise ValueError(
+                    "A global row appears after local rows; adaptive"
+                    " stream is invalid."
+                )
+            rows.append(row)
+        else:
+            if last is not None:
+                rows[-1] = {
+                    "idx_wave": last["idx_wave"],
+                    "adaptive_state": (
+                        {} if "adaptive_state" in last else None
+                    ),
+                }
+            rows.append(row)
+            last = row
     # A None marker denotes a legacy local checkpoint and must not be
     # upgraded silently.
     if any(r.get("adaptive_state", 1) is None for r in rows):
@@ -727,33 +677,6 @@ def resume_file(functions, **kwargs):
             " adaptive inversion."
         )
     resume_sequence(
-        functions, existing_rows=rows, truncate_to=truncate, **kwargs
+        rebuild_simulation=rebuild_simulation, existing_rows=rows,
+        **kwargs
     )
-
-
-def write_summary(write_local_summary, results_pkl, params):
-    """Do not request gouge-summary plots before the first reference is
-    complete.
-    """
-    if not enabled(params):
-        return write_local_summary(results_pkl, params)
-    found = False
-    with Path(results_pkl).open("rb") as f:
-        while True:
-            try:
-                row = pickle.load(f)
-            except EOFError:
-                break
-            if (
-                "global_best_misfit" not in row
-                and "gouge_1_velocity" in row
-            ):
-                found = True
-                break
-    if found:
-        write_local_summary(results_pkl, params)
-    else:
-        print(
-            "Adaptive summary deferred: no completed local records yet.",
-            flush=True,
-        )
