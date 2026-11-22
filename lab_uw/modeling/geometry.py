@@ -1238,3 +1238,43 @@ def dds_gouge_groove_travel_time(
         + stiffness_ramp_travel_time(central["h_grooves"], vc, c2)
         + stiffness_ramp_travel_time(side2["h_grooves"], vs2, c2)
     )
+
+
+def compute_dds_travel_time(
+    assembly_dict, v_gouge_1=None, v_gouge_2=None, wave_type=None,
+):
+    side1 = assembly_dict["side1_params"]
+    side2 = assembly_dict["side2_params"]
+    cent = assembly_dict["central_params"]
+    wave_type = wave_type or assembly_dict["wave_type"]
+
+    v_s1 = side1["velocity" + wave_type]
+    v_s2 = side2["velocity" + wave_type]
+    v_sc = cent["velocity" + wave_type]
+
+    # The steel-only distances exclude groove thickness.
+    t_steel = (
+        (side1["z_pzt2grove"] - side1["h_grooves"]) / v_s1 +
+        (side2["z_pzt2grove"] - side2["h_grooves"]) / v_s2 +
+        (cent["z"] - 2 * cent["h_grooves"]) / v_sc
+    )
+
+    if v_gouge_1 is None or v_gouge_2 is None:
+        return t_steel
+
+    h1 = assembly_dict["gouge_thickness_1"]
+    h2 = assembly_dict["gouge_thickness_2"]
+
+    # v^2 ramp implies dt = 2h/(v0+v1)
+    def groove_dt(h, v0, v1):
+        return 2.0 * h / (v0 + v1)
+
+    t_gouge = h1 / v_gouge_1 + h2 / v_gouge_2
+
+    t_grooves = (
+        groove_dt(side1["h_grooves"], v_s1, v_gouge_1) +
+        groove_dt(cent["h_grooves"], v_sc, v_gouge_1) +
+        groove_dt(cent["h_grooves"], v_sc, v_gouge_2) +
+        groove_dt(side2["h_grooves"], v_s2, v_gouge_2)
+    )
+    return t_steel + t_gouge + t_grooves + 0

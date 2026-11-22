@@ -256,7 +256,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     document, tmp_path, monkeypatch, capsys, case, message,
 ):
     import local_optimization_FWI_velocity_1D as driver
-    from lab_uw.data_io import calibrated_source
+    from lab_uw.workflows import dds
     from lab_uw.execution import selection
     from lab_uw.configuration import experiment
     from lab_uw.data_io.paths import ProjectPaths
@@ -283,9 +283,9 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     for owner, method in (
         (driver.UltrasonicDataHandler, "read_stf_hdf5"),
         (driver.UltrasonicDataHandler, "read_tsv"),
-        (driver.MechanicalDataHandler, "find_and_load"),
-        (driver.BlockMetadataHandler, "load_blocks_metadata"),
-        (calibrated_source, "load_source"),
+        (dds.MechanicalDataHandler, "find_and_load"),
+        (dds.BlockMetadataHandler, "load_blocks_metadata"),
+        (dds, "load_source"),
         (ProjectPaths, "list_files"),
         (selection, "prepare_params"),
         (experiment, "save_effective_configuration"),
@@ -457,7 +457,7 @@ def test_map_control_file_precedence(
     experiment_name = document["experiment"]["experiment_name"]
     if case != "canonical":
         driver = tmp_path / canonical_main.name
-        driver.write_bytes(canonical_main.read_bytes())
+        driver.write_text("raise AssertionError('Driver executed')\n")
         control = driver.parent / DEFAULT_CONTROL_RELATIVE_PATH
         experiment_name = "adjacent_experiment"
         document["experiment"]["experiment_name"] = experiment_name
@@ -465,7 +465,7 @@ def test_map_control_file_precedence(
             control.parent.mkdir(parents=True)
             control.write_text(json.dumps(document), encoding="utf-8")
 
-    args = ["--main", str(driver)]
+    args = [] if case == "canonical" else ["--main", str(driver)]
     if case == "explicit":
         explicit = tmp_path / "explicit" / "control.json"
         explicit.parent.mkdir()

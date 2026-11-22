@@ -10,7 +10,6 @@ os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
 # optional: cap threads to avoid oversubscription
 # os.environ["NUMBA_NUM_THREADS"] = "4"
 
-import sys
 from pathlib import Path
 from copy import deepcopy
 from collections import Counter, deque
@@ -19,14 +18,13 @@ import queue
 import time as tm
 import traceback
 import numpy as np
-import pandas as pd
 from multiprocessing import Pool, cpu_count, get_context
 from typing import Any, Dict, Optional, Tuple, Union
 from itertools import product
 import matplotlib.pyplot as plt
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, MechanicalDataHandler
-from lab_uw.data_io.paths import ProjectPaths  # noqa: E402
+from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
+from lab_uw.modeling.geometry import compute_dds_travel_time  # noqa: E402
 from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
@@ -55,7 +53,7 @@ from lab_uw.data_io.adaptive_results import (  # noqa: E402
     restore_local_continuation_state,
 )
 from lab_uw.execution.selection import (  # noqa: E402
-    build_time_paired_waveform_mech_table, preprocessing_waveform_count,
+    build_time_paired_waveform_mech_table,
     select_mechanical_records,
 )
 
@@ -547,17 +545,6 @@ def set_assembly_dict_guessed_with_gouge_thicknesses(
     assembly_dict_guessed["sample_dimensions"] = sample_dimensions
     return assembly_dict_guessed
 
-def mechdata_slice4uw_processing(mech_data, sync_peaks, chosen_uw_file, num_waveform2process=None):      
-    from math import ceil  
-    start_sync      = sync_peaks[2 * chosen_uw_file]
-    end_sync        = sync_peaks[2 * chosen_uw_file + 1]
-    mech_data_slice = mech_data.iloc[start_sync : end_sync].copy()
-    if num_waveform2process:
-        downsampling    = max(1, ceil(len(mech_data_slice)/ num_waveform2process)) 
-        return mech_data_slice.iloc[:: downsampling].reset_index(drop=True)
-    else:
-        return mech_data_slice
-
 def predict_event_windows(assembly_dict, v_gouge_list, wave_type="_p"):
     vg = np.asarray(v_gouge_list, dtype=float)
     vg = vg[np.isfinite(vg) & (vg > 0)]
@@ -618,55 +605,6 @@ def plot_with_windows(time_us, waveform, windows, title="Waveform with predicted
     ax.legend(loc="upper right")
     plt.tight_layout()
     plt.show()
-
-def compute_dds_travel_time(assembly_dict, v_gouge_1=None, v_gouge_2=None, wave_type=None):
-    side1 = assembly_dict["side1_params"]
-    side2 = assembly_dict["side2_params"]
-    cent  = assembly_dict["central_params"]
-    wave_type = wave_type or assembly_dict["wave_type"]
-
-    v_s1 = side1["velocity" + wave_type]
-    v_s2 = side2["velocity" + wave_type]
-    v_sc = cent["velocity" + wave_type]
-
-    # steel-only distances exclude groove thickness (as you designed)
-    t_steel = (
-        (side1["z_pzt2grove"] - side1["h_grooves"]) / v_s1 +
-        (side2["z_pzt2grove"] - side2["h_grooves"]) / v_s2 +
-        (cent["z"] - 2 * cent["h_grooves"]) / v_sc
-    )
-
-    if v_gouge_1 is None or v_gouge_2 is None:
-        return t_steel
-
-    h1 = assembly_dict["gouge_thickness_1"]
-    h2 = assembly_dict["gouge_thickness_2"]
-
-    # v^2 ramp implies dt = 2h/(v0+v1)
-    def groove_dt(h, v0, v1):
-        return 2.0 * h / (v0 + v1)
-
-    t_gouge = h1 / v_gouge_1 + h2 / v_gouge_2
-
-    t_grooves = (
-        groove_dt(side1["h_grooves"], v_s1, v_gouge_1) +
-        groove_dt(cent ["h_grooves"], v_sc, v_gouge_1) +
-        groove_dt(cent ["h_grooves"], v_sc, v_gouge_2) +
-        groove_dt(side2["h_grooves"], v_s2, v_gouge_2)
-    )
-    # t_grooves = (
-    #     side1["h_grooves"]/v_s1 +
-    #     cent["h_grooves"]/ v_sc +
-    #     cent["h_grooves"]/ v_sc +
-    #     side2["h_grooves"]/ v_s2
-    # )
-
-    # PZT: if source and receiver are at the centers of the PZTs, total is (w/2 + w/2)/vp = w/vp
-    # t_pzt = side1["pzt_layer_width"] / side1["pzt_velocity" + wave_type]
-    t_pzt = 0
-
-    return t_steel + t_gouge + t_grooves + t_pzt
-
 
 # Read-only state inherited by the local-inversion worker processes.  Only the
 # initializer writes this dictionary; every lane deep-copies its own model and
@@ -1908,7 +1846,7 @@ def _write_local_summary_plots(
 def process_uw_file(
     infile_path: Path,
     uw_data_handler: UltrasonicDataHandler,
-    mechanical_dataframe: MechanicalDataHandler,
+    mechanical_dataframe,
     stf_handler: UltrasonicDataHandler,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -4674,116 +4612,28 @@ def _load_experiment_cli():
     return configuration
 
 
-# Main Execution
-if __name__ == "__main__":
-
+def main():
     import matplotlib
 
-    if os.getenv("DISPLAY", "") == "":          # inside screen / batch job
-        matplotlib.use("Agg")                  # non-GUI backend
+    from lab_uw.workflows.dds import (
+        iter_dds_files, load_dds_source, prepare_dds_assembly,
+        read_dds_mechanics,
+    )
 
-    from lab_uw.configuration.experiment import select_uw_files
+    if not os.getenv("DISPLAY"):
+        matplotlib.use("Agg")
 
     configuration = _load_experiment_cli()
-    wave_type = configuration["wave_type"]
-    polarization = configuration["polarization"]
     params = configuration["params"]
-    stf_h5_path = configuration["stf_h5_path"]
+    stf_handler = load_dds_source(configuration)
+    mechanical, sync_peaks = read_dds_mechanics(configuration)
+    assembly = prepare_dds_assembly(configuration)
 
-    # read the STF saved under /stf/width250_volt70/cycle_000000/source_waveform
-    # STEEL_REFERENCE_AMPLITUDE_V1
-    if polarization.get('calibrated_source_path'):
-        from lab_uw.data_io.calibrated_source import load_source
-        stf_handler = load_source(polarization['calibrated_source_path'],
-            expected_wave_type=wave_type, frequency_min=params['frequency_min'],
-            frequency_max=params['frequency_cutoff'])
-        _source_meta = stf_handler.metadata['source_calibration']
-        print(f"Steel reference: {_source_meta['reference_case']}, gain={_source_meta['reference_gain']:.9g}; DDS trace_scale=1 fixed")
-    else:
-        stf_handler = UltrasonicDataHandler.read_stf_hdf5(
-            stf_h5_path,
-            name=polarization['stf_name'],   # "width250_volt70_local_inversion" when available
-            cycle_index=polarization['stf_cycle_index'],
-        )
-
-        ########### HO MESSO UN TRONCAMENTO ARBITRATIO A 4 MUS #####################
-        truncated_stf = stf_handler.truncate_time(polarization['stf_truncate_us'])
-        stf_handler.waveform_data = np.asarray(truncated_stf.waveform_data).squeeze()
-        # Time axis must describe the SAME samples as the injected STF.
-        stf_handler.metadata['time_ax_waveform'] = np.asarray(
-            truncated_stf.metadata['time_ax_waveform'], dtype=float
-        ).copy()
-    # plt.plot(stf_handler.metadata['time_ax_waveform'], stf_handler.waveform_data)
-    # plt.show()
-    # sys.exit()
-
-    # Load mechanical data and assembly metadata.
-    mech_data, sync_data, sync_peaks = MechanicalDataHandler.find_and_load(
-        configuration["mechanical_directory"], configuration["mechanical_file"]
-    )
-    side1_params, side2_params, central_params = (
-        BlockMetadataHandler.load_blocks_metadata(
-            configuration["blocks_metadata"], configuration["blocks"]
-        )
-    )
-
-    assembly_dict = {
-        "side1_params"        : side1_params,
-        "side2_params"        : side2_params,
-        "central_params"      : central_params,
-        "wave_type"           : wave_type,
-        "transmitter_position": side1_params["z_pzt2grove"],
-        "receiver_position"   : side2_params["z_pzt2grove"],
-        "embedding_mode"      : params["embedding_mode"],
-    }
-    assembly_dict["velocity" + wave_type] = side1_params["velocity" + wave_type]
-    # Duct-taper to check mininimum possible arrival time. TO BE REMOVED!!!
-    assembly_dict["steel_only_time_wave"] = compute_dds_travel_time(
-        assembly_dict=assembly_dict,
-        wave_type=wave_type,
-    )
-    
-    # Index the full relevant folder before selecting files.
-    paths = ProjectPaths.from_base(configuration["base_directory"])
-    infile_path_list_uw = paths.list_files(configuration["uw_directory"])
-    for chosen_uw_file, infile_path in select_uw_files(
-        infile_path_list_uw, configuration["uw_files"]
+    for sync_index, path, traces, mechanical_slice in iter_dds_files(
+        configuration, mechanical, sync_peaks,
+        steel_only_time=assembly["steel_only_time_wave"],
+        source_calibration=stf_handler.metadata.get("source_calibration"),
     ):
-        print(infile_path.name.split(".")[0])
-
-        mech_data_slice = mechdata_slice4uw_processing(mech_data,
-                                                    sync_peaks, 
-                                                    chosen_uw_file, 
-                                                    num_waveform2process=preprocessing_waveform_count(params))
-        # # print(mech_data_slice.head(5))
-        # plt.plot(mech_data_slice["rgt_lt_mm"])
-        # plt.show()
-        # sys.exit()
-        # Load & process ultrasonic data and metadata from TSV, with preprocessing
-        # STEEL_REFERENCE_AMPLITUDE_V1
-        if stf_handler.metadata.get('source_calibration') is not None:
-            uw_data_handler = (
-                UltrasonicDataHandler.read_tsv(infile_path)
-                .remove_mean()
-                .downsample_waveforms(preprocessing_waveform_count(params))
-                .bandpass(freqmin=params['frequency_min'], freqmax=params['frequency_cutoff'], order=int(stf_handler.metadata['source_calibration'].get('filter_order') or 4))
-                .truncate_time(params['maxtime2simulate'])
-                .zero_before(assembly_dict['steel_only_time_wave'] / 5)
-            )
-        else:
-            uw_data_handler = (
-                UltrasonicDataHandler.read_tsv(infile_path)
-                    .remove_mean()
-                    .downsample_waveforms(preprocessing_waveform_count(params))     # keep N waveforms (evenly sampled)
-                    .truncate_time(params["maxtime2simulate"])                # limit to maxtime [µs]
-                    .zero_before(assembly_dict["steel_only_time_wave"] / 5) # zero early window [µs]
-                    .bandpass(
-                        freqmin=params["frequency_min"],
-                        freqmax=params["frequency_cutoff"],
-                    )
-            )
-
-        # Keep the established result paths and checkpoint names.
         results = configuration["outdir_path_l2norm"]
         images = configuration["outdir_path_image"]
         results.mkdir(parents=True, exist_ok=True)
@@ -4793,15 +4643,19 @@ if __name__ == "__main__":
 
         if not params["diagnostic_plot_only"]:
             process_uw_file(
-                infile_path=infile_path,
-                uw_data_handler=uw_data_handler,
-                mechanical_dataframe=mech_data_slice,
+                infile_path=path,
+                uw_data_handler=traces,
+                mechanical_dataframe=mechanical_slice,
                 stf_handler=stf_handler,
                 params=params,
-                assembly_dict=assembly_dict,
+                assembly_dict=assembly,
                 configuration={
                     **configuration,
-                    "input_file": infile_path,
-                    "sync_index": chosen_uw_file,
+                    "input_file": path,
+                    "sync_index": sync_index,
                 },
             )
+
+
+if __name__ == "__main__":
+    main()

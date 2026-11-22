@@ -1,0 +1,239 @@
+"""Exercise the DDS CLI and map exporter on the same acquisition."""
+
+import json
+import pickle
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import crea_mappa_simulazioni as exporter
+import local_optimization_FWI_velocity_1D as driver
+from lab_uw.configuration.experiment import (
+    DEFAULT_CONTROL_FILE, load_experiment, read_control_file,
+)
+from lab_uw.data_io.calibrated_source import PRODUCT, write_source
+from lab_uw.data_io.data_io import (
+    BlockMetadataHandler, MechanicalDataHandler, UltrasonicDataHandler,
+)
+from lab_uw.execution.selection import build_time_paired_waveform_mech_table
+from lab_uw.modeling.modeler import UltrasonicModeler
+
+
+def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
+    document = read_control_file(DEFAULT_CONTROL_FILE)
+    basename = f"rec10_{wave.upper()}"
+    folder = tmp_path / "traces"
+    folder.mkdir()
+    for name in ("rec02.tsv", f"{basename}.tsv", "rec2.tsv"):
+        (folder / name).touch()
+    document["experiment"].update(
+        base_directory=".", uw_directory="traces", wave_type=f"_{wave}",
+        uw_files=[basename],
+    )
+    for name in ("mechanical_selection_inspection",
+                 "wave_difference_diagnostic"):
+        document["diagnostics"][name]["enabled"] = False
+    document["output"].update(
+        results_directory="dds-results", images_directory="dds-images",
+        l2norm_plot=False,
+    )
+    control = tmp_path / "control.json"
+    time = np.arange(0., 120., .05)
+    source_time = np.arange(0., 20., .05)
+    source_wave = 2.5 * np.sin(3. * source_time)
+    if calibrated:
+        common = document["profiles"]["common"]
+        document["profiles"][f"_{wave}"]["source"]["source_amplitude"] = 1.
+        source_path = tmp_path / "calibrated.npz"
+        common["source"]["calibrated_source_path"] = source_path.name
+        source_meta = write_source(source_path, source_time, source_wave, {
+            "schema": 1, "product_type": PRODUCT, "wave_type": wave,
+            "reference_case": "synthetic", "reference_gain": 2.5,
+            "frequency_min_mhz": common["frequency_min_mhz"],
+            "frequency_max_mhz": common["frequency_cutoff_mhz"],
+            "filter_order": 3,
+        })
+    else:
+        source_meta = None
+    control.write_text(json.dumps(document), encoding="utf-8")
+
+    mechanical = pd.DataFrame({
+        "time_s": np.arange(12, dtype=float),
+        "shear_stress_MPa": np.arange(12, dtype=float) / 2,
+    })
+    peaks = np.array([0, 3, 4, 7, 8, 11])
+    side = dict(
+        h_grooves=.1, z_pzt2grove=.65, velocity_p=.55, velocity_s=.31,
+    )
+    central = dict(z=.70, h_grooves=.1, velocity_p=.53, velocity_s=.30)
+    reads = []
+    filters = []
+
+    def read_tsv(path):
+        reads.append(path)
+        values = np.stack([
+            (1 + index) * np.sin(3. * time + .1 * index) + 2.
+            for index in range(3)
+        ])
+        return UltrasonicDataHandler(values, {
+            "time_ax_waveform": time.copy(), "sampling_rate": .05,
+            "time_ax_acquisition": np.arange(3, dtype=float),
+        })
+
+    def read_stf(*args, **kwargs):
+        assert not calibrated
+        return UltrasonicDataHandler(source_wave[None, :].copy(), {
+            "time_ax_waveform": source_time.copy(), "sampling_rate": .05,
+        })
+
+    bandpass = UltrasonicDataHandler.bandpass
+
+    def count_filter(handler, **kwargs):
+        filters.append((handler.waveform_data.shape, kwargs.get("order")))
+        return bandpass(handler, **kwargs)
+
+    monkeypatch.setattr(UltrasonicDataHandler, "read_tsv", read_tsv)
+    monkeypatch.setattr(UltrasonicDataHandler, "read_stf_hdf5", read_stf)
+    monkeypatch.setattr(UltrasonicDataHandler, "bandpass", count_filter)
+    monkeypatch.setattr(
+        MechanicalDataHandler, "find_and_load",
+        lambda *_: (mechanical, None, peaks),
+    )
+    monkeypatch.setattr(
+        BlockMetadataHandler, "load_blocks_metadata",
+        lambda *_: (side.copy(), side.copy(), central.copy()),
+    )
+    return control, basename, folder, reads, filters, source_meta
+
+
+def save_checkpoints(results, traces, times):
+    with results.open("wb") as stream:
+        for i, time_s in enumerate(times):
+            observed = traces.waveform_data[i]
+            pickle.dump({
+                "rec_n": 100 + i, "idx_wave": i,
+                "acquisition_time_s": time_s,
+                "forward_evaluated": True,
+                "synthetic_waveform": .8 * observed,
+                "observed_waveform": observed,
+                "observed_time": traces.metadata["time_ax_waveform"],
+            }, stream)
+
+
+@pytest.mark.parametrize("wave", ["p", "s"])
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_driver_and_exporter_consume_same_prepared_file(
+    tmp_path, monkeypatch, wave, calibrated,
+):
+    control, basename, folder, reads, filters, source_meta = prepare_fixture(
+        tmp_path, monkeypatch, wave, calibrated,
+    )
+    acquired = []
+    monkeypatch.setattr(driver, "process_uw_file",
+                        lambda **kwargs: acquired.append(kwargs))
+    monkeypatch.setattr(sys, "argv", [
+        driver.__file__, "--config", str(control),
+    ])
+    driver.main()
+    case, = acquired
+    assert case["configuration"]["sync_index"] == 1
+    options = case["params"]
+    assert options["l2norm_plot"] is False
+    assert options["wave_difference_diagnostic"]["enabled"] is False
+    assert options["mechanical_selection_inspection"]["enabled"] is False
+    assert not list((tmp_path / "dds-images").iterdir())
+    assert not list((tmp_path / "dds-results").iterdir())
+
+    traces = case["uw_data_handler"]
+    paired = build_time_paired_waveform_mech_table(
+        traces.waveform_data, traces.metadata, case["mechanical_dataframe"],
+    )
+    np.testing.assert_array_equal(paired.time_s, [4., 5., 6.])
+    np.testing.assert_array_equal(paired.shear_stress_MPa, [2., 2.5, 3.])
+    assert case["assembly_dict"]["wave_type"] == f"_{wave}"
+    source = case["stf_handler"]
+    assert source.metadata.get("source_calibration") == source_meta
+    assert len(source.waveform_data) == len(
+        source.metadata["time_ax_waveform"],
+    )
+    config = load_experiment(control)
+    acoustic_time = traces.metadata["time_ax_waveform"]
+    assert acoustic_time[-1] < config["params"]["maxtime2simulate"]
+
+    results = tmp_path / f"{basename}.pkl"
+    save_checkpoints(results, traces, paired.uw_time_s)
+    rendered = []
+    monkeypatch.setattr(
+        exporter, "make_maps", lambda *_, **kw: rendered.append(kw),
+    )
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("The map exporter crossed the solver boundary")
+
+    monkeypatch.setattr(driver, "process_uw_file", forbidden)
+    monkeypatch.setattr(UltrasonicModeler, "forward_simulation", forbidden)
+    monkeypatch.setattr(UltrasonicModeler, "run_local_inversion", forbidden)
+    assert exporter.main([
+        "--config", str(control), "--results", str(results),
+        "--full-window", "--dense",
+    ]) == 0
+    product, = rendered
+    np.testing.assert_array_equal(product["observed"], traces.waveform_data)
+    np.testing.assert_array_equal(
+        product["synthetic"], .8 * traces.waveform_data,
+    )
+    np.testing.assert_array_equal(product["acoustic_time"], acoustic_time)
+    np.testing.assert_array_equal(product["anchor_time"], paired.uw_time_s)
+    np.testing.assert_array_equal(product["dense_time"], paired.uw_time_s)
+    np.testing.assert_array_equal(product["mech_time"], paired.time_s)
+    np.testing.assert_array_equal(product["shear"], paired.shear_stress_MPa)
+    provenance = product["provenance"]
+    assert provenance["input_uw_path"] == str(folder / f"{basename}.tsv")
+    assert provenance["control_file"] == str(control)
+    assert provenance["resolved_control_sha256"] == (
+        case["configuration"]["control_document_sha256"]
+    )
+    assert provenance["checkpoint_observed_traces_checked"] == 3
+    assert provenance["checkpoint_acoustic_axes_checked"] == 3
+    assert reads == [folder / f"{basename}.tsv"] * 2
+    (shape, order), second = filters
+    assert second == (shape, order)
+    if calibrated:
+        assert shape[1] > len(acoustic_time) and order == 3
+    else:
+        assert shape[1] == len(acoustic_time) and order is None
+
+
+def test_exporter_rejects_a_historical_main(tmp_path, capsys):
+    historical = tmp_path / "old_driver.py"
+    historical.write_text("raise AssertionError('executed')\n")
+    with pytest.raises(SystemExit) as error:
+        exporter.main(["--results", str(tmp_path / "x_P.pkl"),
+                       "--main", str(historical)])
+    assert error.value.code == 2
+    assert "principali storici" in capsys.readouterr().err
+
+
+def test_diagnostic_plot_only_keeps_preparing_but_skips_workflow(
+    tmp_path, monkeypatch,
+):
+    control, _, _, reads, filters, _ = prepare_fixture(
+        tmp_path, monkeypatch, "p", False,
+    )
+    document = json.loads(control.read_text())
+    document["diagnostics"]["diagnostic_plot_only"] = True
+    control.write_text(json.dumps(document))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("The driver entered the per-file workflow")
+
+    monkeypatch.setattr(driver, "process_uw_file", forbidden)
+    monkeypatch.setattr(sys, "argv", [
+        driver.__file__, "--config", str(control),
+    ])
+    driver.main()
+    assert len(reads) == len(filters) == 1
+    assert not list((tmp_path / "dds-images").iterdir())
+    assert not list((tmp_path / "dds-results").iterdir())

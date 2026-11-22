@@ -233,18 +233,29 @@ poetry run python crea_mappa_simulazioni.py --results /percorso/risultati.pkl \
   --config ~/run/dds.json --wave P --uw-basename 005_reload_ss_1_P
 ```
 
-L’esportatore usa il caricatore condiviso e dà precedenza a polarizzazione
-e basename della richiesta di mappa. Con un principale che usa un control
-file, `--config` sceglie il documento esplicito. I percorsi al suo interno
-sono risolti rispetto alla directory del documento. Se si omette
-`--config`, l’esportatore cerca `configs/experiments/dds.json` rispetto
-alla directory del principale selezionato con `--main`, anche quando lo
-si avvia da un’altra directory. Se il file atteso manca, l’esportatore
-segnala il percorso mancante e termina con errore.
+L’esportatore usa la stessa preparazione per file del driver DDS.
+Polarizzazione e basename della richiesta di mappa prevalgono sul
+documento. L’esportatore usa le tracce sintetiche dei checkpoint senza
+avviare ricerche o inversioni.
 
-`--main` continua a supportare un principale storico con configurazione
-incorporata, da usare senza `--config`. Il ridisegno via `--input-npz`
-resta indipendente.
+Con `--config` si sceglie il control file originale della run. I percorsi
+al suo interno sono risolti rispetto alla directory del documento.
+Senza `--config` vale il control file canonico del repository, anche
+da un’altra directory corrente. `--main` può ancora indicare un
+`local_optimization_FWI_velocity_1D.py` per cercare il control file
+relativo alla sua directory. Il file Python serve da riferimento per il
+percorso e non viene eseguito. Un control file atteso ma assente produce
+un errore con il percorso mancante.
+
+I principali storici con impostazioni incorporate e gli script
+alternativi con preprocessing proprio non sono più eseguiti. Per una
+run compatibile con la preparazione DDS corrente usa il suo control
+file con `--config`. Il ridisegno via `--input-npz` resta indipendente.
+
+Nel driver il flag storico `diagnostic_plot_only=true` prepara il dato
+e crea le directory, poi salta l’intero workflow per file, comprese le
+diagnostiche. R029 conserva questo comportamento. Le modalità
+diagnostiche con `only` restano gestite dalle rispettive opzioni.
 
 ### Esecuzione adattiva DDS
 

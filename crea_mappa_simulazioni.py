@@ -2,7 +2,7 @@
 """Confronta dati e simulazioni SALVATE e disegna il residuo simulazione-dato.
 
 Estrazione nel progetto originale:
-  python crea_mappa_simulazioni.py --main local_optimization_FWI_velocity_1D.py \
+  python crea_mappa_simulazioni.py \
       --results /percorso/005_reload_ss_1_P.pkl --output mappe_P
 
 Ridisegno senza progetto o pickle grande:
@@ -16,7 +16,6 @@ Nessun nuovo forward, inversione, fit di ampiezza o riallineamento delle onde.
 from __future__ import annotations
 
 import argparse
-import ast
 import csv
 import gzip
 import hashlib
@@ -28,10 +27,6 @@ import sys
 import warnings
 
 import numpy as np
-
-
-class ExportCompleted(Exception):
-    pass
 
 
 def pickle_rows(path):
@@ -532,9 +527,10 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
     return info
 
 
-def export_context(namespace, context, selected, metadata, args):
-    handler = context['uw_data_handler']
-    infile = Path(context['infile_path'])
+def export_prepared(
+    handler, infile, sync_index, mechanical, sync_peaks, configuration,
+    selected, metadata, args,
+):
     if infile.name.split('.')[0] != args.basename:
         raise ValueError('Il file UW caricato non corrisponde al pickle richiesto.')
     data = np.asarray(handler.waveform_data)
@@ -572,13 +568,12 @@ def export_context(namespace, context, selected, metadata, args):
     edges(dense_saved_time)
     clock_info = {'clock': 'saved acquisition_time_s; no time transformation'}
     anchor_time, dense_time = saved_times, dense_saved_time
-    mech = namespace.get('mech_data', context.get('mechanical_dataframe'))
+    mech = mechanical
     mt = np.asarray(mech['time_s'], float) if mech is not None else np.array([])
     shear = np.asarray(mech['shear_stress_MPa'], float) if mech is not None else np.array([])
     if args.clock == 'sync-affine':
-        peaks = np.asarray(namespace['sync_peaks'], int)
-        position = int(namespace['chosen_uw_file'])
-        pair = peaks[2*position:2*position+2]
+        peaks = np.asarray(sync_peaks, int)
+        pair = peaks[2 * sync_index:2 * sync_index + 2]
         if len(pair) != 2 or np.any(pair < 0) or np.any(pair >= len(mt)):
             raise ValueError('Coppia di sync non disponibile per il file UW.')
         start, stop = map(float, mt[pair])
@@ -608,11 +603,10 @@ def export_context(namespace, context, selected, metadata, args):
                       preprocessing_validation=('exact checkpoint trace/time checks where available; '
                                                 'otherwise requires the original main preprocessing; length and UW cadence checked'),
                       note='Window L2 is recomputed for the requested display window; it may differ from the saved inversion objective.')
-    if configuration := namespace.get("configuration"):
-        provenance.update(
-            control_file=str(configuration["control_file"]),
-            resolved_control_sha256=configuration["control_document_sha256"],
-        )
+    provenance.update(
+        control_file=str(configuration["control_file"]),
+        resolved_control_sha256=configuration["control_document_sha256"],
+    )
     if checked_observed < len(selected) or checked_time < len(selected):
         print('Nota: non tutti i checkpoint contengono dato e asse acustico. '
               'Usare il principale con il preprocessing originale; i controlli disponibili sono registrati.', flush=True)
@@ -627,69 +621,6 @@ def export_context(namespace, context, selected, metadata, args):
               full_window=getattr(args, 'full_window', False),
               include_common_residual=getattr(args, 'include_common_residual', False),
               tmin=getattr(args, 'tmin', None))
-    raise ExportCompleted
-
-
-def prepare_main(source, *, wave_type, basename, config=None):
-    tree = ast.parse(source)
-    functions = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == 'process_uw_file']
-    if len(functions) != 1 or isinstance(functions[0], ast.AsyncFunctionDef):
-        raise ValueError('Interfaccia process_uw_file non riconosciuta; principale non eseguito.')
-    functions[0].body = ast.parse('return _map_export_context(globals(), locals())').body
-    blocks = [n for n in tree.body if isinstance(n, ast.If)
-              and isinstance(n.test, ast.Compare) and ast.unparse(n.test) in
-              ("__name__ == '__main__'", "'__main__' == __name__")]
-    if len(blocks) != 1:
-        raise ValueError('Blocco principale non riconosciuto; nessuna esecuzione.')
-    for node in blocks[0].body:
-        if (
-            isinstance(node, ast.Assign)
-            and ast.unparse(node.value) == '_load_experiment_cli()'
-        ):
-            node.value = ast.parse(
-                '_map_load_configuration()', mode='eval'
-            ).body
-            blocks[0].body[:0] = ast.parse(
-                '_map_disable_modeler(UltrasonicModeler)'
-            ).body
-            return ast.fix_missing_locations(tree)
-    if config is not None:
-        raise ValueError('--config richiede un principale con control file.')
-
-    # Keep support for historical scripts with embedded settings.
-    changes, body = set(), []
-    for node in blocks[0].body:
-        names = [n.id for n in node.targets if isinstance(n, ast.Name)] if isinstance(node, ast.Assign) else []
-        if 'wave_type' in names:
-            node.value = ast.Constant(wave_type); changes.add('wave_type')
-        if 'selected_uw_basename' in names:
-            node.value = ast.Constant(basename); changes.add('selected_uw_basename')
-        body.append(node)
-        if 'params' in names:
-            body.extend(ast.parse("params['diagnostic_plot_only'] = False").body)
-            changes.add('params')
-    if changes != {'wave_type', 'selected_uw_basename', 'params'}:
-        raise ValueError(f'Configurazione principale non riconosciuta ({sorted(changes)}); nessuna esecuzione.')
-    blocks[0].body = ast.parse('_map_disable_modeler(UltrasonicModeler)').body+body
-    return ast.fix_missing_locations(tree)
-
-
-def disable_modeler(modeler_class):
-    missing = object()
-    originals = {}
-    def forbidden(*args, **kwargs):
-        raise RuntimeError('Forward e inversioni sono disabilitati durante l’estrazione delle tracce salvate.')
-    for name in dir(modeler_class):
-        if name == 'forward_simulation' or name.startswith('run_local_'):
-            originals[name] = modeler_class.__dict__.get(name, missing)
-            setattr(modeler_class, name, forbidden)
-    def restore():
-        for name, value in originals.items():
-            if value is missing:
-                delattr(modeler_class, name)
-            else:
-                setattr(modeler_class, name, value)
-    return restore
 
 
 def from_npz(path, args):
@@ -744,8 +675,11 @@ def from_npz(path, args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--main', type=Path, default=Path('local_optimization_FWI_velocity_1D.py'),
-                        help='principale con lo stesso preprocessing della run, usato solo con --results')
+    parser.add_argument(
+        '--main', type=Path,
+        help='percorso del driver DDS per trovare il control file adiacente. '
+             'Lo script indicato non viene eseguito.',
+    )
     parser.add_argument(
         '--config', type=Path,
         help='control file originale della run, usato con --results',
@@ -784,58 +718,59 @@ def main(argv=None):
     if args.output:
         args.output = args.output.expanduser().resolve()
     if args.input_npz:
-        if args.config is not None:
-            parser.error('--config richiede --results')
+        if args.config is not None or args.main is not None:
+            parser.error('--config e --main richiedono --results')
         if args.clock != 'saved':
             parser.error('--clock sync-affine richiede i dati originali, non un NPZ gia esportato')
         from_npz(args.input_npz.expanduser().resolve(), args)
         return 0
-    args.main, args.results = args.main.expanduser().resolve(), args.results.expanduser().resolve()
-    if not args.main.is_file() or not args.results.is_file():
-        parser.error('File principale o pickle non trovato.')
+    driver_name = 'local_optimization_FWI_velocity_1D.py'
+    canonical = Path(__file__).resolve().with_name(driver_name)
+    args.main = (args.main or canonical).expanduser().resolve()
+    if args.main.name != driver_name or not args.main.is_file():
+        parser.error(
+            f'--main richiede {driver_name} del repository DDS. '
+            'Per una configurazione diversa usa --config. '
+            'I principali storici con impostazioni interne non sono eseguiti.'
+        )
+    args.results = args.results.expanduser().resolve()
+    if not args.results.is_file():
+        parser.error('Pickle dei risultati non trovato.')
     args.basename = args.uw_basename or args.results.name.split('.')[0]
     match = re.search(r'_([PS])$', args.basename, re.I)
     wave = args.wave or (match.group(1).upper() if match else None)
     if wave is None:
         parser.error('Polarizzazione non riconoscibile: indica --wave P oppure --wave S e --uw-basename.')
     args.wave_label = wave
-    sys.path.insert(0, str(args.main.parent))
-    selected, metadata, _ = read_traces(args.results)
-    wave_type = '_' + wave.lower()
-    tree = prepare_main(
-        args.main.read_text(encoding='utf-8'),
-        wave_type=wave_type, basename=args.basename, config=args.config,
+    from lab_uw.configuration.experiment import (
+        DEFAULT_CONTROL_RELATIVE_PATH, read_control_file, resolve_experiment,
     )
-    restorers = []
+    from lab_uw.workflows.dds import (
+        iter_dds_files, load_dds_source, prepare_dds_assembly,
+        read_dds_mechanics,
+    )
 
-    def load_configuration():
-        from lab_uw.configuration.experiment import (
-            DEFAULT_CONTROL_RELATIVE_PATH,
-            read_control_file,
-            resolve_experiment,
-        )
-
-        path = args.config or args.main.parent / DEFAULT_CONTROL_RELATIVE_PATH
-        document = read_control_file(path)
-        document['experiment']['wave_type'] = wave_type
-        document['experiment']['uw_files'] = [args.basename]
-        document['diagnostics']['diagnostic_plot_only'] = False
-        return resolve_experiment(document, control_path=path)
-
-    def guarded_modeler(modeler_class):
-        restorers.append(disable_modeler(modeler_class))
-    namespace = {'__name__': '__main__', '__file__': str(args.main), '__package__': None,
-                 '_map_export_context': lambda ns, ctx: export_context(ns, ctx, selected, metadata, args),
-                 '_map_load_configuration': load_configuration,
-                 '_map_disable_modeler': guarded_modeler}
-    try:
-        exec(compile(tree, str(args.main), 'exec'), namespace)
-    except ExportCompleted:
-        return 0
-    finally:
-        for restore in reversed(restorers):
-            restore()
-    raise RuntimeError('Nessun file ha raggiunto l’esportazione: verificare il principale indicato.')
+    selected, metadata, _ = read_traces(args.results)
+    control = args.config or args.main.parent / DEFAULT_CONTROL_RELATIVE_PATH
+    document = read_control_file(control)
+    document['experiment']['wave_type'] = '_' + wave.lower()
+    document['experiment']['uw_files'] = [args.basename]
+    document['diagnostics']['diagnostic_plot_only'] = False
+    configuration = resolve_experiment(document, control_path=control)
+    source = load_dds_source(configuration)
+    mechanical, sync_peaks = read_dds_mechanics(configuration)
+    assembly = prepare_dds_assembly(configuration)
+    prepared = iter_dds_files(
+        configuration, mechanical, sync_peaks,
+        steel_only_time=assembly["steel_only_time_wave"],
+        source_calibration=source.metadata.get('source_calibration'),
+    )
+    sync_index, path, traces, _ = next(prepared)
+    export_prepared(
+        traces, path, sync_index, mechanical, sync_peaks, configuration,
+        selected, metadata, args,
+    )
+    return 0
 
 
 if __name__ == '__main__':
