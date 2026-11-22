@@ -22,6 +22,7 @@ from lab_uw.data_io.adaptive_results import (
     merge_iteration_history,
 )
 from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.workflows.continuation import rebuild_saved_model
 from .local import local_refine_waveform
 from .selection import update_assembly_dict_with_mech_data
 from lab_uw.inversion.kinematics import (
@@ -964,7 +965,6 @@ def run_sequence(
 
 def resume_file(
     *,
-    rebuild_simulation,
     run_workers,
     results_pkl,
     paired_rows,
@@ -999,7 +999,7 @@ def resume_file(
             flush=True,
         )
         return
-    assembly, simulation = rebuild_simulation(
+    assembly, simulation = rebuild_saved_model(
         saved_row=global_row,
         global_row=global_row,
         paired_row=paired_rows[anchor],

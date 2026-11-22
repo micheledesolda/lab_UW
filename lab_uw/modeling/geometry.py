@@ -1,6 +1,7 @@
 """Geometry updates for the one-dimensional model grid."""
 
 from abc import ABC, abstractmethod
+from copy import deepcopy
 from pathlib import Path
 from typing import (
     Any,
@@ -1386,3 +1387,67 @@ def predict_event_windows(assembly_dict, v_gouge_list, wave_type="_p"):
         "side_block_RT": (t_side_rt, t_side_rt),
     }
     return windows
+
+
+def with_dds_gouge_thicknesses(
+    assembly_dict: Dict[str, Any],
+    gouge_thickness_1_cm: float,
+    gouge_thickness_2_cm: float,
+) -> Dict[str, Any]:
+    """Copy an assembly and keep its DDS geometry fields consistent."""
+
+    h1 = float(gouge_thickness_1_cm)
+    h2 = float(gouge_thickness_2_cm)
+    if not np.isfinite(h1) or not np.isfinite(h2) or h1 <= 0.0 or h2 <= 0.0:
+        raise ValueError("gouge thicknesses must be positive and finite")
+
+    assembly_dict_guessed = assembly_dict.copy()
+    sample_dimensions = list(assembly_dict["sample_dimensions"])
+    if len(sample_dimensions) != 5:
+        raise ValueError("DDS sample_dimensions must contain five entries")
+
+    assembly_dict_guessed["gouge_thickness_1"] = h1
+    assembly_dict_guessed["gouge_thickness_2"] = h2
+    sample_dimensions[1] = h1
+    sample_dimensions[3] = h2
+    assembly_dict_guessed["sample_dimensions"] = sample_dimensions
+    return assembly_dict_guessed
+
+
+def with_common_gouge_density(
+    assembly_dict: Dict[str, Any],
+    params: Dict[str, Any],
+    gouge_density: float,
+) -> Dict[str, Any]:
+    """Return a copy with a physical density profile enabled.
+
+    The supplied configuration uses g/cm³. The displacement equation
+    depends on impedance ratios, so a common density unit is sufficient.
+    """
+    rho_g = float(gouge_density)
+    if not np.isfinite(rho_g) or rho_g <= 0.0:
+        raise ValueError("gouge density must be finite and positive")
+    rho_steel = float(params.get("steel_density_g_cm3", 7.8))
+    candidate = deepcopy(assembly_dict)
+    candidate.update(
+        {
+            # Grid design resolves this convention before the forward.
+            "embedding_mode": params.get(
+                "embedding_mode",
+                candidate.get("embedding_mode", "legacy_stack"),
+            ),
+            "density_model_enabled": True,
+            "side1_density": float(
+                params.get("side1_density_g_cm3", rho_steel)
+            ),
+            "central_density": float(
+                params.get("central_density_g_cm3", rho_steel)
+            ),
+            "side2_density": float(
+                params.get("side2_density_g_cm3", rho_steel)
+            ),
+            "gouge_density_1": rho_g,
+            "gouge_density_2": rho_g,
+        }
+    )
+    return candidate

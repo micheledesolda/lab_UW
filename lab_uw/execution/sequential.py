@@ -32,6 +32,7 @@ from .selection import (
     validate,
 )
 from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.workflows.continuation import rebuild_saved_model
 from .local import local_refine_waveform
 from .selection import update_assembly_dict_with_mech_data
 from lab_uw.inversion.kinematics import (
@@ -479,7 +480,6 @@ def run_sequence(
 
 def resume_sequence(
     *,
-    rebuild_simulation,
     existing_rows,
     results_pkl,
     paired_rows,
@@ -547,7 +547,7 @@ def resume_sequence(
         raise ValueError(
             "Saved reference predates the material optimizer."
         )
-    _, simulation = rebuild_simulation(
+    _, simulation = rebuild_saved_model(
         saved_row=global_row,
         global_row=global_row,
         paired_row=paired_rows[anchor],
@@ -644,7 +644,7 @@ def resume_sequence(
         )
 
 
-def resume_file(*, rebuild_simulation, **kwargs):
+def resume_file(**kwargs):
     """Keep only small progress metadata and the last full checkpoint in
     memory.
     """
@@ -677,6 +677,6 @@ def resume_file(*, rebuild_simulation, **kwargs):
             " adaptive inversion."
         )
     resume_sequence(
-        rebuild_simulation=rebuild_simulation, existing_rows=rows,
+        existing_rows=rows,
         **kwargs
     )

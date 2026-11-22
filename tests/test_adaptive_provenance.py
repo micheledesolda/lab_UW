@@ -198,7 +198,7 @@ def test_resume_checks_completed_preselection(
         waveform_metadata=acquisition["waveform_metadata"],
         stf_handler=acquisition["stf_handler"],
     )
-    resume["rebuild_simulation"] = rebuild
+    monkeypatch.setattr(runner, "rebuild_saved_model", rebuild)
     if runner is independent:
         resume["run_workers"] = Mock(side_effect=AssertionError)
     monkeypatch.setattr(
@@ -221,10 +221,11 @@ def test_resume_checks_completed_preselection(
         path.write_bytes(original)
         before = {p: p.read_bytes()
                   for p in tmp_path.rglob("*") if p.is_file()}
-        resume["rebuild_simulation"] = Mock(side_effect=AssertionError)
+        forbidden = Mock(side_effect=AssertionError)
+        monkeypatch.setattr(runner, "rebuild_saved_model", forbidden)
         with pytest.raises(RuntimeError, match="no trusted boundary"):
             runner.resume_file(**resume)
-        resume["rebuild_simulation"].assert_not_called()
+        forbidden.assert_not_called()
         restore_calls.assert_not_called()
         assert {p: p.read_bytes()
                 for p in tmp_path.rglob("*") if p.is_file()} == before

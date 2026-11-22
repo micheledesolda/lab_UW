@@ -24,12 +24,13 @@ from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
 from lab_uw.modeling.geometry import (  # noqa: E402
     compute_dds_travel_time, extended_dds_velocity_limits,
     legacy_dds_velocity_limits, predict_event_windows,
+    with_common_gouge_density, with_dds_gouge_thicknesses,
 )
+from lab_uw.workflows.continuation import rebuild_saved_model  # noqa: E402
 from lab_uw.workflows.dds import run_dds_forward  # noqa: E402
 from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
-    direct_misfit_interval,
     evaluate_snr,
     global_direct_window,
     sample_interval_mask,
@@ -50,7 +51,8 @@ from lab_uw.visualization.material_maps import (  # noqa: E402
 )
 
 from lab_uw.data_io.adaptive_results import (  # noqa: E402
-    build_local_result_row, capture_local_continuation_state,
+    build_global_result_row, build_local_result_row,
+    capture_local_continuation_state, is_global_result_row,
     load_pickle_stream,
     restore_local_continuation_state,
 )
@@ -119,30 +121,6 @@ def set_assembly_dict_guessed_with_gouge_velocity_and_damping(
     assembly_dict_guessed["gouge_damping_1"], assembly_dict_guessed["gouge_damping_2"] = gouge_damping_tuple
     return assembly_dict_guessed
 
-
-def set_assembly_dict_guessed_with_gouge_thicknesses(
-    assembly_dict: Dict[str, Any],
-    gouge_thickness_1_cm: float,
-    gouge_thickness_2_cm: float,
-) -> Dict[str, Any]:
-    """Copy an assembly and keep its DDS geometry fields consistent."""
-
-    h1 = float(gouge_thickness_1_cm)
-    h2 = float(gouge_thickness_2_cm)
-    if not np.isfinite(h1) or not np.isfinite(h2) or h1 <= 0.0 or h2 <= 0.0:
-        raise ValueError("gouge thicknesses must be positive and finite")
-
-    assembly_dict_guessed = assembly_dict.copy()
-    sample_dimensions = list(assembly_dict["sample_dimensions"])
-    if len(sample_dimensions) != 5:
-        raise ValueError("DDS sample_dimensions must contain five entries")
-
-    assembly_dict_guessed["gouge_thickness_1"] = h1
-    assembly_dict_guessed["gouge_thickness_2"] = h2
-    sample_dimensions[1] = h1
-    sample_dimensions[3] = h2
-    assembly_dict_guessed["sample_dimensions"] = sample_dimensions
-    return assembly_dict_guessed
 
 def plot_with_windows(time_us, waveform, windows, title="Waveform with predicted event windows"):
     time_us = np.asarray(time_us, dtype=float)
@@ -648,10 +626,6 @@ def _run_parallel_local_inversions(
         result_queue.join_thread()
 
 
-def _is_global_result_row(row: Dict[str, Any]) -> bool:
-    return "global_best_misfit" in row
-
-
 def _paired_position_lookup(paired_rows) -> Dict[int, int]:
     """Map the persisted waveform index to its current paired-row position."""
 
@@ -715,276 +689,6 @@ def _infer_resume_anchor_stride(
     return int(inferred_stride)
 
 
-def _saved_layer_mean(
-    row: Dict[str, Any],
-    profile_key: str,
-    fallback: float,
-) -> float:
-    values = row.get(profile_key)
-    if values is None:
-        return float(fallback)
-    values = np.asarray(values, dtype=float).reshape(-1)
-    finite = values[np.isfinite(values)]
-    return float(np.mean(finite)) if finite.size else float(fallback)
-
-
-def _interpolate_saved_model_profile(
-    saved_axis: np.ndarray,
-    saved_profile: np.ndarray,
-    target_axis: np.ndarray,
-    *,
-    quantity: str,
-) -> np.ndarray:
-    """Transfer a saved nodal profile to an equivalent rebuilt grid."""
-
-    saved_axis = np.asarray(saved_axis, dtype=float).reshape(-1)
-    saved_profile = np.asarray(saved_profile, dtype=float).reshape(-1)
-    target_axis = np.asarray(target_axis, dtype=float).reshape(-1)
-    if saved_axis.size != saved_profile.size or saved_axis.size < 2:
-        raise RuntimeError(
-            f"saved {quantity} profile is inconsistent with its spatial axis"
-        )
-    if not np.all(np.diff(saved_axis) > 0.0):
-        raise RuntimeError("saved spatial axis is not strictly increasing")
-
-    span = max(float(saved_axis[-1] - saved_axis[0]), 1.0e-15)
-    endpoint_error = max(
-        abs(float(target_axis[0] - saved_axis[0])),
-        abs(float(target_axis[-1] - saved_axis[-1])),
-    )
-    if endpoint_error > 0.02 * span:
-        raise RuntimeError(
-            f"cannot resume {quantity}: rebuilt and saved domains differ by "
-            f"{endpoint_error:.6g} cm"
-        )
-    if (
-        saved_axis.size == target_axis.size
-        and np.allclose(saved_axis, target_axis, rtol=1.0e-9, atol=1.0e-12)
-    ):
-        return saved_profile.copy()
-    return np.interp(target_axis, saved_axis, saved_profile)
-
-
-def _resume_points_per_wavelength(
-    saved_row: Dict[str, Any],
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-) -> int:
-    saved_axis = np.asarray(saved_row["x_axis_cm"], dtype=float).reshape(-1)
-    if saved_axis.size < 2:
-        raise RuntimeError("saved spatial axis is too short to reconstruct grid")
-    saved_dx = float(np.median(np.diff(saved_axis)))
-    minimum_velocity, _ = extended_dds_velocity_limits(params, assembly_dict)
-    frequency_cutoff = float(params["frequency_cutoff"])
-    inferred = int(round(minimum_velocity / (frequency_cutoff * saved_dx)))
-    return max(2, inferred)
-
-
-def _rebuild_simulation_from_saved_row(
-    *,
-    saved_row: Dict[str, Any],
-    global_row: Dict[str, Any],
-    paired_row,
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
-    params: Dict[str, Any],
-    base_assembly: Dict[str, Any],
-) -> tuple[Dict[str, Any], UltrasonicModeler]:
-    """Rebuild a lightweight modeler and inject a legacy saved model."""
-
-    from lab_uw.data_io.calibrated_source import require_saved_source
-    require_saved_source(global_row, stf_handler)
-    require_saved_source(saved_row, stf_handler)
-
-
-    if global_row.get("teeth_bank_metadata") is not None or global_row.get("teeth_continuous_metadata") is not None:
-        raise NotImplementedError(
-            "The saved P2-teeth result requires a multimodal local forward and adjoint; "
-            "its diagnostic profiles cannot initialize the legacy FD inversion."
-        )
-
-    assembly = deepcopy(base_assembly)
-    update_assembly_dict_with_mech_data(assembly, paired_row)
-
-    if _is_global_result_row(saved_row):
-        h1 = saved_row.get(
-            "best_gouge_thickness_1_cm",
-            saved_row.get("gouge_thickness_1_cm"),
-        )
-        h2 = saved_row.get(
-            "best_gouge_thickness_2_cm",
-            saved_row.get("gouge_thickness_2_cm"),
-        )
-    else:
-        h1 = saved_row.get("gouge_thickness_1_cm")
-        h2 = saved_row.get("gouge_thickness_2_cm")
-    if h1 is not None and h2 is not None:
-        assembly.update(
-            set_assembly_dict_guessed_with_gouge_thicknesses(
-                assembly,
-                float(h1),
-                float(h2),
-            )
-        )
-
-    fallback_c1 = float(global_row["best_gouge_velocity_1"])
-    fallback_c2 = float(global_row["best_gouge_velocity_2"])
-    fallback_damping = float(global_row["best_gouge_damping"])
-    assembly["gouge_velocity_1"] = _saved_layer_mean(
-        saved_row,
-        "gouge_1_velocity",
-        saved_row.get("avg_gouge_velocity", fallback_c1),
-    )
-    assembly["gouge_velocity_2"] = _saved_layer_mean(
-        saved_row,
-        "gouge_2_velocity",
-        saved_row.get("avg_gouge_velocity", fallback_c2),
-    )
-    assembly["gouge_damping_1"] = _saved_layer_mean(
-        saved_row,
-        "gouge_1_damping",
-        saved_row.get("avg_gouge_damping", fallback_damping),
-    )
-    assembly["gouge_damping_2"] = _saved_layer_mean(
-        saved_row,
-        "gouge_2_damping",
-        saved_row.get("avg_gouge_damping", fallback_damping),
-    )
-
-    gouge_density = global_row.get("impedance_best_gouge_density_g_cm3")
-    if gouge_density is None:
-        gouge_density = global_row.get("best_gouge_density_g_cm3")
-    if gouge_density is not None and np.isfinite(float(gouge_density)):
-        assembly.update(
-            _assembly_with_common_gouge_density(
-                assembly,
-                params,
-                float(gouge_density),
-            )
-        )
-
-    observed_time = np.asarray(
-        waveform_metadata["time_ax_waveform"],
-        dtype=float,
-    )
-    observed_waveform = observed_waveform_data[int(paired_row.uw_idx)]
-    packet_duration_us = float(params["misfit_duration_us"])
-    arrival_time = compute_dds_travel_time(
-        assembly,
-        assembly["gouge_velocity_1"],
-        assembly["gouge_velocity_2"],
-    )
-    misfit_interval = direct_misfit_interval(
-        observed_time,
-        arrival_min_us=arrival_time,
-        arrival_max_us=arrival_time,
-        stf_duration_us=packet_duration_us,
-        padding_us=params["direct_window_padding_us"],
-    )
-    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
-        params,
-        assembly,
-    )
-    points_per_wavelength = _resume_points_per_wavelength(
-        saved_row,
-        params,
-        assembly,
-    )
-
-    simulation = run_dds_forward(
-        assembly, observed_waveform, observed_time, stf_handler,
-        misfit_interval, params,
-        velocity_limits=(minimum_velocity, maximum_velocity),
-        maximum_damping=max(
-            float(assembly["gouge_damping_1"]),
-            float(assembly["gouge_damping_2"]),
-        ),
-        points_per_wavelength=points_per_wavelength,
-        normalize_waveform=False,
-        enable_plotting=False,
-        plot_output_path=None,
-    )
-
-    saved_axis = np.asarray(saved_row["x_axis_cm"], dtype=float)
-    target_axis = simulation.grid_handler.spatial_axis
-    simulation.velocity_model_handler.velocity_array = (
-        _interpolate_saved_model_profile(
-            saved_axis,
-            saved_row["velocity_profile"],
-            target_axis,
-            quantity="velocity",
-        )
-    )
-    simulation.velocity_model_handler.damping_array = (
-        _interpolate_saved_model_profile(
-            saved_axis,
-            saved_row["damping_profile"],
-            target_axis,
-            quantity="damping",
-        )
-    )
-    if saved_row.get("density_profile") is not None:
-        simulation.velocity_model_handler.density_array = (
-            _interpolate_saved_model_profile(
-                saved_axis,
-                saved_row["density_profile"],
-                target_axis,
-                quantity="density",
-            )
-        )
-
-    reference_scale = float(
-        saved_row.get(
-            "reference_trace_scale",
-            global_row["reference_trace_scale"],
-        )
-    )
-    simulation.reference_trace_scale = reference_scale
-    simulation.trace_scale = reference_scale
-    simulation.misfit = float(
-        saved_row.get("misfit", saved_row.get("global_best_misfit", np.nan))
-    )
-    simulation.average_gouge_velocity = float(
-        saved_row.get(
-            "avg_gouge_velocity",
-            0.5 * (
-                assembly["gouge_velocity_1"]
-                + assembly["gouge_velocity_2"]
-            ),
-        )
-    )
-    simulation.average_gouge_damping = float(
-        saved_row.get(
-            "avg_gouge_damping",
-            0.5 * (
-                assembly["gouge_damping_1"]
-                + assembly["gouge_damping_2"]
-            ),
-        )
-    )
-    simulation.objective_components = {
-        "relative_l2": saved_row.get("relative_l2_misfit"),
-        "amplitude_misfit": saved_row.get("amplitude_misfit"),
-        "spectral_shape_misfit": saved_row.get("spectral_shape_misfit"),
-        "phase_misfit": saved_row.get("phase_misfit"),
-        "amplitude_ratio": saved_row.get(
-            "synthetic_to_recorded_amplitude_ratio"
-        ),
-        "correlation": saved_row.get("waveform_correlation"),
-        "spectral_gamma": saved_row.get("spectral_gamma"),
-    }
-    simulation.local_update_strategy = saved_row.get(
-        "local_update_strategy"
-    )
-    simulation.local_inversion_history = list(
-        saved_row.get("local_iteration_history", [])
-    )
-    simulation.assembly_dict = assembly
-    simulation.wavefield_forward = None
-    return assembly, simulation
-
-
 def _resume_checkpoint_state(
     *,
     saved_row: Dict[str, Any],
@@ -996,7 +700,7 @@ def _resume_checkpoint_state(
     params: Dict[str, Any],
     base_assembly: Dict[str, Any],
 ) -> tuple[Dict[str, Any], UltrasonicModeler, Dict[str, Any]]:
-    assembly, simulation = _rebuild_simulation_from_saved_row(
+    assembly, simulation = rebuild_saved_model(
         saved_row=saved_row,
         global_row=global_row,
         paired_row=paired_row,
@@ -1031,7 +735,7 @@ def _resume_local_inversions_from_pickle(
 ) -> None:
     """Append only the local inversions missing from an existing stream."""
 
-    global_rows = [row for row in existing_rows if _is_global_result_row(row)]
+    global_rows = [row for row in existing_rows if is_global_result_row(row)]
     if len(global_rows) != 1:
         raise RuntimeError(
             "resume requires exactly one global-search row; found "
@@ -1039,7 +743,7 @@ def _resume_local_inversions_from_pickle(
         )
     global_row = global_rows[0]
     local_rows_in_stream = [
-        row for row in existing_rows if not _is_global_result_row(row)
+        row for row in existing_rows if not is_global_result_row(row)
     ]
     position_by_waveform_index = _paired_position_lookup(paired_rows)
 
@@ -1301,7 +1005,6 @@ def process_uw_file(
         from lab_uw.workflows.continuation import continue_saved_waveform
 
         continue_saved_waveform(
-            rebuild_simulation=_rebuild_simulation_from_saved_row,
             paired=paired,
             observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata,
@@ -1395,7 +1098,6 @@ def process_uw_file(
         if not params.get("resume_from_pickle", True):
             raise ValueError("Adaptive results already exist: enable resume_from_pickle or use a new output folder.")
         resume_file(
-            rebuild_simulation=_rebuild_simulation_from_saved_row,
             results_pkl=results_pkl,
             paired_rows=paired_rows,
             observed_waveform_data=observed_waveform_data,
@@ -1415,7 +1117,9 @@ def process_uw_file(
         existing_rows = load_pickle_stream(results_pkl)
         if existing_rows:
             if params.get("elastic_material_search_enabled", False):
-                global_rows = [r for r in existing_rows if _is_global_result_row(r)]
+                global_rows = [
+                    r for r in existing_rows if is_global_result_row(r)
+                ]
                 if any(r.get("elastic_best_shape_misfit") is None for r in global_rows):
                     raise ValueError(
                         "The saved global search has no elastic comparison. "
@@ -1481,392 +1185,10 @@ def process_uw_file(
                 if not result_global.get("simulation_handler", None):
                     continue
 
-                # Keep the global scale as checkpoint metadata. Local runs
-                # profile their own scale for each waveform and trial model;
-                # reference_trace_scale is not imposed on local inversion.
-                sim_g = result_global["simulation_handler"]
-                reference_trace_scale = float(sim_g.trace_scale)
-                if not np.isfinite(reference_trace_scale) or reference_trace_scale <= 0.0:
-                    raise RuntimeError(
-                        "global amplitude calibration did not produce a positive "
-                        "finite trace scale"
-                    )
-                sim_g.reference_trace_scale = reference_trace_scale
-                result_global["reference_trace_scale"] = reference_trace_scale
-
-                # Update state
+                global_row = build_global_result_row(
+                    result_global, assembly_dict, stf_handler, params,
+                )
                 last_good_result = result_global
-
-                # Save EXACT global-search outputs + best misfit from the final forward run
-                contrast = result_global.get("velocity_contrast_result")
-                thickness = result_global.get("gouge_thickness_result")
-                joint = result_global.get("joint_kinematic_result")
-                density = result_global.get("density_result")
-                impedance = result_global.get("impedance_material_result")
-                elastic = result_global.get("elastic_material_result")
-                post_impedance_thickness = result_global.get(
-                    "post_impedance_thickness_result"
-                )
-                spectral = result_global.get("spectral_diagnostics")
-                global_row = {
-                    # keys for recall
-                    "rec_n": rec_n,
-                    "idx_wave": int(assembly_dict["idx_wave"]),
-                    "acquisition_time_s": float(assembly_dict["acquisition_time"]),
-                    # mechanical state
-                    "normal_stress_MPa": float(assembly_dict["normal_stress"]),
-                    "shear_stress_MPa": float(assembly_dict["shear_stress"]),
-                    "gouge_thickness_1_cm": float(
-                        result_global["reference_gouge_thickness_1_cm"]
-                    ),
-                    "gouge_thickness_2_cm": float(
-                        result_global["reference_gouge_thickness_2_cm"]
-                    ),
-                    "best_gouge_thickness_1_cm": float(
-                        result_global["best_gouge_thickness_1_cm"]
-                    ),
-                    "best_gouge_thickness_2_cm": float(
-                        result_global["best_gouge_thickness_2_cm"]
-                    ),
-
-                    # GLOBAL SEARCH arrays (as requested)
-                    "x_axis_cm": sim_g.grid_handler.spatial_axis.copy(),
-                    "gouge_velocity_list": result_global["gouge_velocity_list"],
-                    "best_gouge_velocity": float(result_global["best_gouge_velocity"]),
-                    "best_homogeneous_gouge_velocity": float(
-                        result_global["best_homogeneous_gouge_velocity"]
-                    ),
-                    "best_gouge_velocity_1": float(
-                        result_global["best_gouge_velocity_1"]
-                    ),
-                    "best_gouge_velocity_2": float(
-                        result_global["best_gouge_velocity_2"]
-                    ),
-                    "gouge_damping_list": result_global["gouge_damping_list"],
-                    "best_gouge_damping": float(result_global["best_gouge_damping"]),
-                    "L2norm_waveform_list": result_global["L2norm_waveform_list"],
-                    "complete_misfit_list": result_global["complete_misfit_list"],
-                    "homogeneous_spectral_distance_list": result_global["homogeneous_spectral_distance_list"],
-                    "homogeneous_spectral_diagnostics": result_global["homogeneous_spectral_diagnostics"],
-                    "global_spectral_gamma": result_global["global_spectral_gamma"],
-
-                    # CONSTANT-TIME c1/c2 CONTRAST SEARCH (None when disabled)
-                    "velocity_contrast_log_list": (
-                        None if contrast is None else contrast["log_contrast_list"]
-                    ),
-                    "velocity_contrast_ratio_list": (
-                        None if contrast is None else contrast["velocity_ratio_list"]
-                    ),
-                    "velocity_contrast_c1_list": (
-                        None if contrast is None else contrast["gouge_velocity_1_list"]
-                    ),
-                    "velocity_contrast_c2_list": (
-                        None if contrast is None else contrast["gouge_velocity_2_list"]
-                    ),
-                    "velocity_contrast_misfit_list": (
-                        None if contrast is None else contrast["misfit_list"]
-                    ),
-                    "velocity_contrast_stack_time_list_us": (
-                        None
-                        if contrast is None
-                        else contrast["stack_travel_time_list_us"]
-                    ),
-                    "velocity_contrast_target_stack_time_us": (
-                        None
-                        if contrast is None
-                        else contrast["target_stack_travel_time_us"]
-                    ),
-                    "best_velocity_log_contrast": (
-                        None if contrast is None else contrast["best_log_contrast"]
-                    ),
-
-                    # CONSTANT-TOTAL-THICKNESS h1/h2 SEARCH (None when disabled)
-                    "gouge_thickness_offset_mm_list": (
-                        None
-                        if thickness is None
-                        else thickness["thickness_offset_mm_list"]
-                    ),
-                    "gouge_thickness_1_cm_list": (
-                        None
-                        if thickness is None
-                        else thickness["gouge_thickness_1_cm_list"]
-                    ),
-                    "gouge_thickness_2_cm_list": (
-                        None
-                        if thickness is None
-                        else thickness["gouge_thickness_2_cm_list"]
-                    ),
-                    "gouge_thickness_misfit_list": (
-                        None if thickness is None else thickness["misfit_list"]
-                    ),
-                    "gouge_thickness_travel_time_us_list": (
-                        None
-                        if thickness is None
-                        else thickness["gouge_travel_time_us_list"]
-                    ),
-                    "gouge_thickness_grid_dx_mm_list": (
-                        None if thickness is None else thickness["grid_dx_mm_list"]
-                    ),
-                    "gouge_1_num_cells_list": (
-                        None
-                        if thickness is None
-                        else thickness["gouge_1_num_cells_list"]
-                    ),
-                    "gouge_2_num_cells_list": (
-                        None
-                        if thickness is None
-                        else thickness["gouge_2_num_cells_list"]
-                    ),
-                    "best_gouge_thickness_offset_mm": (
-                        None
-                        if thickness is None
-                        else thickness["best_thickness_offset_mm"]
-                    ),
-
-                    # JOINT (c1/c2, h1/h2) SEARCH AT HOMOGENEOUS TRAVEL TIME
-                    "joint_velocity_log_contrast_axis": (
-                        None if joint is None else joint["log_contrast_axis"]
-                    ),
-                    "joint_thickness_offset_mm_axis": (
-                        None
-                        if joint is None
-                        else joint["thickness_offset_mm_axis"]
-                    ),
-                    "joint_kinematic_misfit_grid": (
-                        None if joint is None else joint["misfit_grid"]
-                    ),
-                    "joint_kinematic_c1_list": (
-                        None if joint is None else joint["gouge_velocity_1_list"]
-                    ),
-                    "joint_kinematic_c2_list": (
-                        None if joint is None else joint["gouge_velocity_2_list"]
-                    ),
-                    "joint_kinematic_h1_cm_list": (
-                        None
-                        if joint is None
-                        else joint["gouge_thickness_1_cm_list"]
-                    ),
-                    "joint_kinematic_h2_cm_list": (
-                        None
-                        if joint is None
-                        else joint["gouge_thickness_2_cm_list"]
-                    ),
-                    "joint_kinematic_stack_time_us_list": (
-                        None
-                        if joint is None
-                        else joint["stack_travel_time_list_us"]
-                    ),
-                    "joint_kinematic_target_stack_time_us": (
-                        None
-                        if joint is None
-                        else joint["target_stack_travel_time_us"]
-                    ),
-                    "joint_kinematic_best_log_contrast": (
-                        None if joint is None else joint["best_log_contrast"]
-                    ),
-                    "joint_kinematic_best_thickness_offset_mm": (
-                        None
-                        if joint is None
-                        else joint["best_thickness_offset_mm"]
-                    ),
-                    "joint_kinematic_best_misfit": (
-                        None if joint is None else joint["best_misfit"]
-                    ),
-
-                    # COMMON GOUGE DENSITY SEARCH (None when disabled)
-                    "gouge_density_list_g_cm3": (
-                        None
-                        if density is None
-                        else density["gouge_density_list_g_cm3"]
-                    ),
-                    "density_misfit_list": (
-                        None if density is None else density["misfit_list"]
-                    ),
-                    "density_nominal_echo_factor_list": (
-                        None
-                        if density is None
-                        else density["nominal_echo_factor_list"]
-                    ),
-                    "best_gouge_density_g_cm3": (
-                        elastic["elastic_best_gouge_density_g_cm3"]
-                        if elastic is not None and impedance is None
-                        else (None if density is None else density["best_gouge_density_g_cm3"])
-                    ),
-                    "density_best_misfit": (
-                        None if density is None else density["best_misfit"]
-                    ),
-
-                    # ELASTIC c/density SEARCH: damping is exactly zero.
-                    "elastic_velocity_list": (
-                        None if elastic is None else elastic["coarse"]["gouge_velocity_list"]
-                    ),
-                    "elastic_damping_list": (
-                        None if elastic is None else elastic["coarse"]["gouge_damping_list"]
-                    ),
-                    "elastic_density_list_g_cm3": (
-                        None if elastic is None else elastic["coarse"]["gouge_density_list_g_cm3"]
-                    ),
-                    "elastic_shape_misfit_list": (
-                        None if elastic is None else elastic["coarse"]["waveform_shape_misfit_list"]
-                    ),
-                    "elastic_spectral_distance_list": (
-                        None if elastic is None else elastic["coarse"]["spectral_shape_distance_list"]
-                    ),
-                    "elastic_best_gouge_velocity": (
-                        None if elastic is None else elastic["elastic_best_gouge_velocity"]
-                    ),
-                    "elastic_best_gouge_damping": (
-                        None if elastic is None else elastic["elastic_best_gouge_damping"]
-                    ),
-                    "elastic_best_gouge_density_g_cm3": (
-                        None if elastic is None else elastic["elastic_best_gouge_density_g_cm3"]
-                    ),
-                    "elastic_best_shape_misfit": (
-                        None if elastic is None else elastic["best_waveform_shape_misfit"]
-                    ),
-                    "elastic_best_spectral_distance": (
-                        None if elastic is None else elastic["best_spectral_shape_distance"]
-                    ),
-                    "selected_material_model": result_global["selected_material_model"],
-                    "absorption_comparison": result_global["absorption_comparison"],
-
-                    # JOINT c/damping/density IMPEDANCE SEARCH
-                    "impedance_velocity_list": (
-                        None if impedance is None
-                        else impedance["coarse"]["gouge_velocity_list"]
-                    ),
-                    "impedance_damping_list": (
-                        None if impedance is None
-                        else impedance["coarse"]["gouge_damping_list"]
-                    ),
-                    "impedance_density_list_g_cm3": (
-                        None if impedance is None
-                        else impedance["coarse"]["gouge_density_list_g_cm3"]
-                    ),
-                    "impedance_shape_misfit_list": (
-                        None if impedance is None
-                        else impedance["coarse"]["waveform_shape_misfit_list"]
-                    ),
-                    "impedance_spectral_distance_list": (
-                        None if impedance is None
-                        else impedance["coarse"]["spectral_shape_distance_list"]
-                    ),
-                    "impedance_best_gouge_velocity": (
-                        None if impedance is None else impedance["impedance_best_gouge_velocity"]
-                    ),
-                    "impedance_best_gouge_damping": (
-                        None if impedance is None else impedance["impedance_best_gouge_damping"]
-                    ),
-                    "impedance_best_gouge_density_g_cm3": (
-                        None if impedance is None
-                        else impedance["impedance_best_gouge_density_g_cm3"]
-                    ),
-                    "impedance_best_shape_misfit": (
-                        None if impedance is None
-                        else impedance["best_waveform_shape_misfit"]
-                    ),
-                    "impedance_best_spectral_distance": (
-                        None if impedance is None
-                        else impedance["best_spectral_shape_distance"]
-                    ),
-
-                    # FIXED-TOTAL-THICKNESS SEARCH AFTER IMPEDANCE MATERIAL FIT
-                    "post_impedance_thickness_offset_mm_list": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["thickness_offset_mm_list"]
-                    ),
-                    "post_impedance_thickness_h1_cm_list": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["gouge_thickness_1_cm_list"]
-                    ),
-                    "post_impedance_thickness_h2_cm_list": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["gouge_thickness_2_cm_list"]
-                    ),
-                    "post_impedance_thickness_shape_misfit_list": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["misfit_list"]
-                    ),
-                    "post_impedance_thickness_spectral_distance_list": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness[
-                            "spectral_shape_distance_list"
-                        ]
-                    ),
-                    "post_impedance_thickness_equivalent_best_offsets_mm": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness[
-                            "equivalent_best_thickness_offsets_mm"
-                        ]
-                    ),
-                    "post_impedance_best_thickness_offset_mm": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["best_thickness_offset_mm"]
-                    ),
-                    "post_impedance_thickness_best_shape_misfit": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness["best_misfit"]
-                    ),
-                    "post_impedance_thickness_best_spectral_distance": (
-                        None if post_impedance_thickness is None
-                        else post_impedance_thickness[
-                            "best_spectral_shape_distance"
-                        ]
-                    ),
-                    "spectral_shape_distance": (
-                        None
-                        if spectral is None
-                        else spectral["recorded_vs_simulated_distance"]
-                    ),
-                    "stf_recorded_spectral_shape_distance": (
-                        None
-                        if spectral is None
-                        else spectral["stf_vs_recorded_distance"]
-                    ),
-                    "spectral_frequency_min_mhz": (
-                        None if spectral is None else spectral["frequency_min_mhz"]
-                    ),
-                    "spectral_frequency_max_mhz": (
-                        None if spectral is None else spectral["frequency_max_mhz"]
-                    ),
-
-                    # Best misfit from the FINAL forward run of global search
-                    "global_best_misfit": float(sim_g.misfit),
-                    "homogeneous_best_misfit": float(
-                        result_global["homogeneous_best_misfit"]
-                    ),
-                    "reference_trace_scale": reference_trace_scale,
-
-                    # Profiles at the global-search best model (useful baseline)
-                    "velocity_profile": sim_g.velocity_model_handler.velocity_array.copy(),
-                    "damping_profile": sim_g.velocity_model_handler.damping_array.copy() if hasattr(sim_g.velocity_model_handler, "damping_array") else None,
-                    "density_profile": sim_g.velocity_model_handler.density_array.copy() if hasattr(sim_g.velocity_model_handler, "density_array") else None,
-                }
-                if result_global.get("teeth_bank_metadata") is not None:
-                    global_row["teeth_bank_metadata"] = result_global["teeth_bank_metadata"]
-                    global_row["teeth_bank_material_index_list"] = elastic["coarse"]["material_index_list"]
-                    global_row["teeth_bank_poisson_list"] = elastic["coarse"]["poisson_list"]
-                    global_row["teeth_bank_cp_m_s_list"] = elastic["coarse"]["cp_m_s_list"]
-                    global_row["teeth_bank_cs_m_s_list"] = elastic["coarse"]["cs_m_s_list"]
-                    global_row["diagnostic_profiles_only"] = True
-                if result_global.get("teeth_continuous_metadata") is not None:
-                    global_row["teeth_continuous_metadata"] = result_global["teeth_continuous_metadata"]
-                    global_row["teeth_candidate_index_list"] = elastic["coarse"]["material_index_list"]
-                    global_row["teeth_continuous_poisson_list"] = elastic["coarse"]["poisson_list"]
-                global_row["global_continuation_state"] = (
-                    None if result_global.get("teeth_bank_metadata") is not None
-                    else capture_local_continuation_state(assembly_dict, sim_g)
-                )
-                global_row["local_anchor_stride"] = int(
-                    params.get("local_anchor_stride", 10)
-                )
-                global_row["local_records_per_worker"] = int(
-                    params.get("local_records_per_worker", 3)
-                )
-
-                # STEEL_REFERENCE_AMPLITUDE_V1
-                from lab_uw.data_io.calibrated_source import annotate_source
-                annotate_source(global_row, stf_handler)
                 adaptive_fingerprint = annotate_global(
                     global_row, paired_rows, waveform_metadata, stf_handler,
                     params, observed_waveform_data,
@@ -2178,7 +1500,7 @@ def _kinematic_trial_assembly(assembly, candidate, velocities, damping):
     material = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
         assembly, velocities, (damping, damping),
     )
-    return set_assembly_dict_guessed_with_gouge_thicknesses(
+    return with_dds_gouge_thicknesses(
         material, candidate["gouge_thickness_1_cm"],
         candidate["gouge_thickness_2_cm"],
     )
@@ -2611,46 +1933,6 @@ def search_joint_constant_time_kinematics(
     }
 
 
-def _assembly_with_common_gouge_density(
-    assembly_dict: Dict[str, Any],
-    params: Dict[str, Any],
-    gouge_density: float,
-) -> Dict[str, Any]:
-    """Return a copy with a physical density profile enabled.
-
-    Density is expressed in any internally consistent unit; the supplied
-    configuration uses g/cm^3.  Only impedance ratios enter the displacement
-    equation, so a global change of density unit leaves the waveform intact.
-    """
-    rho_g = float(gouge_density)
-    if not np.isfinite(rho_g) or rho_g <= 0.0:
-        raise ValueError("gouge density must be finite and positive")
-    rho_steel = float(params.get("steel_density_g_cm3", 7.8))
-    candidate = deepcopy(assembly_dict)
-    candidate.update(
-        {
-            # Grid-design helpers inspect this convention before the modeler
-            # is called, so keep it explicit in every candidate assembly.
-            "embedding_mode": params.get(
-                "embedding_mode", candidate.get("embedding_mode", "legacy_stack")
-            ),
-            "density_model_enabled": True,
-            "side1_density": float(
-                params.get("side1_density_g_cm3", rho_steel)
-            ),
-            "central_density": float(
-                params.get("central_density_g_cm3", rho_steel)
-            ),
-            "side2_density": float(
-                params.get("side2_density_g_cm3", rho_steel)
-            ),
-            "gouge_density_1": rho_g,
-            "gouge_density_2": rho_g,
-        }
-    )
-    return candidate
-
-
 def density_search_run(args):
     """Evaluate one common-density gouge candidate."""
     (
@@ -2666,7 +1948,7 @@ def density_search_run(args):
         plot_output_path,
         enable_plotting,
     ) = args
-    assembly_candidate = _assembly_with_common_gouge_density(
+    assembly_candidate = with_common_gouge_density(
         assembly_dict, params, gouge_density
     )
     minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
@@ -2764,7 +2046,7 @@ def search_common_gouge_density(
     if save_plot:
         plot_density_search(results, output_dir / "gouge_density_misfit.png")
 
-    assembly_best = _assembly_with_common_gouge_density(
+    assembly_best = with_common_gouge_density(
         assembly_dict, params, best["gouge_density"]
     )
     assembly_dict.update(assembly_best)
@@ -2822,7 +2104,7 @@ def _assembly_with_common_gouge_material(
         (float(gouge_velocity), float(gouge_velocity)),
         (float(gouge_damping), float(gouge_damping)),
     )
-    return _assembly_with_common_gouge_density(candidate, params, gouge_density)
+    return with_common_gouge_density(candidate, params, gouge_density)
 
 
 def impedance_material_search_run(args) -> Dict[str, float]:

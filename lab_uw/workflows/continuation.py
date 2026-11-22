@@ -6,12 +6,23 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import pickle
+from typing import Any, Dict, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lab_uw.data_io.data_io import UltrasonicDataHandler
+    from lab_uw.modeling.modeler import UltrasonicModeler
 
 import numpy as np
 
-from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.data_io.calibrated_source import require_saved_source
+from lab_uw.execution.selection import update_assembly_dict_with_mech_data
+from lab_uw.modeling.geometry import (
+    compute_dds_travel_time, extended_dds_velocity_limits,
+    with_common_gouge_density, with_dds_gouge_thicknesses,
+)
+from lab_uw.workflows.dds import run_dds_forward
 from lab_uw.data_io.adaptive_results import (
-    DEFAULT_ADDITIONAL_ITERATIONS,
+    DEFAULT_ADDITIONAL_ITERATIONS, is_global_result_row,
     build_local_result_row, load_pickle_stream,
     restore_local_continuation_state,
     merge_iteration_history,
@@ -20,6 +31,283 @@ from lab_uw.data_io.adaptive_results import (
 from lab_uw.inversion import objective
 from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.processing.windows import direct_misfit_interval
+
+
+def _saved_layer_mean(
+    row: Dict[str, Any],
+    profile_key: str,
+    fallback: float,
+) -> float:
+    values = row.get(profile_key)
+    if values is None:
+        return float(fallback)
+    values = np.asarray(values, dtype=float).reshape(-1)
+    finite = values[np.isfinite(values)]
+    return float(np.mean(finite)) if finite.size else float(fallback)
+
+
+def _interpolate_saved_model_profile(
+    saved_axis: np.ndarray,
+    saved_profile: np.ndarray,
+    target_axis: np.ndarray,
+    *,
+    quantity: str,
+) -> np.ndarray:
+    """Transfer a saved nodal profile to an equivalent rebuilt grid."""
+
+    saved_axis = np.asarray(saved_axis, dtype=float).reshape(-1)
+    saved_profile = np.asarray(saved_profile, dtype=float).reshape(-1)
+    target_axis = np.asarray(target_axis, dtype=float).reshape(-1)
+    if saved_axis.size != saved_profile.size or saved_axis.size < 2:
+        raise RuntimeError(
+            f"saved {quantity} profile is inconsistent with its spatial axis"
+        )
+    if not np.all(np.diff(saved_axis) > 0.0):
+        raise RuntimeError("saved spatial axis is not strictly increasing")
+
+    span = max(float(saved_axis[-1] - saved_axis[0]), 1.0e-15)
+    endpoint_error = max(
+        abs(float(target_axis[0] - saved_axis[0])),
+        abs(float(target_axis[-1] - saved_axis[-1])),
+    )
+    if endpoint_error > 0.02 * span:
+        raise RuntimeError(
+            f"cannot resume {quantity}: rebuilt and saved domains differ by "
+            f"{endpoint_error:.6g} cm"
+        )
+    if (
+        saved_axis.size == target_axis.size
+        and np.allclose(saved_axis, target_axis, rtol=1.0e-9, atol=1.0e-12)
+    ):
+        return saved_profile.copy()
+    return np.interp(target_axis, saved_axis, saved_profile)
+
+
+def _resume_points_per_wavelength(
+    saved_row: Dict[str, Any],
+    params: Dict[str, Any],
+    assembly_dict: Dict[str, Any],
+) -> int:
+    saved_axis = np.asarray(saved_row["x_axis_cm"], dtype=float).reshape(-1)
+    if saved_axis.size < 2:
+        raise RuntimeError(
+            "saved spatial axis is too short to reconstruct grid"
+        )
+    saved_dx = float(np.median(np.diff(saved_axis)))
+    minimum_velocity, _ = extended_dds_velocity_limits(params, assembly_dict)
+    frequency_cutoff = float(params["frequency_cutoff"])
+    inferred = int(round(minimum_velocity / (frequency_cutoff * saved_dx)))
+    return max(2, inferred)
+
+
+def rebuild_saved_model(
+    *,
+    saved_row: Dict[str, Any],
+    global_row: Dict[str, Any],
+    paired_row,
+    observed_waveform_data: np.ndarray,
+    waveform_metadata: Dict[str, Any],
+    stf_handler: UltrasonicDataHandler,
+    params: Dict[str, Any],
+    base_assembly: Dict[str, Any],
+) -> tuple[Dict[str, Any], UltrasonicModeler]:
+    """Rebuild the model and inject saved profiles and scalar metadata.
+
+    Callers continuing a local run restore the runtime checkpoint after
+    this initialization and verify the source and the observed record.
+    """
+    require_saved_source(global_row, stf_handler)
+    require_saved_source(saved_row, stf_handler)
+
+    if (
+        global_row.get("teeth_bank_metadata") is not None
+        or global_row.get("teeth_continuous_metadata") is not None
+    ):
+        raise NotImplementedError(
+            "The saved P2-teeth result requires a multimodal local forward "
+            "and adjoint; its diagnostic profiles cannot initialize the "
+            "legacy FD inversion."
+        )
+
+    assembly = deepcopy(base_assembly)
+    update_assembly_dict_with_mech_data(assembly, paired_row)
+
+    if is_global_result_row(saved_row):
+        h1 = saved_row.get(
+            "best_gouge_thickness_1_cm",
+            saved_row.get("gouge_thickness_1_cm"),
+        )
+        h2 = saved_row.get(
+            "best_gouge_thickness_2_cm",
+            saved_row.get("gouge_thickness_2_cm"),
+        )
+    else:
+        h1 = saved_row.get("gouge_thickness_1_cm")
+        h2 = saved_row.get("gouge_thickness_2_cm")
+    if h1 is not None and h2 is not None:
+        assembly.update(
+            with_dds_gouge_thicknesses(
+                assembly,
+                float(h1),
+                float(h2),
+            )
+        )
+
+    fallback_c1 = float(global_row["best_gouge_velocity_1"])
+    fallback_c2 = float(global_row["best_gouge_velocity_2"])
+    fallback_damping = float(global_row["best_gouge_damping"])
+    assembly["gouge_velocity_1"] = _saved_layer_mean(
+        saved_row,
+        "gouge_1_velocity",
+        saved_row.get("avg_gouge_velocity", fallback_c1),
+    )
+    assembly["gouge_velocity_2"] = _saved_layer_mean(
+        saved_row,
+        "gouge_2_velocity",
+        saved_row.get("avg_gouge_velocity", fallback_c2),
+    )
+    assembly["gouge_damping_1"] = _saved_layer_mean(
+        saved_row,
+        "gouge_1_damping",
+        saved_row.get("avg_gouge_damping", fallback_damping),
+    )
+    assembly["gouge_damping_2"] = _saved_layer_mean(
+        saved_row,
+        "gouge_2_damping",
+        saved_row.get("avg_gouge_damping", fallback_damping),
+    )
+
+    gouge_density = global_row.get("impedance_best_gouge_density_g_cm3")
+    if gouge_density is None:
+        gouge_density = global_row.get("best_gouge_density_g_cm3")
+    if gouge_density is not None and np.isfinite(float(gouge_density)):
+        assembly.update(
+            with_common_gouge_density(
+                assembly,
+                params,
+                float(gouge_density),
+            )
+        )
+
+    observed_time = np.asarray(
+        waveform_metadata["time_ax_waveform"],
+        dtype=float,
+    )
+    observed_waveform = observed_waveform_data[int(paired_row.uw_idx)]
+    packet_duration_us = float(params["misfit_duration_us"])
+    arrival_time = compute_dds_travel_time(
+        assembly,
+        assembly["gouge_velocity_1"],
+        assembly["gouge_velocity_2"],
+    )
+    misfit_interval = direct_misfit_interval(
+        observed_time,
+        arrival_min_us=arrival_time,
+        arrival_max_us=arrival_time,
+        stf_duration_us=packet_duration_us,
+        padding_us=params["direct_window_padding_us"],
+    )
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
+        params,
+        assembly,
+    )
+    points_per_wavelength = _resume_points_per_wavelength(
+        saved_row,
+        params,
+        assembly,
+    )
+
+    simulation = run_dds_forward(
+        assembly, observed_waveform, observed_time, stf_handler,
+        misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
+        maximum_damping=max(
+            float(assembly["gouge_damping_1"]),
+            float(assembly["gouge_damping_2"]),
+        ),
+        points_per_wavelength=points_per_wavelength,
+        normalize_waveform=False,
+        enable_plotting=False,
+        plot_output_path=None,
+    )
+
+    saved_axis = np.asarray(saved_row["x_axis_cm"], dtype=float)
+    target_axis = simulation.grid_handler.spatial_axis
+    simulation.velocity_model_handler.velocity_array = (
+        _interpolate_saved_model_profile(
+            saved_axis,
+            saved_row["velocity_profile"],
+            target_axis,
+            quantity="velocity",
+        )
+    )
+    simulation.velocity_model_handler.damping_array = (
+        _interpolate_saved_model_profile(
+            saved_axis,
+            saved_row["damping_profile"],
+            target_axis,
+            quantity="damping",
+        )
+    )
+    if saved_row.get("density_profile") is not None:
+        simulation.velocity_model_handler.density_array = (
+            _interpolate_saved_model_profile(
+                saved_axis,
+                saved_row["density_profile"],
+                target_axis,
+                quantity="density",
+            )
+        )
+
+    reference_scale = float(
+        saved_row.get(
+            "reference_trace_scale",
+            global_row["reference_trace_scale"],
+        )
+    )
+    simulation.reference_trace_scale = reference_scale
+    simulation.trace_scale = reference_scale
+    simulation.misfit = float(
+        saved_row.get("misfit", saved_row.get("global_best_misfit", np.nan))
+    )
+    simulation.average_gouge_velocity = float(
+        saved_row.get(
+            "avg_gouge_velocity",
+            0.5 * (
+                assembly["gouge_velocity_1"]
+                + assembly["gouge_velocity_2"]
+            ),
+        )
+    )
+    simulation.average_gouge_damping = float(
+        saved_row.get(
+            "avg_gouge_damping",
+            0.5 * (
+                assembly["gouge_damping_1"]
+                + assembly["gouge_damping_2"]
+            ),
+        )
+    )
+    simulation.objective_components = {
+        "relative_l2": saved_row.get("relative_l2_misfit"),
+        "amplitude_misfit": saved_row.get("amplitude_misfit"),
+        "spectral_shape_misfit": saved_row.get("spectral_shape_misfit"),
+        "phase_misfit": saved_row.get("phase_misfit"),
+        "amplitude_ratio": saved_row.get(
+            "synthetic_to_recorded_amplitude_ratio"
+        ),
+        "correlation": saved_row.get("waveform_correlation"),
+        "spectral_gamma": saved_row.get("spectral_gamma"),
+    }
+    simulation.local_update_strategy = saved_row.get(
+        "local_update_strategy"
+    )
+    simulation.local_inversion_history = deepcopy(
+        list(saved_row.get("local_iteration_history", []))
+    )
+    simulation.assembly_dict = assembly
+    simulation.wavefield_forward = None
+    return assembly, simulation
 
 
 def _matching_pair(saved, paired):
@@ -213,7 +501,6 @@ def continue_saved_waveform(
     params,
     base_assembly,
     infile_path,
-    rebuild_simulation,
     configuration=None,
 ):
     """Run one new local batch and write a separate global+local
@@ -267,7 +554,7 @@ def continue_saved_waveform(
     # and clock.
     # This is a single forward initialization, not another global
     # parameter search.
-    _, simulation = rebuild_simulation(
+    _, simulation = rebuild_saved_model(
         saved_row=global_row,
         global_row=global_row,
         paired_row=paired_row,
