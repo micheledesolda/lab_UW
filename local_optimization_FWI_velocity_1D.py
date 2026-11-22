@@ -2,13 +2,10 @@
 
 import os
 
-# 1) Make Matplotlib non-interactive (no X server use)
-os.environ["MPLBACKEND"] = "Agg"
-
-# 2) Prevent Numba from using TBB (which is the one complaining)
-os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
-# optional: cap threads to avoid oversubscription
-# os.environ["NUMBA_NUM_THREADS"] = "4"
+if __name__ == "__main__":
+    # Configure the CLI before importing plotting and numerical modules.
+    os.environ["MPLBACKEND"] = "Agg"
+    os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
 
 from pathlib import Path
 from copy import deepcopy
@@ -18,13 +15,17 @@ import queue
 import time as tm
 import traceback
 import numpy as np
-from multiprocessing import Pool, cpu_count, get_context
+from multiprocessing import Pool, get_context
 from typing import Any, Dict, Optional, Tuple, Union
 from itertools import product
 import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
-from lab_uw.modeling.geometry import compute_dds_travel_time  # noqa: E402
+from lab_uw.modeling.geometry import (  # noqa: E402
+    compute_dds_travel_time, extended_dds_velocity_limits,
+    legacy_dds_velocity_limits, predict_event_windows,
+)
+from lab_uw.workflows.dds import run_dds_forward  # noqa: E402
 from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
@@ -57,28 +58,9 @@ from lab_uw.execution.selection import (  # noqa: E402
     build_time_paired_waveform_mech_table,
     select_mechanical_records, update_assembly_dict_with_mech_data,
 )
-from lab_uw.execution.local import local_refine_waveform  # noqa: E402
-
-
-def resolve_worker_count(
-    params: Dict[str, Any],
-    parameter_name: str,
-    number_of_tasks: int,
-) -> int:
-    """Return a safe number of worker processes for independent tasks."""
-
-    if number_of_tasks <= 0:
-        return 0
-
-    cpu_reserve = max(0, int(params.get("parallel_cpu_reserve", 1)))
-    available_workers = max(1, cpu_count() - cpu_reserve)
-    requested_workers = params.get(parameter_name)
-    if requested_workers is not None:
-        available_workers = min(
-            available_workers,
-            max(1, int(requested_workers)),
-        )
-    return min(available_workers, number_of_tasks)
+from lab_uw.execution.local import (  # noqa: E402
+    local_refine_waveform, resolve_worker_count,
+)
 
 
 def _global_objective_options(params: Dict[str, Any]) -> Dict[str, float]:
@@ -126,39 +108,6 @@ def _plot_homogeneous_search_maps(results, output_path, *, spectral_gamma):
         plt.close(fig)
 
 
-def min_assembly_velocity(assembly_dict: Dict[str, Any]):
-    wt = assembly_dict["wave_type"]
-    velocities = [
-        assembly_dict["gouge_velocity_1"],
-        assembly_dict["gouge_velocity_2"],
-        assembly_dict["side1_params"]["velocity" + wt],
-        assembly_dict["side2_params"]["velocity" + wt],
-        assembly_dict["central_params"]["velocity" + wt],
-    ]
-    if assembly_dict.get("embedding_mode", "legacy_stack") == "legacy_stack":
-        velocities.extend([
-            assembly_dict["side1_params"]["pzt_velocity" + wt],
-            assembly_dict["side1_params"]["pla_velocity" + wt],
-        ])
-    return min(velocities)
-
-def max_assembly_velocity(assembly_dict: Dict[str, Any]):
-    wt = assembly_dict["wave_type"]
-    velocities = [
-        assembly_dict["gouge_velocity_1"],
-        assembly_dict["gouge_velocity_2"],
-        assembly_dict["side1_params"]["velocity" + wt],
-        assembly_dict["side2_params"]["velocity" + wt],
-        assembly_dict["central_params"]["velocity" + wt],
-    ]
-    if assembly_dict.get("embedding_mode", "legacy_stack") == "legacy_stack":
-        velocities.extend([
-            assembly_dict["side1_params"]["pzt_velocity" + wt],
-            assembly_dict["side1_params"]["pla_velocity" + wt],
-        ])
-    return max(velocities)
-        
-        
 def set_assembly_dict_guessed_with_gouge_velocity_and_damping(
     assembly_dict: Dict[str, Any],
     gouge_velocity_tuple: Union[Tuple[float],Tuple[np.ndarray]],
@@ -194,42 +143,6 @@ def set_assembly_dict_guessed_with_gouge_thicknesses(
     sample_dimensions[3] = h2
     assembly_dict_guessed["sample_dimensions"] = sample_dimensions
     return assembly_dict_guessed
-
-def predict_event_windows(assembly_dict, v_gouge_list, wave_type="_p"):
-    vg = np.asarray(v_gouge_list, dtype=float)
-    vg = vg[np.isfinite(vg) & (vg > 0)]
-    if vg.size == 0:
-        raise ValueError("v_gouge_list must contain positive finite velocities (cm/us).")
-
-    vg_min, vg_max = float(vg.min()), float(vg.max())
-
-    h1 = float(assembly_dict["gouge_thickness_1"])
-    h2 = float(assembly_dict["gouge_thickness_2"])
-    hmin = min(h1, h2)
-
-    # direct arrival bounds (using corrected travel time)
-    t_direct_min = compute_dds_travel_time(assembly_dict, vg_max, vg_max, wave_type)  # fastest => earliest
-    t_direct_max = compute_dds_travel_time(assembly_dict, vg_min, vg_min, wave_type)  # slowest => latest
-
-    # first gouge internal multiple: direct + 2*hmin/vg
-    # earliest multiple occurs with fastest vg; latest with slowest vg
-    t_rt_min = t_direct_min + (h1+h2) / vg_max
-    t_rt_max = t_direct_max + (h1+h2) / vg_min
-
-    # side-block round trip scale (additive relative to direct):
-    # round trip to first groove interface on one side ~ 2*z_pzt2groove/v_side
-    side1 = assembly_dict["side1_params"]
-    z = float(side1["z_pzt2grove"])
-    v_side = float(side1["velocity" + wave_type])
-    t_side_rt = t_direct_min + 2.0 * z / v_side  # weak vg dependence; use earliest direct as reference
-
-    windows = {
-        "direct": (t_direct_min, t_direct_max),
-        "gouge_RT1": (t_rt_min, t_rt_max),
-        "side_block_RT": (t_side_rt, t_side_rt),
-    }
-    return windows
-
 
 def plot_with_windows(time_us, waveform, windows, title="Waveform with predicted event windows"):
     time_us = np.asarray(time_us, dtype=float)
@@ -861,7 +774,7 @@ def _resume_points_per_wavelength(
     if saved_axis.size < 2:
         raise RuntimeError("saved spatial axis is too short to reconstruct grid")
     saved_dx = float(np.median(np.diff(saved_axis)))
-    minimum_velocity, _ = _simulation_velocity_limits(params, assembly_dict)
+    minimum_velocity, _ = extended_dds_velocity_limits(params, assembly_dict)
     frequency_cutoff = float(params["frequency_cutoff"])
     inferred = int(round(minimum_velocity / (frequency_cutoff * saved_dx)))
     return max(2, inferred)
@@ -969,7 +882,7 @@ def _rebuild_simulation_from_saved_row(
         stf_duration_us=packet_duration_us,
         padding_us=params["direct_window_padding_us"],
     )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params,
         assembly,
     )
@@ -979,32 +892,17 @@ def _rebuild_simulation_from_saved_row(
         assembly,
     )
 
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly,
-        misfit_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
+    simulation = run_dds_forward(
+        assembly, observed_waveform, observed_time, stf_handler,
+        misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         maximum_damping=max(
             float(assembly["gouge_damping_1"]),
             float(assembly["gouge_damping_2"]),
         ),
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=points_per_wavelength,
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
         normalize_waveform=False,
         enable_plotting=False,
-        make_movie=False,
         plot_output_path=None,
     )
 
@@ -1455,7 +1353,7 @@ def process_uw_file(
             update_assembly=update_assembly_dict_with_mech_data,
             predict_windows=predict_event_windows,
             build_material=_assembly_with_common_gouge_material,
-            velocity_limits=_simulation_velocity_limits,
+            velocity_limits=extended_dds_velocity_limits,
             resolve_worker_count=resolve_worker_count,
         )
         return
@@ -2066,48 +1964,6 @@ def process_uw_file(
     print(f"--- {tm.time() - start_time:.2f} seconds for processing {infile_path.name} ---")
 
 
-def _simulation_velocity_limits(
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-) -> tuple[float, float]:
-    """Return grid-design limits that always contain the actual model."""
-
-    model_minimum = min_assembly_velocity(assembly_dict)
-    model_maximum = max_assembly_velocity(assembly_dict)
-    configured_minimum = params.get("min_velocity2simulate")
-    configured_maximum = params.get("max_velocity2simulate")
-
-    minimum = model_minimum
-    if configured_minimum is not None and float(configured_minimum) > 0.0:
-        minimum = min(float(configured_minimum), model_minimum)
-
-    maximum = model_maximum
-    if configured_maximum is not None and float(configured_maximum) > 0.0:
-        maximum = max(float(configured_maximum), model_maximum)
-    return minimum, maximum
-
-
-def _legacy_simulation_velocity_limits(
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-) -> tuple[float, float]:
-    """Reproduce the grid limits used before the optional second stages."""
-
-    configured_minimum = params.get("min_velocity2simulate")
-    configured_maximum = params.get("max_velocity2simulate")
-    minimum = (
-        float(configured_minimum)
-        if configured_minimum
-        else min_assembly_velocity(assembly_dict)
-    )
-    maximum = (
-        float(configured_maximum)
-        if configured_maximum
-        else max_assembly_velocity(assembly_dict)
-    )
-    return minimum, maximum
-
-
 def _evaluate_candidate_grid(
     worker, candidates, params, *, stage_name=None, points_per_wavelength=None,
 ):
@@ -2132,43 +1988,6 @@ def _evaluate_candidate_grid(
         ):
             print(f"  {stage_name}: {index}/{len(candidates)} candidates")
     return results
-
-
-def _forward_search_trial(
-    assembly, observed_waveform, observed_time, stf_handler, misfit_interval,
-    params, *, velocity_limits, maximum_damping, points_per_wavelength,
-    normalize_waveform, enable_plotting, plot_output_path,
-    store_wavefield=False, **forward_options,
-):
-    """Run a DDS trial using the stage’s resolved policy."""
-    minimum_velocity, maximum_velocity = velocity_limits
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly,
-        misfit_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
-        maximum_damping=maximum_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
-        points_per_wavelength=points_per_wavelength,
-        store_wavefield=store_wavefield,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=normalize_waveform,
-        enable_plotting=enable_plotting,
-        make_movie=False,
-        plot_output_path=plot_output_path,
-        **forward_options,
-    )
-    return simulation
 
 
 def velocity_contrast_search_run(args):
@@ -2200,10 +2019,10 @@ def velocity_contrast_search_run(args):
             "velocity_contrast_points_per_wavelength",
             params.get("points_per_wavelength", 4),
         )
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
-        velocity_limits=_simulation_velocity_limits(
+        velocity_limits=extended_dds_velocity_limits(
             params, assembly_candidate,
         ),
         maximum_damping=fixed_damping,
@@ -2288,14 +2107,14 @@ def search_constant_time_velocity_contrast(
     assembly_dict["gouge_velocity_2"] = best["gouge_velocity_2"]
     assembly_dict["gouge_damping_1"] = fixed_damping
     assembly_dict["gouge_damping_2"] = fixed_damping
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params,
         assembly_dict,
     )
 
     best_output_path = contrast_output_path / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = _forward_search_trial(
+    best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -2390,10 +2209,10 @@ def gouge_thickness_search_run(args):
             "gouge_thickness_points_per_wavelength",
             params.get("points_per_wavelength", 4),
         )
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
-        velocity_limits=_simulation_velocity_limits(
+        velocity_limits=extended_dds_velocity_limits(
             params, assembly_candidate,
         ),
         maximum_damping=fixed_damping,
@@ -2489,14 +2308,14 @@ def search_constant_total_gouge_thickness(
         (fixed_velocity, fixed_velocity), fixed_damping,
     )
     assembly_dict.update(assembly_best)
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params,
         assembly_dict,
     )
 
     best_output_path = thickness_output_path / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = _forward_search_trial(
+    best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -2602,10 +2421,10 @@ def joint_kinematic_search_run(args):
                 params.get("points_per_wavelength", 4),
             ),
         )
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
         misfit_interval, params,
-        velocity_limits=_simulation_velocity_limits(
+        velocity_limits=extended_dds_velocity_limits(
             params, assembly_candidate,
         ),
         maximum_damping=fixed_damping,
@@ -2708,14 +2527,14 @@ def search_joint_constant_time_kinematics(
         (best["gouge_velocity_1"], best["gouge_velocity_2"]), fixed_damping,
     )
     assembly_dict.update(assembly_best)
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params,
         assembly_dict,
     )
 
     best_output_path = output_dir / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = _forward_search_trial(
+    best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -2850,10 +2669,10 @@ def density_search_run(args):
     assembly_candidate = _assembly_with_common_gouge_density(
         assembly_dict, params, gouge_density
     )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params, assembly_candidate
     )
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_candidate, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -2949,12 +2768,12 @@ def search_common_gouge_density(
         assembly_dict, params, best["gouge_density"]
     )
     assembly_dict.update(assembly_best)
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
         params, assembly_dict
     )
     best_output_path = output_dir / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = _forward_search_trial(
+    best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -3030,8 +2849,10 @@ def impedance_material_search_run(args) -> Dict[str, float]:
         gouge_damping=gouge_damping,
         gouge_density=gouge_density,
     )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(params, candidate)
-    simulation = _forward_search_trial(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
+        params, candidate,
+    )
+    simulation = run_dds_forward(
         candidate, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -3222,8 +3043,10 @@ def search_joint_impedance_material(
         gouge_density=impedance_best["gouge_density_g_cm3"],
     )
     assembly_dict.update(best_assembly)
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(params, assembly_dict)
-    best_simulation = _forward_search_trial(
+    minimum_velocity, maximum_velocity = extended_dds_velocity_limits(
+        params, assembly_dict,
+    )
+    best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -3330,15 +3153,10 @@ def global_search_homogeneus(
     validate_global_search(params)
     if params.get("teeth_continuous_enabled", False):
         from lab_uw.teeth_continuous_search import search_continuous_global
-        from types import SimpleNamespace
-        workflow = SimpleNamespace(
-            evaluate_snr=evaluate_snr,
-            predict_event_windows=predict_event_windows,
-            direct_misfit_interval=direct_misfit_interval,
-            resolve_worker_count=resolve_worker_count,
+        return search_continuous_global(
+            observed_waveform, waveform_metadata, outfile_name,
+            stf_handler, params, assembly_dict,
         )
-        return search_continuous_global(observed_waveform, waveform_metadata, outfile_name,
-                                        stf_handler, params, assembly_dict, workflow=workflow)
     if params.get("teeth_bank_enabled", False):
         from lab_uw.teeth_bank_search import search_bank_global
         return search_bank_global(observed_waveform, waveform_metadata, outfile_name,
@@ -3494,13 +3312,13 @@ def global_search_homogeneus(
         )
         # params["velocity_range"] = 2*params["velocity_range"]
     
-    minimum_velocity, maximum_velocity = _legacy_simulation_velocity_limits(
-        params,
-        assembly_dict,
+    minimum_velocity, maximum_velocity = legacy_dds_velocity_limits(
+        assembly_dict, params.get("min_velocity2simulate"),
+        params.get("max_velocity2simulate"),
     )
     maximum_damping  = max(assembly_dict["gouge_damping_1"],assembly_dict["gouge_damping_2"])
 
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -3745,15 +3563,16 @@ def global_search_run(args):
         plot_output_global
     ) = args
 
-    # Unpack parameters
-    minimum_velocity = params["min_velocity2simulate"] if params["min_velocity2simulate"] else min_assembly_velocity(assembly_dict_guessed)
-    maximum_velocity = params["max_velocity2simulate"] if params["max_velocity2simulate"] else max_assembly_velocity(assembly_dict_guessed)
+    minimum_velocity, maximum_velocity = legacy_dds_velocity_limits(
+        assembly_dict_guessed, params["min_velocity2simulate"],
+        params["max_velocity2simulate"], cast_configured=False,
+    )
     maximum_damping  = max(assembly_dict_guessed["gouge_damping_1"],assembly_dict_guessed["gouge_damping_2"])
 
     # Call DDS_UW_simulation with gouge_velocity_tuple
     all_forward_path = Path(plot_output_global) / "all_forward"
     all_forward_path.mkdir(parents=True, exist_ok=True)
-    simulation = _forward_search_trial(
+    simulation = run_dds_forward(
         assembly_dict_guessed, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
         velocity_limits=(minimum_velocity, maximum_velocity),
@@ -3801,15 +3620,10 @@ def _load_experiment_cli():
 
 
 def main():
-    import matplotlib
-
     from lab_uw.workflows.dds import (
         iter_dds_files, load_dds_source, prepare_dds_assembly,
         read_dds_mechanics,
     )
-
-    if not os.getenv("DISPLAY"):
-        matplotlib.use("Agg")
 
     configuration = _load_experiment_cli()
     params = configuration["params"]

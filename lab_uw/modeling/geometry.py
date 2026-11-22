@@ -1285,3 +1285,104 @@ def compute_dds_travel_time(
     )
     t_grooves = left + inner_left + inner_right + right
     return t_steel + t_gouge + t_grooves + 0
+
+
+def _dds_assembly_velocities(assembly_dict):
+    wt = assembly_dict["wave_type"]
+    velocities = [
+        assembly_dict["gouge_velocity_1"],
+        assembly_dict["gouge_velocity_2"],
+        assembly_dict["side1_params"]["velocity" + wt],
+        assembly_dict["side2_params"]["velocity" + wt],
+        assembly_dict["central_params"]["velocity" + wt],
+    ]
+    if assembly_dict.get("embedding_mode", "legacy_stack") == "legacy_stack":
+        velocities.extend([
+            assembly_dict["side1_params"]["pzt_velocity" + wt],
+            assembly_dict["side1_params"]["pla_velocity" + wt],
+        ])
+    return velocities
+
+
+def extended_dds_velocity_limits(
+    params: Dict[str, Any],
+    assembly_dict: Dict[str, Any],
+) -> tuple[float, float]:
+    """Return grid-design limits that contain the actual model."""
+
+    velocities = _dds_assembly_velocities(assembly_dict)
+    model_minimum, model_maximum = min(velocities), max(velocities)
+    configured_minimum = params.get("min_velocity2simulate")
+    configured_maximum = params.get("max_velocity2simulate")
+
+    minimum = model_minimum
+    if configured_minimum is not None and float(configured_minimum) > 0.0:
+        minimum = min(float(configured_minimum), model_minimum)
+
+    maximum = model_maximum
+    if configured_maximum is not None and float(configured_maximum) > 0.0:
+        maximum = max(float(configured_maximum), model_maximum)
+    return minimum, maximum
+
+
+def legacy_dds_velocity_limits(
+    assembly, configured_minimum, configured_maximum, *, cast_configured=True,
+):
+    """Prefer configured limits, using model extrema for falsey values.
+
+    The homogeneous worker passes configured values through.
+    Its winning rerun converts the configured limits to float.
+    """
+    velocities = (
+        _dds_assembly_velocities(assembly)
+        if not configured_minimum or not configured_maximum else ()
+    )
+    minimum = configured_minimum or min(velocities)
+    maximum = configured_maximum or max(velocities)
+    if cast_configured and configured_minimum:
+        minimum = float(minimum)
+    if cast_configured and configured_maximum:
+        maximum = float(maximum)
+    return minimum, maximum
+
+
+def predict_event_windows(assembly_dict, v_gouge_list, wave_type="_p"):
+    """Predict DDS arrivals (µs) for the supplied velocities (cm/µs)."""
+    vg = np.asarray(v_gouge_list, dtype=float)
+    vg = vg[np.isfinite(vg) & (vg > 0)]
+    if vg.size == 0:
+        raise ValueError(
+            "v_gouge_list must contain positive finite velocities (cm/us)."
+        )
+
+    vg_min, vg_max = float(vg.min()), float(vg.max())
+
+    h1 = float(assembly_dict["gouge_thickness_1"])
+    h2 = float(assembly_dict["gouge_thickness_2"])
+
+    # direct arrival bounds (using corrected travel time)
+    t_direct_min = compute_dds_travel_time(
+        assembly_dict, vg_max, vg_max, wave_type,
+    )
+    t_direct_max = compute_dds_travel_time(
+        assembly_dict, vg_min, vg_min, wave_type,
+    )
+
+    # First gouge internal multiple: direct + (h1 + h2) / vg.
+    # earliest multiple occurs with fastest vg; latest with slowest vg
+    t_rt_min = t_direct_min + (h1 + h2) / vg_max
+    t_rt_max = t_direct_max + (h1 + h2) / vg_min
+
+    # side-block round trip scale (additive relative to direct):
+    # Round trip to the first groove interface on one side.
+    side1 = assembly_dict["side1_params"]
+    z = float(side1["z_pzt2grove"])
+    v_side = float(side1["velocity" + wave_type])
+    t_side_rt = t_direct_min + 2.0 * z / v_side
+
+    windows = {
+        "direct": (t_direct_min, t_direct_max),
+        "gouge_RT1": (t_rt_min, t_rt_max),
+        "side_block_RT": (t_side_rt, t_side_rt),
+    }
+    return windows

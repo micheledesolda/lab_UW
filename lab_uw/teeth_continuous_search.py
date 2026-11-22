@@ -5,6 +5,9 @@ from collections import OrderedDict
 import csv,json,time,gc
 import multiprocessing as mp
 import numpy as np
+from .execution.local import resolve_worker_count
+from .modeling.geometry import predict_event_windows
+from .processing.windows import direct_misfit_interval, evaluate_snr
 from .teeth_bank import METALS
 from .teeth_bank_search import validate_configuration,candidate_assembly
 from .teeth_continuous import ContinuousMatrixProvider,candidate_materials
@@ -104,13 +107,12 @@ def _return_result(context,results,best,selected,meta,spectral):
        best_gouge_density_g_cm3=selected['rho'],teeth_continuous_result=material,
        teeth_continuous_metadata=meta,teeth_bank_metadata=meta)
 
-def search_continuous_global(observed_waveform,waveform_metadata,outfile_name,stf_handler,params,assembly_dict,*,workflow=None):
+
+def search_continuous_global(
+    observed_waveform, waveform_metadata, outfile_name, stf_handler,
+    params, assembly_dict,
+):
     validate_configuration(params)
-    # The caller may be a top-level script, outside the lab_uw package.
-    # Its helpers are used only here in the parent process, never pickled
-    # into the multiprocessing worker context.
-    if workflow is None:
-        from . import local_optimization_FWI_velocity_1D as workflow
     if assembly_dict['wave_type'] not in ('_p','_s'):raise ValueError('Only P and SV are supported')
     mode=0 if assembly_dict['wave_type']=='_p' else 1
     options=dict(params.get('teeth_continuous',{}));options['frequency_cutoff_mhz']=params['frequency_cutoff']
@@ -118,17 +120,29 @@ def search_continuous_global(observed_waveform,waveform_metadata,outfile_name,st
     top=options.get('full_refinement_top_k',0)
     if not isinstance(top,(int,np.integer)) or top<0:raise ValueError('full_refinement_top_k must be a nonnegative integer')
     time_axis=np.asarray(waveform_metadata['time_ax_waveform'],float);observed=np.asarray(observed_waveform,float)
-    snr=workflow.evaluate_snr(time_axis,observed,assembly_dict['steel_only_time_wave'])
+    snr = evaluate_snr(
+        time_axis, observed, assembly_dict['steel_only_time_wave'],
+    )
     if snr<params['minimum_SNR']:
         print(f'Continuous teeth: SNR {snr:.2f} below minimum; skipping',flush=True);return {'simulation_handler':None}
     if 'misfit_interval_us' in options:
         lo,hi=options['misfit_interval_us'];interval=(time_axis>=lo)&(time_axis<=hi)
     else:
-        bounds=[workflow.predict_event_windows(candidate_assembly(assembly_dict,r,mode,options),
-              [r['cp' if mode==0 else 'cs']/10],wave_type=assembly_dict['wave_type'])['direct'] for r in rows]
+        bounds = [
+            predict_event_windows(
+                candidate_assembly(assembly_dict, row, mode, options),
+                [row['cp' if mode == 0 else 'cs'] / 10],
+                wave_type=assembly_dict['wave_type'],
+            )['direct']
+            for row in rows
+        ]
         st=np.asarray(stf_handler.metadata['time_ax_waveform'])
-        interval=workflow.direct_misfit_interval(time_axis,arrival_min_us=min(b[0] for b in bounds),
-            arrival_max_us=max(b[1] for b in bounds),stf_duration_us=st[-1]-st[0],padding_us=params['direct_window_padding_us'])
+        interval = direct_misfit_interval(
+            time_axis, arrival_min_us=min(b[0] for b in bounds),
+            arrival_max_us=max(b[1] for b in bounds),
+            stf_duration_us=st[-1] - st[0],
+            padding_us=params['direct_window_padding_us'],
+        )
     if np.count_nonzero(interval)<4:raise ValueError('Direct window contains fewer than four samples')
     outdir=Path(params['outdir_path_image'])/outfile_name/'continuous_teeth_search';outdir.mkdir(parents=True,exist_ok=True)
     context=dict(options=options,rows=rows,mode=mode,params=params,time=time_axis,observed=observed,interval=interval,
@@ -140,7 +154,9 @@ def search_continuous_global(observed_waveform,waveform_metadata,outfile_name,st
     grouped=OrderedDict()
     for r in rows:grouped.setdefault((r['rho'],r['cs'],r['nu']),[]).append(r['index'])
     worker_params=dict(params,global_search_workers=options.get('workers',params.get('global_search_workers',1)))
-    workers=workflow.resolve_worker_count(worker_params,'global_search_workers',len(grouped))
+    workers = resolve_worker_count(
+        worker_params, 'global_search_workers', len(grouped),
+    )
     start=time.monotonic();results=[];pool=None
     try:
         if workers==1:_initialize(context);iterator=map(_group,grouped.values())

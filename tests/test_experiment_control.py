@@ -308,7 +308,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
 def test_independent_worker_policy_reaches_dispatch(
     document, tmp_path, monkeypatch, workers,
 ):
-    from local_optimization_FWI_velocity_1D import resolve_worker_count
+    from lab_uw.execution.local import resolve_worker_count
     from lab_uw.execution import independent
 
     document["local_inversion"]["adaptive_inversion"]["mode"] = "independent"
@@ -335,7 +335,7 @@ def test_independent_worker_policy_reaches_dispatch(
     monkeypatch.setattr(independent, "_commit", lambda *a: (0, None))
     dispatches = []
 
-    monkeypatch.setattr("local_optimization_FWI_velocity_1D.cpu_count",
+    monkeypatch.setattr("lab_uw.execution.local.cpu_count",
                         lambda: 8)
 
     def dispatch(**kwargs):
@@ -366,7 +366,6 @@ def test_independent_worker_policy_reaches_dispatch(
 @pytest.mark.parametrize("window", ["omitted", None, [1, 5]])
 def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
                                    backend, window):
-    import lab_uw
     from lab_uw import teeth_bank_search as bank, teeth_continuous_search
     from lab_uw.modeling.modeler import UltrasonicModeler
 
@@ -408,14 +407,14 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
         )
         raise ReachedCalculation
 
-    workflow = SimpleNamespace(
-        evaluate_snr=lambda *a: 10.,
-        predict_event_windows=lambda *a, **kw: {"direct": (0., 1.)},
-        direct_misfit_interval=automatic,
-        resolve_worker_count=lambda *a: 1,
+    search = bank if backend == "teeth_bank" else teeth_continuous_search
+    monkeypatch.setattr(search, "evaluate_snr", lambda *a: 10.)
+    monkeypatch.setattr(
+        search, "predict_event_windows", lambda *a, **kw: {"direct": (0., 1.)},
     )
-    monkeypatch.setattr(lab_uw, "local_optimization_FWI_velocity_1D",
-                        workflow, raising=False)
+    monkeypatch.setattr(search, "direct_misfit_interval", automatic)
+    if backend != "teeth_bank":
+        monkeypatch.setattr(search, "resolve_worker_count", lambda *a: 1)
     time_metadata = {"time_ax_waveform": time}
     stf = SimpleNamespace(metadata=time_metadata, waveform_data=time)
     args = (time, time_metadata, "fixture", stf, params,
@@ -435,9 +434,7 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
         monkeypatch.setattr(teeth_continuous_search, "_initialize",
                             lambda context: capture(context["interval"]))
         with pytest.raises(ReachedCalculation):
-            teeth_continuous_search.search_continuous_global(
-                *args, workflow=workflow,
-            )
+            teeth_continuous_search.search_continuous_global(*args)
     assert len(windows) == (0 if isinstance(window, list) else 1)
 
 

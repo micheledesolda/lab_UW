@@ -8,6 +8,8 @@ import time as clock
 import numpy as np
 from scipy.fft import next_fast_len
 from .teeth_bank import ETA, METALS, P2MatrixBank
+from .modeling.geometry import predict_event_windows
+from .processing.windows import direct_misfit_interval, evaluate_snr
 
 def validate_configuration(params):
     continuous=bool(params.get('teeth_continuous_enabled',False))
@@ -208,9 +210,9 @@ def search_bank_global(observed_waveform, waveform_metadata, outfile_name, stf_h
     if not indices or len(set(indices)) != len(indices): raise ValueError('Material indices must be nonempty and unique')
     bank.preflight(indices); mode = 0 if assembly_dict['wave_type'] == '_p' else 1
     time = np.asarray(waveform_metadata['time_ax_waveform'], float)
-    # Import the original functions lazily to retain the existing SNR/window policy.
-    from . import local_optimization_FWI_velocity_1D as workflow
-    snr = workflow.evaluate_snr(time, observed_waveform, assembly_dict['steel_only_time_wave'])
+    snr = evaluate_snr(
+        time, observed_waveform, assembly_dict['steel_only_time_wave'],
+    )
     if snr < params['minimum_SNR']:
         print(f'P2 bank: SNR {snr:.2f} below minimum; skipping', flush=True)
         return {'simulation_handler':None}
@@ -218,12 +220,22 @@ def search_bank_global(observed_waveform, waveform_metadata, outfile_name, stf_h
         lo, hi = options['misfit_interval_us']; interval = (time >= lo)&(time <= hi)
     else:
         # Compute predicted-window bounds using ALL bank candidates, never the old grid.
-        bounds = [workflow.predict_event_windows(candidate_assembly(assembly_dict, bank.rows[int(i)], mode, options),
-                    [bank.rows[int(i)]['cp' if mode == 0 else 'cs']/10], wave_type=assembly_dict['wave_type'])['direct'] for i in indices]
+        bounds = [
+            predict_event_windows(
+                candidate_assembly(assembly_dict, bank.rows[int(i)], mode,
+                                   options),
+                [bank.rows[int(i)]['cp' if mode == 0 else 'cs'] / 10],
+                wave_type=assembly_dict['wave_type'],
+            )['direct']
+            for i in indices
+        ]
         st = np.asarray(stf_handler.metadata['time_ax_waveform'])
-        interval = workflow.direct_misfit_interval(time, arrival_min_us=min(b[0] for b in bounds),
-                     arrival_max_us=max(b[1] for b in bounds), stf_duration_us=st[-1]-st[0],
-                     padding_us=params['direct_window_padding_us'])
+        interval = direct_misfit_interval(
+            time, arrival_min_us=min(b[0] for b in bounds),
+            arrival_max_us=max(b[1] for b in bounds),
+            stf_duration_us=st[-1] - st[0],
+            padding_us=params['direct_window_padding_us'],
+        )
     if np.count_nonzero(interval) < 4: raise ValueError('Direct window contains fewer than four samples')
     outdir = Path(params['outdir_path_image'])/outfile_name/'elastic_teeth_bank_search'; outdir.mkdir(parents=True,exist_ok=True)
     gamma = float(params.get('global_spectral_gamma', params.get('local_spectral_gamma',1.)))

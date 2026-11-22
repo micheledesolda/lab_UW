@@ -292,9 +292,9 @@ def test_export_refuses_to_replace_incompatible_existing_npz(
 def test_preselection_uses_local_window_at_first_snr_anchor(
     tmp_path, wave_type, velocities, explicit,
 ):
+    from lab_uw.modeling.geometry import predict_event_windows
     from local_optimization_FWI_velocity_1D import (
         compute_dds_travel_time,
-        predict_event_windows,
         update_assembly_dict_with_mech_data,
     )
 

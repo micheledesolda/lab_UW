@@ -1,5 +1,6 @@
 """Prepare and execute one local inversion from an accepted model."""
 
+from multiprocessing import cpu_count
 from pathlib import Path
 from typing import Any, Dict, Union
 
@@ -8,6 +9,27 @@ import numpy as np
 from lab_uw.data_io.data_io import UltrasonicDataHandler
 from lab_uw.modeling.geometry import compute_dds_travel_time
 from lab_uw.modeling.modeler import UltrasonicModeler
+
+
+def resolve_worker_count(
+    params: Dict[str, Any],
+    parameter_name: str,
+    number_of_tasks: int,
+) -> int:
+    """Bound the number of processes by available workers and tasks."""
+
+    if number_of_tasks <= 0:
+        return 0
+
+    cpu_reserve = max(0, int(params.get("parallel_cpu_reserve", 1)))
+    available_workers = max(1, cpu_count() - cpu_reserve)
+    requested_workers = params.get(parameter_name)
+    if requested_workers is not None:
+        available_workers = min(
+            available_workers,
+            max(1, int(requested_workers)),
+        )
+    return min(available_workers, number_of_tasks)
 
 
 def local_refine_waveform(

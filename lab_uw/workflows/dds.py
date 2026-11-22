@@ -1,4 +1,4 @@
-"""Prepare DDS inputs for the driver and the map exporter."""
+"""Prepare DDS inputs and compose the numerical forward."""
 
 from math import ceil
 
@@ -111,3 +111,46 @@ def iter_dds_files(
         if source_calibration is None:
             traces.bandpass(**band)
         yield index, path, traces, segment
+
+
+def run_dds_forward(
+    assembly, observed_waveform, observed_time, stf_handler, misfit_interval,
+    params, *, velocity_limits, maximum_damping, points_per_wavelength,
+    normalize_waveform, enable_plotting, plot_output_path,
+    store_wavefield=False, **forward_options,
+):
+    """Run DDS with the caller's resolved limits and waveform policy.
+
+    Times are in µs, velocities in cm/µs and damping in cm²/µs.
+    Return the modeler with its grid, trace and optional field.
+    """
+    from lab_uw.modeling.modeler import UltrasonicModeler
+
+    minimum_velocity, maximum_velocity = velocity_limits
+    simulation = UltrasonicModeler()
+    simulation.forward_simulation(
+        absorbing=params["absorbing"],
+        geometry_type="dds",
+        observed_time=observed_time,
+        observed_waveform=observed_waveform,
+        stf_handler=stf_handler,
+        frequency_cutoff=params["frequency_cutoff"],
+        assembly_dict=assembly,
+        misfit_interval=misfit_interval,
+        minimum_velocity=minimum_velocity,
+        maximum_velocity=maximum_velocity,
+        maximum_damping=maximum_damping,
+        embedding_mode=params["embedding_mode"],
+        boundary_condition=params["boundary_condition"],
+        source_injection=params["source_injection"],
+        receiver_quantity=params["receiver_quantity"],
+        points_per_wavelength=points_per_wavelength,
+        store_wavefield=store_wavefield,
+        source_receiver_config=params["source_receiver_config"],
+        normalize_waveform=normalize_waveform,
+        enable_plotting=enable_plotting,
+        make_movie=False,
+        plot_output_path=plot_output_path,
+        **forward_options,
+    )
+    return simulation

@@ -12,6 +12,9 @@ import pandas as pd
 import pytest
 
 import local_optimization_FWI_velocity_1D as driver
+from lab_uw.modeling.geometry import (
+    extended_dds_velocity_limits, predict_event_windows,
+)
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.data_io.calibrated_source import load_source
 from lab_uw.inversion.objective import relative_waveform_objective
@@ -82,7 +85,7 @@ def gain_case(tmp_path):
         deepcopy(assembly), params, gouge_velocity=.35,
         gouge_damping=.0002, gouge_density=2.2,
     )
-    minimum, maximum = driver._simulation_velocity_limits(params, material)
+    minimum, maximum = extended_dds_velocity_limits(params, material)
     options = dict(
         geometry_type="dds", observed_time=clock, assembly_dict=material,
         observed_waveform=np.ones_like(clock), frequency_cutoff=2.,
@@ -119,9 +122,9 @@ def gain_case(tmp_path):
             params=params, assembly_dict=assembly,
             infile_path=Path("synthetic.tsv"),
             update_assembly=driver.update_assembly_dict_with_mech_data,
-            predict_windows=driver.predict_event_windows,
+            predict_windows=predict_event_windows,
             build_material=driver._assembly_with_common_gouge_material,
-            velocity_limits=driver._simulation_velocity_limits,
+            velocity_limits=extended_dds_velocity_limits,
             resolve_worker_count=lambda *_: 1,
         )[0]
 

@@ -83,9 +83,9 @@ def test_joint_search_keeps_numeric_grid_when_figure_is_disabled(
             assert options["misfit_interval"].tolist() == [1, 2, 3]
             assert "normalization_interval" not in options
 
-    monkeypatch.setattr(driver, "UltrasonicModeler", FakeModel)
+    monkeypatch.setattr("lab_uw.modeling.modeler.UltrasonicModeler", FakeModel)
     monkeypatch.setattr(
-        driver, "_simulation_velocity_limits", lambda *_: (0.1, 0.6)
+        driver, "extended_dds_velocity_limits", lambda *_: (0.1, 0.6)
     )
     monkeypatch.setattr(
         driver, "plot_joint_kinematic_search",
