@@ -26,11 +26,12 @@ from itertools import product
 import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler, MechanicalDataHandler
-from lab_uw.directory_manager import DirectoryManager
+from lab_uw.data_io.paths import ProjectPaths  # noqa: E402
 from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.processing.windows import (  # noqa: E402
     direct_misfit_interval,
+    evaluate_snr,
     global_direct_window,
     sample_interval_mask,
 )
@@ -48,7 +49,6 @@ from lab_uw.visualization.material_maps import (  # noqa: E402
     plot_joint_kinematic_search,
     plot_velocity_contrast_search,
 )
-from lab_uw.utils import evaluate_snr
 
 from lab_uw.data_io.adaptive_results import (  # noqa: E402
     capture_local_continuation_state, load_pickle_stream,
@@ -4744,7 +4744,7 @@ if __name__ == "__main__":
     )
     
     # Index the full relevant folder before selecting files.
-    paths = DirectoryManager(configuration["base_directory"]).paths
+    paths = ProjectPaths.from_base(configuration["base_directory"])
     infile_path_list_uw = paths.list_files(configuration["uw_directory"])
     for chosen_uw_file, infile_path in select_uw_files(
         infile_path_list_uw, configuration["uw_files"]

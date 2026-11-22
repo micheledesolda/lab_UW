@@ -6,7 +6,7 @@ Edit USER CONFIGURATION and run:
 
 import matplotlib
 
-from lab_uw.directory_manager import DirectoryManager
+from lab_uw.data_io.paths import ProjectPaths
 
 
 # ---------------- USER CONFIGURATION ----------------
@@ -78,7 +78,7 @@ def main():
     from lab_uw.workflows.inspection import inspect_experiment
 
     failures = inspect_experiment(
-        DirectoryManager(base_dir=base_dir),
+        ProjectPaths.from_base(base_dir),
         machine_name,
         experiment_name,
         data_type,

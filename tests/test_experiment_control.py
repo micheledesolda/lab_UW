@@ -259,7 +259,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     from lab_uw.data_io import calibrated_source
     from lab_uw.execution import selection
     from lab_uw.configuration import experiment
-    from lab_uw.directory_manager import ProjectPaths
+    from lab_uw.data_io.paths import ProjectPaths
 
     control = tmp_path / "control.json"
     document["experiment"]["base_directory"] = "experiment"

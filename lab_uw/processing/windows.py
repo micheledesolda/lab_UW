@@ -221,3 +221,18 @@ def taper_weights(samples, fraction):
     """Return Tukey weights with the requested total tapered fraction.
     """
     return tukey(samples, alpha=fraction) if fraction else np.ones(samples)
+
+
+def evaluate_snr(waveform_time, observed_waveform, signal_minimum_time):
+    """Return the ratio of peak magnitudes after and before the cutoff.
+
+    Time and cutoff share units. The sample at the cutoff is excluded,
+    and an empty side contributes a peak of one.
+    """
+    noise = np.where(waveform_time < signal_minimum_time)
+    signal = np.where(waveform_time > signal_minimum_time)
+    max_signal = (
+        np.abs(observed_waveform[signal]).max() if signal[0].size else 1
+    )
+    max_noise = np.abs(observed_waveform[noise]).max() if noise[0].size else 1
+    return max_signal / max_noise

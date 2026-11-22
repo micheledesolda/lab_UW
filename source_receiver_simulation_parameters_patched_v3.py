@@ -831,10 +831,10 @@ def process_uw_file(
 if __name__ == "__main__":
 
     from pathlib import Path
-    from lab_uw.directory_manager import DirectoryManager
+    from lab_uw.data_io.paths import ProjectPaths
     from lab_uw.data_io.data_io import BlockMetadataHandler
 
-    dir_manager = DirectoryManager()
+    paths = ProjectPaths.from_base()
 
     machine_name = "on_bench"
     experiment_name = "STF_cilinder_vs_transversal_pp5_05"
@@ -842,15 +842,10 @@ if __name__ == "__main__":
     data_type_uw = f"uw_data/data_tsv_files{wave_type}"
     outfolder_name = "2025-reference_calibration"
 
-    outdir_path_l2norm = dir_manager.make_data_analysis_folders(
-        machine_name=machine_name,
-        experiment_name=experiment_name,
-        data_types=[outfolder_name]
-    )
-    outdir_path_image = dir_manager.make_data_analysis_folders(
-        machine_name=machine_name,
-        experiment_name=experiment_name,
-        data_types=[outfolder_name + "_images"]
+    output_root = paths.analysis_root(machine_name, experiment_name)
+    outdir_path_l2norm, outdir_path_image = paths.ensure_dirs(
+        output_root / outfolder_name,
+        output_root / (outfolder_name + "_images"),
     )
 
     params = {
@@ -862,8 +857,8 @@ if __name__ == "__main__":
         "plot_save_interval": 1,
         "movie_save_interval": 1000,
         "number_of_waveforms2process": 10,
-        "outdir_path_l2norm": outdir_path_l2norm[0],
-        "outdir_path_image": outdir_path_image[0],
+        "outdir_path_l2norm": outdir_path_l2norm,
+        "outdir_path_image": outdir_path_image,
         "max_workers": max(1, cpu_count() - 1),
 
         "beta_spec_reference": 0.0,
@@ -872,11 +867,13 @@ if __name__ == "__main__":
         "skip_first_segment_in_scale_reference": False,
 
         "save_calibrated_STF": True,
-        "calibrated_stf_outpath": str(Path(outdir_path_l2norm[0]) / "calibrated_stf.h5"),
+        "calibrated_stf_outpath": str(
+            outdir_path_l2norm / "calibrated_stf.h5"
+        ),
         "calibrated_stf_name": f"{experiment_name}{wave_type}_effective_stf",
 
         "reference_calibration_dir": str(
-            dir_manager.paths.analysis_root(machine_name, experiment_name)
+            paths.analysis_root(machine_name, experiment_name)
             / f"stf_reference_calibration{wave_type}"
         ),
     }
@@ -903,7 +900,7 @@ if __name__ == "__main__":
         "c2_d2_high": 0.002,
     }
 
-    blocks_json = Path(dir_manager.base_dir) / "metadata" / "blocks_metadata.json"
+    blocks_json = paths.base_dir / "metadata" / "blocks_metadata.json"
     block = BlockMetadataHandler.load_blocks_metadata(
         blocks_json,
         ("on_bench_STF2",)
@@ -916,7 +913,7 @@ if __name__ == "__main__":
     assembly_dict["sample_dimensions"] = [assembly_dict["z"]]
 
     stf_h5_path = (
-        dir_manager.paths.analysis_root(machine_name, experiment_name)
+        paths.analysis_root(machine_name, experiment_name)
         / f"source_time_functions{wave_type}"
         / "stf.h5"
     )
@@ -929,7 +926,7 @@ if __name__ == "__main__":
     stf_handler.waveform_data = np.asarray(stf_handler.waveform_data).squeeze(0)
 
     uw_dir = (
-        dir_manager.paths.experiment_root(machine_name, experiment_name)
+        paths.experiment_root(machine_name, experiment_name)
         / data_type_uw
     )
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from scipy.signal import hilbert
 import matplotlib.pyplot as plt
 
-from lab_uw.directory_manager import DirectoryManager
+from lab_uw.data_io.paths import ProjectPaths  # noqa: E402
 from lab_uw.data_io.data_io import UltrasonicDataHandler, BlockMetadataHandler
 from lab_uw.data_io.schema import UWFrame
 from lab_uw.data_io.writers.hdf5_writer import write_stf_hdf5
@@ -622,18 +622,18 @@ def main():
     freqmin = 0.1
     freqmax = 6.0
     
-    dir_manager = DirectoryManager(base_dir=base_dir)
+    paths = ProjectPaths.from_base(base_dir)
 
     # block metadata (thickness etc.)
-    blocks_json = Path(dir_manager.base_dir) / "metadata" / block_metadata_filename
+    blocks_json = paths.base_dir / "metadata" / block_metadata_filename
     block_params, = BlockMetadataHandler.load_blocks_metadata(
     blocks_json, (block_id,)
     )
 
     # input files
-    infile_path_list = sorted(dir_manager.make_infile_path_list(
-        machine_name, experiment_name, data_type=data_type + wave_type
-    ))
+    infile_path_list = paths.list_files(
+        paths.data_dir(machine_name, experiment_name, data_type + wave_type)
+    )
 
     # Use only one file for manual picking, then the same guess will be used for all the others
 
@@ -645,9 +645,12 @@ def main():
         "stf_images_decay_analysis" + wave_type,
         "stf_reference_calibration" + wave_type,
     ]
-    outdir_data, outdir_win, outdir_overlay, outdir_decay, outdir_calibration = dir_manager.make_data_analysis_folders(
-        machine_name=machine_name, experiment_name=experiment_name, data_types=out_types
-    )
+    output_root = paths.analysis_root(machine_name, experiment_name)
+    folders = paths.ensure_dirs(*(output_root / kind for kind in out_types))
+    (
+        outdir_data, outdir_win, outdir_overlay, outdir_decay,
+        outdir_calibration,
+    ) = folders
 
     # single HDF5 for all STFs of this experiment+wave
     stf_h5_path = Path(outdir_data) / "stf.h5"

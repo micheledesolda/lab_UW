@@ -487,7 +487,7 @@ class MechanicalDataHandler:
             logger.error(f"Error loading mechanical data from {infile_path}: {e}")
             raise
 
-    # NEW: simple resolver by folder + file name (no DirectoryManager)
+    # Resolve the mechanical file inside its supplied folder.
     @classmethod
     def find_and_load(
         cls,

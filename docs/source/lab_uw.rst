@@ -20,13 +20,11 @@ lab\_uw.database\_queries module
    :undoc-members:
    :show-inheritance:
 
-lab\_uw.directory\_manager module
----------------------------------
+Experiment paths
+----------------
 
-.. automodule:: lab_uw.directory_manager
+.. automodule:: lab_uw.data_io.paths
    :members:
-   :undoc-members:
-   :show-inheritance:
 
 1D modeling
 -----------

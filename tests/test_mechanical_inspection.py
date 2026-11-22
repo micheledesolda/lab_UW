@@ -192,11 +192,13 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
         return spectrum(self, **kwargs)
 
     category = "direct_spectrum_examples"
-    output = tmp_path / category
-    manager = Mock()
-    manager.make_infile_path_list.return_value = [Path("new_uw.tsv")]
-    manager.make_images_folders.return_value = [output]
-    monkeypatch.setattr(script, "DirectoryManager", Mock(return_value=manager))
+    experiment = tmp_path / f"experiments_{script.machine_name}"
+    experiment /= script.experiment_name
+    inputs = experiment / script.data_type
+    inputs.mkdir(parents=True)
+    (inputs / "new_uw.tsv").touch()
+    output = experiment / "standard_images" / category
+    monkeypatch.setattr(script, "base_dir", tmp_path)
     monkeypatch.setattr(
         UltrasonicDataHandler, "open", Mock(return_value=handler)
     )
@@ -222,9 +224,7 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
 
     with plt.rc_context():
         script.main()
-    manager.make_images_folders.assert_called_once_with(
-        script.machine_name, script.experiment_name, (category,)
-    )
+    UltrasonicDataHandler.open.assert_called_once_with(inputs / "new_uw.tsv")
     assert filter_calls == [{"freqmin": None, "freqmax": 2.1, "order": 3}]
     (call,) = spectrum_calls
     assert call["freq_max"] == expected

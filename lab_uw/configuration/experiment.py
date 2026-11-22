@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from lab_uw.directory_manager import DirectoryManager
+from lab_uw.data_io.paths import ProjectPaths
 
 from ._schema import (
     EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, SECTIONS, _fields,
@@ -402,7 +402,7 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
         settings[key] = _validate_profile_grids(key, profile)
     polarization = settings[wave_type]
 
-    paths = DirectoryManager(experiment.get("base_directory")).paths
+    paths = ProjectPaths.from_base(experiment.get("base_directory"))
     analysis = paths.analysis_root(machine, name)
     output = resolved["output"]
     _require(output, ("outfolder_name",), "output")

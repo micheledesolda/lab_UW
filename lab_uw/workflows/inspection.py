@@ -750,7 +750,7 @@ def process_channel(
 
 
 def inspect_experiment(
-    manager,
+    paths,
     machine_name,
     experiment_name,
     data_type,
@@ -766,16 +766,15 @@ def inspect_experiment(
     if not image_types:
         print('No image categories selected; nothing to process.')
         return 0
-    inputs = manager.make_infile_path_list(
-        machine_name, experiment_name, data_type=data_type
+    inputs = paths.list_files(
+        paths.data_dir(machine_name, experiment_name, data_type)
     )
-    folders = manager.make_images_folders(
-        machine_name, experiment_name, image_types
-    )
+    image_root = paths.images_root(machine_name, experiment_name)
+    folders = paths.ensure_dirs(*(image_root / kind for kind in image_types))
     output_dirs = dict(zip(image_types, folders))
     plotter = DataPlotter(settings=plot_settings)
     failures = 0
-    for infile_path in sorted(inputs):
+    for infile_path in inputs:
         acquisition = uw = None
         print(f'PROCESSING UW DATA IN {infile_path}:', flush=True)
         try:
