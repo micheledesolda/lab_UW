@@ -1177,6 +1177,10 @@ def positive_geometry_value(value: float, name: str) -> float:
     return result
 
 
+def _stiffness_ramp_time(thickness, block_velocity, gouge_velocity):
+    return 2.0 * thickness / (block_velocity + gouge_velocity)
+
+
 def stiffness_ramp_travel_time(
     thickness_cm: float,
     block_velocity_cm_us: float,
@@ -1194,7 +1198,19 @@ def stiffness_ramp_travel_time(
     gouge_velocity = positive_geometry_value(
         gouge_velocity_cm_us, "gouge_velocity_cm_us"
     )
-    return 2.0 * thickness / (block_velocity + gouge_velocity)
+    return _stiffness_ramp_time(thickness, block_velocity, gouge_velocity)
+
+
+def _dds_groove_times(side1, central, side2, steel, gouge, ramp_time):
+    """Return the four interface contributions in traversal order."""
+    vs1, vc, vs2 = steel
+    c1, c2 = gouge
+    return (
+        ramp_time(side1["h_grooves"], vs1, c1),
+        ramp_time(central["h_grooves"], vc, c1),
+        ramp_time(central["h_grooves"], vc, c2),
+        ramp_time(side2["h_grooves"], vs2, c2),
+    )
 
 
 def dds_gouge_groove_travel_time(
@@ -1230,14 +1246,11 @@ def dds_gouge_groove_travel_time(
     vs2 = positive_geometry_value(side2["velocity" + wt], "side2 velocity")
     vc = positive_geometry_value(central["velocity" + wt], "central velocity")
 
-    return (
-        h1 / c1
-        + h2 / c2
-        + stiffness_ramp_travel_time(side1["h_grooves"], vs1, c1)
-        + stiffness_ramp_travel_time(central["h_grooves"], vc, c1)
-        + stiffness_ramp_travel_time(central["h_grooves"], vc, c2)
-        + stiffness_ramp_travel_time(side2["h_grooves"], vs2, c2)
+    left, inner_left, inner_right, right = _dds_groove_times(
+        side1, central, side2, (vs1, vc, vs2), (c1, c2),
+        stiffness_ramp_travel_time,
     )
+    return h1 / c1 + h2 / c2 + left + inner_left + inner_right + right
 
 
 def compute_dds_travel_time(
@@ -1265,16 +1278,10 @@ def compute_dds_travel_time(
     h1 = assembly_dict["gouge_thickness_1"]
     h2 = assembly_dict["gouge_thickness_2"]
 
-    # v^2 ramp implies dt = 2h/(v0+v1)
-    def groove_dt(h, v0, v1):
-        return 2.0 * h / (v0 + v1)
-
     t_gouge = h1 / v_gouge_1 + h2 / v_gouge_2
-
-    t_grooves = (
-        groove_dt(side1["h_grooves"], v_s1, v_gouge_1) +
-        groove_dt(cent["h_grooves"], v_sc, v_gouge_1) +
-        groove_dt(cent["h_grooves"], v_sc, v_gouge_2) +
-        groove_dt(side2["h_grooves"], v_s2, v_gouge_2)
+    left, inner_left, inner_right, right = _dds_groove_times(
+        side1, cent, side2, (v_s1, v_sc, v_s2), (v_gouge_1, v_gouge_2),
+        _stiffness_ramp_time,
     )
+    t_grooves = left + inner_left + inner_right + right
     return t_steel + t_gouge + t_grooves + 0

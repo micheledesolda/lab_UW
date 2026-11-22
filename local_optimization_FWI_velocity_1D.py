@@ -2613,32 +2613,40 @@ def _legacy_simulation_velocity_limits(
     return minimum, maximum
 
 
-def _evaluate_candidate_grid(worker, candidates, params):
+def _evaluate_candidate_grid(
+    worker, candidates, params, *, stage_name=None, points_per_wavelength=None,
+):
     workers = resolve_worker_count(
         params, "global_search_workers", len(candidates)
     )
-    if workers == 1:
-        return [worker(args) for args in candidates]
-    with Pool(processes=workers) as pool:
-        return pool.map(worker, candidates)
+    if stage_name is not None:
+        print(
+            f"{stage_name}: {len(candidates)} receiver-only forward runs at "
+            f"{points_per_wavelength} PPW using {workers} process(es)"
+        )
+    if workers != 1:
+        with Pool(processes=workers) as pool:
+            return pool.map(worker, candidates)
+
+    results = []
+    progress_stride = max(1, len(candidates) // 10)
+    for index, candidate in enumerate(candidates, start=1):
+        results.append(worker(candidate))
+        if stage_name is not None and (
+            index == len(candidates) or index % progress_stride == 0
+        ):
+            print(f"  {stage_name}: {index}/{len(candidates)} candidates")
+    return results
 
 
-def _forward_geometry_trial(
-    assembly_candidate, observed_waveform, observed_time, stf_handler,
-    misfit_interval, params, fixed_damping, points_per_wavelength,
-    plot_output_path, enable_plotting, *, normalize_over_misfit,
+def _forward_search_trial(
+    assembly, observed_waveform, observed_time, stf_handler, misfit_interval,
+    params, *, velocity_limits, maximum_damping, points_per_wavelength,
+    normalize_waveform, enable_plotting, plot_output_path,
+    store_wavefield=False, **forward_options,
 ):
-    """Evaluate a geometry trial on the requested normalization window.
-    """
-    window_options = (
-        {"normalization_interval": misfit_interval}
-        if normalize_over_misfit else {}
-    )
-    minimum_velocity, maximum_velocity = _simulation_velocity_limits(
-        params,
-        assembly_candidate,
-    )
-
+    """Run a DDS trial using the stage’s resolved policy."""
+    minimum_velocity, maximum_velocity = velocity_limits
     simulation = UltrasonicModeler()
     simulation.forward_simulation(
         absorbing=params["absorbing"],
@@ -2647,23 +2655,23 @@ def _forward_geometry_trial(
         observed_waveform=observed_waveform,
         stf_handler=stf_handler,
         frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_candidate,
+        assembly_dict=assembly,
         misfit_interval=misfit_interval,
         minimum_velocity=minimum_velocity,
         maximum_velocity=maximum_velocity,
-        maximum_damping=fixed_damping,
+        maximum_damping=maximum_damping,
         embedding_mode=params["embedding_mode"],
         boundary_condition=params["boundary_condition"],
         source_injection=params["source_injection"],
         receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=points_per_wavelength,
-        store_wavefield=False,
+        store_wavefield=store_wavefield,
         source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=True,
+        normalize_waveform=normalize_waveform,
         enable_plotting=enable_plotting,
         make_movie=False,
         plot_output_path=plot_output_path,
-        **window_options,
+        **forward_options,
     )
     return simulation
 
@@ -2697,10 +2705,18 @@ def velocity_contrast_search_run(args):
             "velocity_contrast_points_per_wavelength",
             params.get("points_per_wavelength", 4),
         )
-    simulation = _forward_geometry_trial(
+    simulation = _forward_search_trial(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
-        misfit_interval, params, fixed_damping, points_per_wavelength,
-        plot_output_path, enable_plotting, normalize_over_misfit=True,
+        misfit_interval, params,
+        velocity_limits=_simulation_velocity_limits(
+            params, assembly_candidate,
+        ),
+        maximum_damping=fixed_damping,
+        points_per_wavelength=points_per_wavelength,
+        normalize_waveform=True,
+        plot_output_path=plot_output_path,
+        enable_plotting=enable_plotting,
+        normalization_interval=misfit_interval,
     )
 
     result = dict(candidate)
@@ -2784,32 +2800,18 @@ def search_constant_time_velocity_contrast(
 
     best_output_path = contrast_output_path / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = UltrasonicModeler()
-    best_simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_dict,
-        misfit_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
+    best_simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=params.get(
             "velocity_contrast_points_per_wavelength",
             params["points_per_wavelength"],
         ),
-        store_wavefield=bool(params.get("run_local_inversion", True)),
-        source_receiver_config=params["source_receiver_config"],
+        store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
         enable_plotting=save_plot,
-        make_movie=False,
         plot_output_path=best_output_path,
     )
 
@@ -2858,6 +2860,16 @@ def _gouge_grid_fields(simulation):
     }
 
 
+def _kinematic_trial_assembly(assembly, candidate, velocities, damping):
+    material = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
+        assembly, velocities, (damping, damping),
+    )
+    return set_assembly_dict_guessed_with_gouge_thicknesses(
+        material, candidate["gouge_thickness_1_cm"],
+        candidate["gouge_thickness_2_cm"],
+    )
+
+
 def gouge_thickness_search_run(args):
     """Evaluate one fixed-total-thickness ``h1/h2`` candidate."""
 
@@ -2875,32 +2887,32 @@ def gouge_thickness_search_run(args):
         enable_plotting,
     ) = args
 
-    assembly_candidate = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
-        assembly_dict,
-        (fixed_velocity, fixed_velocity),
-        (fixed_damping, fixed_damping),
-    )
-    assembly_candidate = set_assembly_dict_guessed_with_gouge_thicknesses(
-        assembly_candidate,
-        candidate["gouge_thickness_1_cm"],
-        candidate["gouge_thickness_2_cm"],
+    assembly_candidate = _kinematic_trial_assembly(
+        assembly_dict, candidate,
+        (fixed_velocity, fixed_velocity), fixed_damping,
     )
     points_per_wavelength = params.get(
             "gouge_thickness_points_per_wavelength",
             params.get("points_per_wavelength", 4),
         )
-    simulation = _forward_geometry_trial(
+    simulation = _forward_search_trial(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
-        misfit_interval, params, fixed_damping, points_per_wavelength,
-        plot_output_path, enable_plotting, normalize_over_misfit=True,
+        misfit_interval, params,
+        velocity_limits=_simulation_velocity_limits(
+            params, assembly_candidate,
+        ),
+        maximum_damping=fixed_damping,
+        points_per_wavelength=points_per_wavelength,
+        normalize_waveform=True,
+        plot_output_path=plot_output_path,
+        enable_plotting=enable_plotting,
+        normalization_interval=misfit_interval,
     )
 
     result = dict(candidate)
     result["misfit"] = float(simulation.misfit)
-    spectral = simulation.write_direct_arrival_spectral_diagnostics(
-        output_directory=None,
-        frequency_min_mhz=float(params.get("frequency_min", 0.0)),
-        frequency_max_mhz=float(params["frequency_cutoff"]),
+    spectral = _write_global_best_spectra(
+        simulation, params, None, False,
     )
     result["spectral_shape_distance"] = float(
         spectral["recorded_vs_simulated_distance"]
@@ -2977,16 +2989,11 @@ def search_constant_total_gouge_thickness(
             thickness_output_path / "gouge_thickness_misfit.png",
         )
 
-    assembly_best = set_assembly_dict_guessed_with_gouge_thicknesses(
-        assembly_dict,
-        best["gouge_thickness_1_cm"],
-        best["gouge_thickness_2_cm"],
+    assembly_best = _kinematic_trial_assembly(
+        assembly_dict, best,
+        (fixed_velocity, fixed_velocity), fixed_damping,
     )
     assembly_dict.update(assembly_best)
-    assembly_dict["gouge_velocity_1"] = fixed_velocity
-    assembly_dict["gouge_velocity_2"] = fixed_velocity
-    assembly_dict["gouge_damping_1"] = fixed_damping
-    assembly_dict["gouge_damping_2"] = fixed_damping
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(
         params,
         assembly_dict,
@@ -2994,41 +3001,22 @@ def search_constant_total_gouge_thickness(
 
     best_output_path = thickness_output_path / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = UltrasonicModeler()
-    best_simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_dict,
-        misfit_interval=misfit_interval,
+    best_simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
         maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=params.get(
             "gouge_thickness_points_per_wavelength",
             params.get("points_per_wavelength", 4),
         ),
-        # The local inversion recomputes the complete forward field.  Keeping
-        # it here would only duplicate a potentially large wavefield.
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
         normalize_waveform=True,
         enable_plotting=save_plot,
-        make_movie=False,
         plot_output_path=best_output_path,
     )
-    best_spectral = best_simulation.write_direct_arrival_spectral_diagnostics(
-        output_directory=None,
-        frequency_min_mhz=float(params.get("frequency_min", 0.0)),
-        frequency_max_mhz=float(params["frequency_cutoff"]),
+    best_spectral = _write_global_best_spectra(
+        best_simulation, params, None, False,
     )
 
     print(
@@ -3107,15 +3095,10 @@ def joint_kinematic_search_run(args):
         enable_plotting,
     ) = args
 
-    assembly_candidate = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
-        assembly_dict,
+    assembly_candidate = _kinematic_trial_assembly(
+        assembly_dict, candidate,
         (candidate["gouge_velocity_1"], candidate["gouge_velocity_2"]),
-        (fixed_damping, fixed_damping),
-    )
-    assembly_candidate = set_assembly_dict_guessed_with_gouge_thicknesses(
-        assembly_candidate,
-        candidate["gouge_thickness_1_cm"],
-        candidate["gouge_thickness_2_cm"],
+        fixed_damping,
     )
     points_per_wavelength = params.get(
             "joint_kinematic_points_per_wavelength",
@@ -3124,10 +3107,17 @@ def joint_kinematic_search_run(args):
                 params.get("points_per_wavelength", 4),
             ),
         )
-    simulation = _forward_geometry_trial(
+    simulation = _forward_search_trial(
         assembly_candidate, observed_waveform, observed_time, stf_handler,
-        misfit_interval, params, fixed_damping, points_per_wavelength,
-        plot_output_path, enable_plotting, normalize_over_misfit=False,
+        misfit_interval, params,
+        velocity_limits=_simulation_velocity_limits(
+            params, assembly_candidate,
+        ),
+        maximum_damping=fixed_damping,
+        points_per_wavelength=points_per_wavelength,
+        normalize_waveform=True,
+        plot_output_path=plot_output_path,
+        enable_plotting=enable_plotting,
     )
 
     result = dict(candidate)
@@ -3218,15 +3208,9 @@ def search_joint_constant_time_kinematics(
             output_dir / "joint_kinematic_misfit.png",
         )
 
-    assembly_best = set_assembly_dict_guessed_with_gouge_velocity_and_damping(
-        assembly_dict,
-        (best["gouge_velocity_1"], best["gouge_velocity_2"]),
-        (fixed_damping, fixed_damping),
-    )
-    assembly_best = set_assembly_dict_guessed_with_gouge_thicknesses(
-        assembly_best,
-        best["gouge_thickness_1_cm"],
-        best["gouge_thickness_2_cm"],
+    assembly_best = _kinematic_trial_assembly(
+        assembly_dict, best,
+        (best["gouge_velocity_1"], best["gouge_velocity_2"]), fixed_damping,
     )
     assembly_dict.update(assembly_best)
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(
@@ -3236,23 +3220,11 @@ def search_joint_constant_time_kinematics(
 
     best_output_path = output_dir / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = UltrasonicModeler()
-    best_simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_dict,
-        misfit_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
+    best_simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=params.get(
             "joint_kinematic_points_per_wavelength",
             params.get(
@@ -3260,11 +3232,9 @@ def search_joint_constant_time_kinematics(
                 params.get("points_per_wavelength", 4),
             ),
         ),
-        store_wavefield=bool(params.get("run_local_inversion", True)),
-        source_receiver_config=params["source_receiver_config"],
+        store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
         enable_plotting=save_plot,
-        make_movie=False,
         plot_output_path=best_output_path,
     )
 
@@ -3388,33 +3358,18 @@ def density_search_run(args):
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(
         params, assembly_candidate
     )
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_candidate,
-        misfit_interval=misfit_interval,
+    simulation = _forward_search_trial(
+        assembly_candidate, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=normalization_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
         maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=params.get(
             "density_search_points_per_wavelength",
             params["points_per_wavelength"],
         ),
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=params["normalize_waveform"],
+        normalize_waveform=params['normalize_waveform'],
         enable_plotting=enable_plotting,
-        make_movie=False,
         plot_output_path=plot_output_path,
     )
     c1 = float(assembly_candidate["gouge_velocity_1"])
@@ -3504,32 +3459,17 @@ def search_common_gouge_density(
     )
     best_output_path = output_dir / "best"
     best_output_path.mkdir(parents=True, exist_ok=True)
-    best_simulation = UltrasonicModeler()
-    best_simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_dict,
-        misfit_interval=misfit_interval,
+    best_simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=normalization_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
         maximum_damping=fixed_damping,
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=params.get(
             "density_search_points_per_wavelength", params["points_per_wavelength"]
         ),
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=params["normalize_waveform"],
+        normalize_waveform=params['normalize_waveform'],
         enable_plotting=save_plot,
-        make_movie=False,
         plot_output_path=best_output_path,
     )
     print(
@@ -3596,40 +3536,21 @@ def impedance_material_search_run(args) -> Dict[str, float]:
         gouge_density=gouge_density,
     )
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(params, candidate)
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=candidate,
-        misfit_interval=misfit_interval,
-        # Fit one scalar over the same complete packet used for scoring.
-        # The effective wavelet shape is unchanged.
+    simulation = _forward_search_trial(
+        candidate, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
         maximum_damping=float(gouge_damping),
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
         points_per_wavelength=int(points_per_wavelength),
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=params["normalize_waveform"],
+        normalize_waveform=params['normalize_waveform'],
         enable_plotting=plot_output_path is not None,
-        make_movie=False,
         plot_output_path=plot_output_path,
         plot_name_prefix=plot_name_prefix,
         **_global_objective_options(params),
     )
-    spectral = simulation.write_direct_arrival_spectral_diagnostics(
-        output_directory=None,
-        frequency_min_mhz=float(params.get("frequency_min", 0.0)),
-        frequency_max_mhz=float(params["frequency_cutoff"]),
+    spectral = _write_global_best_spectra(
+        simulation, params, None, False,
     )
     return {
         "gouge_velocity": float(gouge_velocity),
@@ -3678,23 +3599,10 @@ def _evaluate_impedance_material_grid(
         )
         for index, (velocity, damping, density) in enumerate(candidates)
     ]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
+    return _evaluate_candidate_grid(
+        impedance_material_search_run, args_list, params,
+        stage_name=stage_name, points_per_wavelength=points_per_wavelength,
     )
-    print(
-        f"{stage_name}: {len(args_list)} receiver-only forward runs at "
-        f"{points_per_wavelength} PPW using {num_processes} process(es)"
-    )
-    if num_processes == 1:
-        results = []
-        progress_stride = max(1, len(args_list) // 10)
-        for index, args in enumerate(args_list, start=1):
-            results.append(impedance_material_search_run(args))
-            if index == len(args_list) or index % progress_stride == 0:
-                print(f"  {stage_name}: {index}/{len(args_list)} candidates")
-        return results
-    with Pool(processes=num_processes) as pool:
-        return pool.map(impedance_material_search_run, args_list)
 
 
 def _material_result_arrays(results: list[Dict[str, float]]) -> Dict[str, np.ndarray]:
@@ -3820,32 +3728,16 @@ def search_joint_impedance_material(
     )
     assembly_dict.update(best_assembly)
     minimum_velocity, maximum_velocity = _simulation_velocity_limits(params, assembly_dict)
-    best_output = output_dir
-    best_simulation = UltrasonicModeler()
-    best_simulation.forward_simulation(
-        absorbing=params["absorbing"],
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=params["frequency_cutoff"],
-        assembly_dict=assembly_dict,
-        misfit_interval=misfit_interval,
+    best_simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
         normalization_interval=misfit_interval,
-        minimum_velocity=minimum_velocity,
-        maximum_velocity=maximum_velocity,
-        maximum_damping=float(impedance_best["gouge_damping"]),
-        embedding_mode=params["embedding_mode"],
-        boundary_condition=params["boundary_condition"],
-        source_injection=params["source_injection"],
-        receiver_quantity=params["receiver_quantity"],
+        maximum_damping=float(impedance_best['gouge_damping']),
         points_per_wavelength=impedance_ppw,
-        store_wavefield=False,
-        source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=params["normalize_waveform"],
+        normalize_waveform=params['normalize_waveform'],
         enable_plotting=save_plot,
-        make_movie=False,
-        plot_output_path=best_output,
+        plot_output_path=output_dir,
         plot_name_prefix="best_elastic_fit_" if elastic_only else "best_impedance_fit_",
         **_global_objective_options(params),
     )
@@ -3958,7 +3850,6 @@ def global_search_homogeneus(
                                   stf_handler, params, assembly_dict)
     # Unpack needed dictionaries entries
     observed_time          = waveform_metadata['time_ax_waveform']         # time axes for the samples of a single waveform acquisition
-    frequency_cutoff       = params['frequency_cutoff']
     minimum_SNR            = params['minimum_SNR']
     plot_save_interval     = params['plot_save_interval']
     movie_save_interval    = params['movie_save_interval']
@@ -4056,18 +3947,11 @@ def global_search_homogeneus(
             plot_output_global,
         )
 
-    # args_list = [_build_args(gv) for gv in gouge_velocity_list]
-    args_list = [_build_args(v, d) for v, d in product(gouge_velocity_list, gouge_damping_list)]
-    num_processes = resolve_worker_count(
-        params, "global_search_workers", len(args_list)
-    )
-
-    # Multiprocessing over velocity and damping candidates.
-    if num_processes == 1:
-        results = [global_search_run(args) for args in args_list]
-    else:
-        with Pool(processes=num_processes) as pool:
-            results = pool.map(global_search_run, args_list)
+    args_list = [
+        _build_args(v, d)
+        for v, d in product(gouge_velocity_list, gouge_damping_list)
+    ]
+    results = _evaluate_candidate_grid(global_search_run, args_list, params)
 
     # Sort results by velocity
     results_sorted = sorted(results, key=lambda x: x[0])
@@ -4121,41 +4005,27 @@ def global_search_homogeneus(
     )
     maximum_damping  = max(assembly_dict["gouge_damping_1"],assembly_dict["gouge_damping_2"])
 
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing               = params["absorbing"],
-        geometry_type           ="dds",
-        observed_time           = observed_time,
-        observed_waveform       = observed_waveform,
-        frequency_cutoff        = frequency_cutoff,
-        assembly_dict           = assembly_dict,
-        stf_handler             = stf_handler,
-        misfit_interval         = misfit_interval,
-        minimum_velocity        = minimum_velocity,
-        maximum_velocity        = maximum_velocity,  
-        maximum_damping         = maximum_damping,
-        embedding_mode          = params["embedding_mode"],
-        boundary_condition      = params["boundary_condition"],
-        source_injection        = params["source_injection"],
-        receiver_quantity       = params["receiver_quantity"],
-        points_per_wavelength   = params["points_per_wavelength"],
-        store_wavefield         = bool(params.get("run_local_inversion", True))
-                                  and not (
-                                      velocity_contrast_enabled
-                                      or thickness_search_enabled
-                                      or joint_kinematic_enabled
-                                      or density_search_enabled
-                                      or impedance_material_enabled
-                                      or elastic_material_enabled
-                                      or post_impedance_thickness_enabled
-                                  ),
-        source_receiver_config  = params["source_receiver_config"],
-        normalize_waveform      = params["normalize_waveform"],
-        enable_plotting         = save_plot,
-        make_movie              = False,
-        plot_output_path        = plot_output_global,
-        plot_name_prefix        = "best_homogeneus_fit_",
-        movie_output_path       = movie_output_path,
+    simulation = _forward_search_trial(
+        assembly_dict, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
+        maximum_damping=maximum_damping,
+        points_per_wavelength=params['points_per_wavelength'],
+        store_wavefield=bool(params.get("run_local_inversion", True))
+        and not (
+            velocity_contrast_enabled
+            or thickness_search_enabled
+            or joint_kinematic_enabled
+            or density_search_enabled
+            or impedance_material_enabled
+            or elastic_material_enabled
+            or post_impedance_thickness_enabled
+        ),
+        normalize_waveform=params['normalize_waveform'],
+        enable_plotting=save_plot,
+        plot_output_path=plot_output_global,
+        plot_name_prefix='best_homogeneus_fit_',
+        movie_output_path=movie_output_path,
         **_global_objective_options(params),
     )
 
@@ -4177,6 +4047,14 @@ def global_search_homogeneus(
     # the same homogeneous optimum.  If a joint stage follows, they remain in
     # receiver-only mode; only the final joint model may retain a wavefield for
     # a later local inversion.
+    stage_inputs = dict(
+        observed_waveform=observed_waveform,
+        observed_time=observed_time,
+        stf_handler=stf_handler,
+        misfit_interval=misfit_interval,
+        plot_output_path=plot_output_path,
+        save_plot=save_plot,
+    )
     diagnostic_params = dict(params)
     if joint_kinematic_enabled:
         diagnostic_params["run_local_inversion"] = False
@@ -4184,44 +4062,29 @@ def global_search_homogeneus(
     if velocity_contrast_enabled:
         contrast_assembly = deepcopy(homogeneous_assembly)
         contrast_result = search_constant_time_velocity_contrast(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=diagnostic_params,
             assembly_dict=contrast_assembly,
             homogeneous_velocity=float(best_gouge_velocity),
             fixed_damping=float(best_gouge_damping),
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
     if thickness_search_enabled:
         thickness_assembly = deepcopy(homogeneous_assembly)
         thickness_result = search_constant_total_gouge_thickness(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=diagnostic_params,
             assembly_dict=thickness_assembly,
             fixed_velocity=float(best_gouge_velocity),
             fixed_damping=float(best_gouge_damping),
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
     if joint_kinematic_enabled:
         joint_assembly = deepcopy(homogeneous_assembly)
         joint_result = search_joint_constant_time_kinematics(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=params,
             assembly_dict=joint_assembly,
             homogeneous_velocity=float(best_gouge_velocity),
             fixed_damping=float(best_gouge_damping),
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
         assembly_dict.update(joint_assembly)
         simulation = joint_result["simulation_handler"]
@@ -4244,15 +4107,10 @@ def global_search_homogeneus(
 
     if density_search_enabled:
         density_result = search_common_gouge_density(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=params,
             assembly_dict=assembly_dict,
             fixed_damping=float(best_gouge_damping),
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
         simulation = density_result["simulation_handler"]
 
@@ -4261,14 +4119,9 @@ def global_search_homogeneus(
     if elastic_material_enabled:
         elastic_assembly = deepcopy(assembly_dict)
         elastic_material_result = search_elastic_material(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=params,
             assembly_dict=elastic_assembly,
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
         if not impedance_material_enabled:
             assembly_dict.update(elastic_assembly)
@@ -4276,14 +4129,9 @@ def global_search_homogeneus(
 
     if impedance_material_enabled:
         impedance_material_result = search_joint_impedance_material(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=params,
             assembly_dict=assembly_dict,
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
         )
         simulation = impedance_material_result["simulation_handler"]
         if elastic_material_result is not None:
@@ -4296,10 +4144,7 @@ def global_search_homogeneus(
 
     if post_impedance_thickness_enabled:
         post_impedance_thickness_result = search_constant_total_gouge_thickness(
-            observed_waveform=observed_waveform,
-            observed_time=observed_time,
-            stf_handler=stf_handler,
-            misfit_interval=misfit_interval,
+            **stage_inputs,
             params=params,
             assembly_dict=assembly_dict,
             fixed_velocity=float(
@@ -4308,18 +4153,14 @@ def global_search_homogeneus(
             fixed_damping=float(
                 impedance_material_result["impedance_best_gouge_damping"]
             ),
-            plot_output_path=plot_output_path,
-            save_plot=save_plot,
             output_subdirectory="post_impedance_thickness_search",
         )
         simulation = post_impedance_thickness_result["simulation_handler"]
 
     spectral_result = None
     if params.get("spectral_diagnostics_enabled", True):
-        spectral_result = simulation.write_direct_arrival_spectral_diagnostics(
-            output_directory=None,
-            frequency_min_mhz=float(params.get("frequency_min", 0.0)),
-            frequency_max_mhz=float(params["frequency_cutoff"]),
+        spectral_result = _write_global_best_spectra(
+            simulation, params, None, False,
         )
         print(
             "direct-arrival spectral shape distance: "
@@ -4410,7 +4251,6 @@ def global_search_run(args):
     ) = args
 
     # Unpack parameters
-    frequency_cutoff = params['frequency_cutoff']
     minimum_velocity = params["min_velocity2simulate"] if params["min_velocity2simulate"] else min_assembly_velocity(assembly_dict_guessed)
     maximum_velocity = params["max_velocity2simulate"] if params["max_velocity2simulate"] else max_assembly_velocity(assembly_dict_guessed)
     maximum_damping  = max(assembly_dict_guessed["gouge_damping_1"],assembly_dict_guessed["gouge_damping_2"])
@@ -4418,29 +4258,15 @@ def global_search_run(args):
     # Call DDS_UW_simulation with gouge_velocity_tuple
     all_forward_path = Path(plot_output_global) / "all_forward"
     all_forward_path.mkdir(parents=True, exist_ok=True)
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
-        absorbing               = params["absorbing"],
-        geometry_type           ="dds",
-        observed_time           = observed_time,
-        observed_waveform       = observed_waveform,
-        stf_handler             = stf_handler,
-        frequency_cutoff        = frequency_cutoff,
-        assembly_dict           = assembly_dict_guessed,
-        misfit_interval         = misfit_interval,
-        minimum_velocity        = minimum_velocity,
-        maximum_velocity        = maximum_velocity, 
-        maximum_damping         = maximum_damping, 
-        embedding_mode          = params["embedding_mode"],
-        boundary_condition      = params["boundary_condition"],
-        source_injection        = params["source_injection"],
-        receiver_quantity       = params["receiver_quantity"],
-        points_per_wavelength   = params["points_per_wavelength"],
-        store_wavefield         = False,
-        source_receiver_config  = params["source_receiver_config"],
-        normalize_waveform      = params["normalize_waveform"],
-        enable_plotting         = True,
-        plot_output_path        = all_forward_path,
+    simulation = _forward_search_trial(
+        assembly_dict_guessed, observed_waveform, observed_time,
+        stf_handler, misfit_interval, params,
+        velocity_limits=(minimum_velocity, maximum_velocity),
+        maximum_damping=maximum_damping,
+        points_per_wavelength=params['points_per_wavelength'],
+        normalize_waveform=params['normalize_waveform'],
+        enable_plotting=True,
+        plot_output_path=all_forward_path,
         **_global_objective_options(params),
     )
     

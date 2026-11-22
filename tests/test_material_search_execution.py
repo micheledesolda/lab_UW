@@ -108,3 +108,56 @@ def test_joint_search_keeps_numeric_grid_when_figure_is_disabled(
     )
     np.testing.assert_array_equal(result["misfit_grid"], [[0.25]])
     assert draws == []
+
+
+def test_impedance_dispatch_preserves_candidate_order_and_scores():
+    from test_effective_surface_modeler import _assembly, _STF
+
+    params = load_experiment()["params"]
+    params.update(
+        parallel_cpu_reserve=0, min_velocity2simulate=.25,
+        max_velocity2simulate=.65, frequency_cutoff=2., frequency_min=.3,
+        absorbing=False, embedding_mode="effective_surface",
+        boundary_condition="free", source_injection="body_force",
+        receiver_quantity="velocity", normalize_waveform=True,
+        source_receiver_config={"interpolation_radius_cells": 4},
+        global_spectral_gamma=1., global_objective_taper_fraction=.15,
+    )
+    clock = np.arange(0., 7., .025)
+    pairs = [(.39, .0002, 2.2), (.36, 0., 1.9), (.36, .0002, 2.2)]
+    assembly = dict(_assembly(.36), gouge_thickness_1=.05,
+                    gouge_thickness_2=.05)
+    stf = _STF()
+    window = np.flatnonzero((clock >= 3.) & (clock <= 6.))
+    truth = driver.UltrasonicModeler()
+    truth.forward_simulation(
+        geometry_type="dds", observed_time=clock,
+        observed_waveform=np.zeros_like(clock), stf_handler=stf,
+        misfit_interval=window, assembly_dict=assembly,
+        frequency_cutoff=2., minimum_velocity=.25, maximum_velocity=.65,
+        maximum_damping=.0002, points_per_wavelength=8,
+        embedding_mode="effective_surface", boundary_condition="free",
+        source_injection="body_force", receiver_quantity="velocity",
+        store_wavefield=False, normalize_waveform=False,
+        source_receiver_config=params["source_receiver_config"],
+    )
+    args = dict(
+        candidates=pairs, observed_waveform=1.75 * truth.synthetic_waveform,
+        observed_time=clock, stf_handler=stf, misfit_interval=window,
+        assembly_dict=assembly, points_per_wavelength=8, stage_name="test",
+    )
+    serial, parallel = (
+        driver._evaluate_impedance_material_grid(
+            **args, params=dict(params, global_search_workers=workers),
+        )
+        for workers in (1, 2)
+    )
+    assert parallel == serial
+    assert [
+        (row["gouge_velocity"], row["gouge_damping"],
+         row["gouge_density_g_cm3"])
+        for row in parallel
+    ] == pairs
+    scores = [row["waveform_shape_misfit"] for row in parallel]
+    assert np.isfinite(scores).all()
+    assert len(set(scores)) == len(scores)

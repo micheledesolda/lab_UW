@@ -7,6 +7,7 @@ from lab_uw.inversion.candidates import (
     constant_time_velocity_pair,
 )
 from lab_uw.modeling.geometry import (
+    compute_dds_travel_time,
     dds_gouge_groove_travel_time,
     stiffness_ramp_travel_time,
 )
@@ -38,6 +39,37 @@ class TestVelocityContrast(unittest.TestCase):
             stiffness_ramp_travel_time(0.05, 0.3, 0.3),
             0.05 / 0.3,
         )
+
+    def test_travel_time_keeps_steel_only_and_validated_stack_distinct(self):
+        assembly = _assembly()
+        assembly["side1_params"]["z_pzt2grove"] = .6
+        assembly["side2_params"].update(
+            z_pzt2grove=.7, h_grooves=.08, velocity_p=.55,
+        )
+        assembly["central_params"].update(z=.9, h_grooves=.04)
+        steel = .55 / .5751 + .62 / .55 + .82 / .61
+        stack = (
+            .084 / .3 + .079 / .4
+            + .1 / (.5751 + .3) + .08 / (.61 + .3)
+            + .08 / (.61 + .4) + .16 / (.55 + .4)
+        )
+        self.assertAlmostEqual(compute_dds_travel_time(assembly), steel)
+        self.assertAlmostEqual(compute_dds_travel_time(assembly, .3), steel)
+        self.assertAlmostEqual(
+            compute_dds_travel_time(assembly, None, .4), steel,
+        )
+        self.assertAlmostEqual(
+            dds_gouge_groove_travel_time(assembly, .3, .4), stack,
+        )
+        self.assertAlmostEqual(
+            compute_dds_travel_time(assembly, .3, .4), steel + stack,
+        )
+        assembly["central_params"]["h_grooves"] = -.04
+        self.assertTrue(np.isfinite(
+            compute_dds_travel_time(assembly, .3, .4),
+        ))
+        with self.assertRaisesRegex(ValueError, "groove thickness"):
+            dds_gouge_groove_travel_time(assembly, .3, .4)
 
     def test_zero_contrast_recovers_homogeneous_velocity(self):
         c1, c2, target, achieved = constant_time_velocity_pair(
