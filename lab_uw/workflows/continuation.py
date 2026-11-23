@@ -790,7 +790,7 @@ def continue_saved_waveform(
         spectral_gamma=gamma,
         objective_taper_fraction=taper,
         update_strategy=strategy,
-        enable_plotting=True,
+        enable_plotting=False,
         make_movie=False,
         plot_output_path=output,
         retain_wavefield=False,
@@ -828,7 +828,7 @@ def continue_saved_waveform(
     if params.get("local_spectral_diagnostics_enabled", True):
         result["local_spectral_diagnostics"] = (
             simulation.write_direct_arrival_spectral_diagnostics(
-                output_directory=output,
+                output_directory=None,
                 frequency_min_mhz=params.get("frequency_min", 0.0),
                 frequency_max_mhz=params["frequency_cutoff"],
             )
@@ -862,12 +862,13 @@ def continue_saved_waveform(
             deepcopy(global_row), stream, protocol=pickle.HIGHEST_PROTOCOL
         )
         pickle.dump(result_row, stream, protocol=pickle.HIGHEST_PROTOCOL)
-    from lab_uw.visualization.inversion import _plot_local_misfit_history
+    from lab_uw.visualization.inversion import plot_dds_record
 
-    _plot_local_misfit_history(
-        history,
-        output / "cumulative_misfit_vs_iterations.png",
-        spectral_gamma=gamma,
+    plot_dds_record(
+        result_row, output,
+        comparisons=params.get("plot_waveform_comparisons", True),
+        profiles=params.get("plot_material_profiles", True),
+        convergence=params.get("plot_local_convergence", True),
     )
     summary = {
         **result_row["local_restart"],

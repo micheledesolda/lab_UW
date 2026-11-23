@@ -259,7 +259,12 @@ SECTIONS = {
     ),
     "output": _fields(
         text="outfolder_name",
-        boolean="l2norm_plot",
+        boolean="""
+            l2norm_plot plot_objective_maps plot_candidate_waveforms
+            plot_waveform_comparisons plot_material_profiles
+            plot_local_convergence plot_local_summary plot_constitutive_maps
+        """,
+        numbers="objective_map_levels",
         integer="plot_save_interval movie_save_interval",
         path="results_directory images_directory",
     ),

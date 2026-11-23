@@ -13,6 +13,296 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from lab_uw.inversion.search_profiles import REVISION, make_profiles
+from ._style import DDS_MODE_LABELS
+
+
+OBJECTIVE_LEVELS = (
+    .35, .40, .45, .50, .60, .75, 1., 1.25, 1.5, 2., 3., 5., 10., 30., 100.,
+)
+
+
+def objective_levels(values):
+    levels = np.asarray(values, dtype=float)
+    if (
+        levels.ndim != 1 or len(levels) < 2
+        or not np.all(np.isfinite(levels))
+        or levels[0] < 0 or np.any(np.diff(levels) <= 0)
+    ):
+        raise ValueError("I livelli devono essere finiti e crescenti, ≥ 0.")
+    return levels
+
+
+def sampled_sections(contract, velocity, damping, density, scores):
+    """Place saved scores on cells and flag conflicting evaluations."""
+    velocity, damping, density, scores = (
+        np.asarray(values, dtype=float)
+        for values in (velocity, damping, density, scores)
+    )
+    if (
+        scores.ndim != 1
+        or any(values.shape != scores.shape
+               for values in (velocity, damping, density))
+    ):
+        raise ValueError("Coordinate e obiettivi dei candidati non allineati.")
+    axes = contract["axes"]
+    mode = contract["mode"]
+    elastic = mode == "elastic"
+    x = np.unique(np.asarray(axes["velocity_cm_us"], dtype=float))
+    y = np.unique(np.asarray(
+        axes["density_g_cm3" if elastic else "damping_cm2_us"], dtype=float,
+    ))
+    normalized = mode == "normalized_density"
+    densities = (
+        [None] if elastic or normalized else np.unique(axes["density_g_cm3"])
+    )
+    finite = np.isfinite(scores)
+    best = int(np.flatnonzero(finite)[np.argmin(scores[finite])]) if (
+        np.any(finite)
+    ) else None
+    sections = []
+    for rho in densities:
+        grid = np.full((len(y), len(x)), np.nan)
+        present = np.zeros(grid.shape, dtype=bool)
+        discordant = np.zeros(grid.shape, dtype=bool)
+        indices = (
+            np.arange(len(scores)) if elastic or normalized
+            else np.flatnonzero(density == rho)
+        )
+        valid = indices[finite[indices]]
+        minimum = int(valid[np.argmin(scores[valid])]) if valid.size else None
+        ys = density if elastic else damping
+        for i in indices:
+            ix, iy = np.searchsorted(x, velocity[i]), np.searchsorted(y, ys[i])
+            if (
+                ix == len(x) or iy == len(y)
+                or x[ix] != velocity[i] or y[iy] != ys[i]
+            ):
+                raise ValueError(
+                    "Campione fuori dagli assi salvati."
+                )
+            previous = grid[iy, ix]
+            if present[iy, ix]:
+                previous_valid = np.isfinite(previous)
+                discordant[iy, ix] |= previous_valid != finite[i] or (
+                    finite[i] and scores[i] != previous
+                )
+            present[iy, ix] = True
+            if finite[i] and (
+                not np.isfinite(previous) or scores[i] < previous
+            ):
+                grid[iy, ix] = scores[i]
+        sections.append({
+            "density": rho, "x": x * 1e4, "y": y * (1e3 if elastic else 1e2),
+            "values": grid, "present": present, "discordant": discordant,
+            "evaluations": len(indices),
+            "minimum": None if minimum is None else (
+                velocity[minimum] * 1e4,
+                ys[minimum] * (1e3 if elastic else 1e2),
+            ),
+            "winner": best is not None and minimum == best,
+            "minimum_score": None if minimum is None else scores[minimum],
+        })
+    if elastic:
+        if np.any(damping != 0):
+            raise ValueError("Damping non nullo nel risultato elastico.")
+    elif not normalized and not np.all(np.isin(density, densities)):
+        raise ValueError("Densità dei campioni fuori dall’asse salvato.")
+    return sections
+
+
+def sample_edges(samples):
+    """Return midpoint boundaries for regular and irregular cells."""
+    samples = np.asarray(samples, dtype=float)
+    if not len(samples) or np.any(~np.isfinite(samples)):
+        raise ValueError("Asse campionato assente o non finito.")
+    steps = np.diff(samples)
+    if np.any(steps <= 0):
+        raise ValueError("L’asse campionato deve essere crescente.")
+    if len(samples) == 1:
+        width = max(abs(samples[0]) * .03, 1e-8)
+        return samples[0] + np.array([-width, width])
+    return np.r_[samples[0] - steps[0] / 2, samples[:-1] + steps / 2,
+                 samples[-1] + steps[-1] / 2]
+
+
+def plot_sampled_sections(sections, mode, output, *, levels=OBJECTIVE_LEVELS,
+                          context="", metric=r"$J_gamma$"):
+    from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap
+
+    levels = objective_levels(levels)
+    cmap = LinearSegmentedColormap.from_list(
+        "dds_objective",
+        ["#2d153c", "#41429e", "#4277e8", "#29a7e3", "#13cdbd",
+         "#27e889", "#7cfa50", "#aff029", "#ebd43d", "#ffa733",
+         "#fa751e", "#dc3907", "#a61908", "#760807"], N=len(levels) - 1,
+    )
+    cmap.set_bad("#e4e8ed")
+    cmap.set_under("#281752")
+    cmap.set_over("#7e192e")
+    norm = BoundaryNorm(levels, cmap.N)
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for start in range(0, len(sections), 6):
+        page = sections[start:start + 6]
+        columns = min(2, len(page))
+        rows = (len(page) + columns - 1) // columns
+        fig, axes = plt.subplots(
+            rows, columns, figsize=(5.25 * columns + 1.3, max(5., rows * 3.7)),
+            squeeze=False, layout="constrained",
+        )
+        label = DDS_MODE_LABELS.get(
+            mode, "Seed omogeneo, densità normalizzata",
+        )
+        fig.suptitle(f"{context + ' · ' if context else ''}{label}\n{metric}",
+                     color="#203a7a")
+        for ax, section in zip(axes.flat, page):
+            x, y = section["x"], section["y"]
+            values = section["values"]
+            mesh = ax.pcolormesh(
+                sample_edges(x), sample_edges(y), np.ma.masked_invalid(values),
+                cmap=cmap, norm=norm, shading="flat",
+            )
+            failed = section["present"] & ~np.isfinite(values)
+            iy, ix = np.nonzero(failed)
+            if ix.size:
+                ax.scatter(x[ix], y[iy], marker="x", c="#444e5c", s=26)
+            conflicts = section["discordant"]
+            iy, ix = np.nonzero(conflicts)
+            if ix.size:
+                ax.scatter(x[ix], y[iy], marker="D", facecolors="none",
+                           edgecolors="#24232a", s=105, zorder=5)
+            if section["minimum"] is not None:
+                ax.scatter(*section["minimum"], marker="*", s=135,
+                           color="white", edgecolor="#192b46", zorder=4)
+                if (
+                    section["winner"]
+                    and mode == "kelvin_voigt_variable_density"
+                ):
+                    ax.scatter(
+                        *section["minimum"], marker="o", s=210,
+                        facecolor="none", edgecolor="#fbe4a4", zorder=3,
+                    )
+            rho = section["density"]
+            if mode == "elastic":
+                title = "Damping = 0 m²/s"
+            elif rho is not None:
+                title = f"Densità = {1000 * rho:g} kg/m³"
+            else:
+                title = "Densità normalizzata"
+            if section.get("context"):
+                title = f"{section['context']}\n{title}"
+            if section["minimum_score"] is not None:
+                title += f" · minimo {section['minimum_score']:.4g}"
+            count = np.count_nonzero(section["present"])
+            if section["evaluations"] != count:
+                title += (
+                    f"\nValutazioni {section['evaluations']} · "
+                    f"coordinate uniche {count}"
+                )
+            ax.set(title=title, xlabel="Velocità [m/s]",
+                   ylabel="Densità [kg/m³]" if mode == "elastic"
+                   else "Damping [m²/s]")
+            ax.title.set_color("#203a7a")
+        for ax in list(axes.flat)[len(page):]:
+            ax.set_visible(False)
+        bar = fig.colorbar(
+            mesh, ax=list(axes.flat)[:len(page)], ticks=levels,
+            extend="both", fraction=.09, pad=.035,
+        )
+        bar.set_label(f"{metric} · saturazione ai due estremi")
+        bar.ax.tick_params(labelsize=8)
+        explanation = "★ minimo campionato   × fallito   grigio: mancante"
+        if mode == "kelvin_voigt_variable_density":
+            explanation += "   ○ vincitore complessivo"
+        if any(section["discordant"].any() for section in page):
+            explanation += "\n◇ esiti discordanti · mostrato il minimo valido"
+        fig.supxlabel(explanation, fontsize=9, color="#203a7a")
+        path = output if len(sections) <= 6 else output.with_stem(
+            f"{output.stem}_{1 + start // 6:02d}"
+        )
+        _save_figure(fig, path, dpi=180)
+        plt.close(fig)
+        paths.append(path)
+    return paths
+
+
+def plot_homogeneous_maps(results, output, *, spectral_gamma, levels=None):
+    """Render the historic normalized-density seed on sampled cells."""
+    velocity = [row[0] for row in results]
+    damping = [row[3] for row in results]
+    contract = {
+        "mode": "normalized_density",
+        "axes": {
+            "velocity_cm_us": np.unique(velocity),
+            "damping_cm2_us": np.unique(damping),
+            "density_g_cm3": [None],
+        },
+    }
+    # The normalized path has no physical density axis.
+    objective_label = rf"$J_\gamma$ ($\gamma={spectral_gamma:g}$)"
+    for index, name, label, boundaries in (
+        (1, "complete_misfit.png", objective_label,
+         OBJECTIVE_LEVELS if levels is None else levels),
+        (4, "spectral_shape_distance.png", r"$D_f$", np.linspace(0., 1., 11)),
+    ):
+        sections = sampled_sections(
+            contract, velocity, damping, np.zeros(len(results)),
+            [row[index] for row in results],
+        )
+        plot_sampled_sections(
+            sections, contract["mode"], Path(output) / name,
+            levels=boundaries, metric=label,
+        )
+
+
+def _saved_objective_sections(row):
+    if row.get("diagnostic_profiles_only"):
+        raise ValueError("Mappa materiale DDS indisponibile per i dentini.")
+    contract = row.get("global_material_search")
+    if not contract:
+        raise ValueError("Mancano modalità e assi della ricerca globale DDS.")
+    mode = contract["mode"]
+    if mode not in DDS_MODE_LABELS:
+        raise ValueError(f"Modalità DDS non riconosciuta: {mode}")
+    prefix = "elastic" if mode == "elastic" else "impedance"
+    try:
+        sections = sampled_sections(
+            contract, row["gouge_velocity_list"], row["gouge_damping_list"],
+            row[f"{prefix}_density_list_g_cm3"], row["global_objective_list"],
+        )
+    except (KeyError, TypeError) as error:
+        raise ValueError("Mancano candidati o punteggi salvati.") from error
+    return mode, sections
+
+
+def plot_saved_objective(
+    row, output, *, levels=OBJECTIVE_LEVELS, paired=None, time_tolerance_s=0.,
+):
+    from lab_uw.visualization.inversion import (
+        saved_result_title, verify_saved_pair,
+    )
+
+    mode, sections = _saved_objective_sections(row)
+    gamma = row["global_spectral_gamma"]
+    context = saved_result_title(row).splitlines()[0]
+    if paired is not None:
+        verify_saved_pair((row, paired), time_tolerance_s=time_tolerance_s)
+        other_mode, other = _saved_objective_sections(paired)
+        if mode != other_mode or gamma != paired["global_spectral_gamma"]:
+            raise ValueError("Mappe P/S: modalità o gamma incompatibili.")
+        for panels, record in ((sections, row), (other, paired)):
+            context = saved_result_title(record).splitlines()[0]
+            for section in panels:
+                section["context"] = context
+        sections = sorted(
+            sections + other, key=lambda section: section["density"] or 0.,
+        )
+        context = "Ricerca globale P/S"
+    return plot_sampled_sections(
+        sections, mode, output, levels=levels, context=context,
+        metric=rf"$J_\gamma$ ($\gamma={gamma:g}$)",
+    )
 
 
 def _axis_scale(axis, values, which):
@@ -668,6 +958,90 @@ def plot_density_search(
     plt.close(fig)
 
 
+def _render_pickle(args, parser):
+    from lab_uw.data_io.adaptive_results import iter_result_rows
+    from lab_uw.visualization.inversion import (
+        dds_result_state, plot_dds_comparisons, plot_dds_record,
+        verify_saved_pair,
+    )
+    from lab_uw.visualization.profiles import plot_dds_profiles
+
+    if args.paired_input and (
+        args.paired_record is None or args.record is None
+    ):
+        parser.error("Per un confronto P/S specificare entrambi i record.")
+    if args.paired_record is not None and not args.paired_input:
+        parser.error("--paired-record richiede --paired-input.")
+
+    def select(path, record, phase):
+        matched = [
+            row for row in iter_result_rows(path)
+            if ("global_best_misfit" in row) == (phase == "global")
+            and (record is None or row.get("rec_n") == record)
+        ]
+        if len(matched) > 1:
+            parser.error(f"Selezione ambigua in {path}: indicare il record.")
+        return matched
+
+    products = set(args.products)
+    out = args.output or args.input.parent / "dds_figures"
+    phases = ("global", "local") if args.phase == "both" else (args.phase,)
+    for phase in phases:
+        rows = select(args.input, args.record, phase)
+        if not rows:
+            print(f"{phase}: nessun risultato selezionato.")
+            continue
+        if args.paired_input:
+            pair = select(args.paired_input, args.paired_record, phase)
+            try:
+                rows += pair
+                verify_saved_pair(
+                    rows, time_tolerance_s=args.pair_time_tolerance_s,
+                )
+                rows.sort(key=lambda row: dds_result_state(row)[
+                    "assembly_dict"
+                ]["wave_type"].lower())
+            except (KeyError, ValueError) as error:
+                parser.error(str(error))
+        folder = out / phase
+        for name in sorted(products):
+            try:
+                if name == "maps" and phase == "global":
+                    plot_saved_objective(
+                        rows[0], folder / "objective.png", levels=args.levels,
+                        paired=rows[1] if len(rows) == 2 else None,
+                        time_tolerance_s=args.pair_time_tolerance_s,
+                    )
+                elif name == "comparisons":
+                    plot_dds_comparisons(
+                        rows, folder / "waveforms_and_spectra.png",
+                        time_tolerance_s=args.pair_time_tolerance_s,
+                    )
+                elif name == "profiles":
+                    plot_dds_profiles(
+                        rows, folder / "profiles.png",
+                        time_tolerance_s=args.pair_time_tolerance_s,
+                    )
+                elif name == "convergence" and phase == "local":
+                    for row in rows:
+                        dest = folder / f"record_{row['rec_n']}"
+                        if len(rows) == 2:
+                            wave = dds_result_state(row)["assembly_dict"][
+                                "wave_type"
+                            ].lstrip("_")
+                            dest = dest.with_name(f"{dest.name}_{wave}")
+                        if not plot_dds_record(
+                            row, dest, comparisons=False, profiles=False,
+                        ):
+                            print(
+                                f"{phase} · {name} · record {row['rec_n']}: "
+                                "prodotto indisponibile (cronologia locale "
+                                "assente o vuota, oppure gamma assente)."
+                            )
+            except (ValueError, KeyError, TypeError) as error:
+                print(f"{phase} · {name}: prodotto indisponibile ({error}).")
+
+
 def main(argv=None):
     import argparse
 
@@ -675,7 +1049,21 @@ def main(argv=None):
     parser.add_argument("input", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--wave", choices=["P", "S"])
+    parser.add_argument("--record", type=int)
+    parser.add_argument("--phase", choices=["global", "local", "both"],
+                        default="global")
+    parser.add_argument("--paired-input", type=Path)
+    parser.add_argument("--paired-record", type=int)
+    parser.add_argument("--pair-time-tolerance-s", type=float, default=0.)
+    parser.add_argument("--levels", type=float, nargs="+",
+                        default=OBJECTIVE_LEVELS)
+    products = ["maps", "comparisons", "profiles", "convergence"]
+    parser.add_argument("--products", nargs="+",
+                        choices=products, default=products)
     args = parser.parse_args(argv)
+    if args.input.suffix.lower() == ".pkl":
+        _render_pickle(args, parser)
+        return
     rows = load_results(args.input)
     out = args.output or args.input.parent / "moduli_maps"
     if "gouge_velocity" not in rows[0] or all(

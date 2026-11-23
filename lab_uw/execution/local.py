@@ -57,26 +57,23 @@ def local_refine_waveform(
         )
     )
 
+    comparisons = params.get("plot_waveform_comparisons", True)
+    profiles = params.get("plot_material_profiles", True)
+    convergence = params.get("plot_local_convergence", True)
     save_plot = (
-        plot_sequence_index % plot_save_interval == 0
+        (comparisons or profiles or convergence)
+        and plot_sequence_index % plot_save_interval == 0
     )
-
     save_movie = (
-        assembly_dict["idx_wave"] % movie_save_interval == 0
+        comparisons and assembly_dict["idx_wave"] % movie_save_interval == 0
     )
-
-    if save_plot:
-        record_output_path = Path(outdir_path_image / f"{outfile_name}")
-        record_output_path.mkdir(parents=True, exist_ok=True)
-        local_output_path = record_output_path / "local_inversion"
-        local_output_path.mkdir(parents=True, exist_ok=True)
-    else:
-        record_output_path = None
-        local_output_path = None
-    if save_movie:
-        movie_output_path = outdir_path_image / f"{outfile_name}.mp4"
-    else:
-        movie_output_path = None
+    local_output_path = (
+        Path(outdir_path_image) / outfile_name / "local_inversion"
+        if save_plot else None
+    )
+    movie_output_path = (
+        outdir_path_image / f"{outfile_name}.mp4" if save_movie else None
+    )
 
     from lab_uw.processing.windows import (
         local_direct_window, local_objective_settings,
@@ -112,7 +109,7 @@ def local_refine_waveform(
         objective_taper_fraction=objective["taper_fraction"],
         update_strategy="material_search",
         amplitude_scale_mode="profiled",
-        enable_plotting=save_plot,
+        enable_plotting=False,
         make_movie=False,
         plot_output_path=local_output_path,
         plot_name_prefix=outfile_name,
@@ -123,14 +120,9 @@ def local_refine_waveform(
     # Retain the scalar even when figures are disabled for this record.
     local_spectral_result = None
     if params["local_spectral_diagnostics_enabled"]:
-        spectral_output_directory = (
-            local_output_path
-            if record_output_path is not None
-            else None
-        )
         diagnostic = simulation.write_direct_arrival_spectral_diagnostics
         local_spectral_result = diagnostic(
-            output_directory=spectral_output_directory,
+            output_directory=None,
             frequency_min_mhz=float(params.get("frequency_min", 0.0)),
             frequency_max_mhz=float(params["frequency_cutoff"]),
         )
@@ -140,6 +132,15 @@ def local_refine_waveform(
             f"Df={distance:.4f} "
             f"over {local_spectral_result['frequency_min_mhz']:.2f}-"
             f"{local_spectral_result['frequency_max_mhz']:.2f} MHz"
+        )
+
+    if save_plot:
+        from lab_uw.visualization.inversion import plot_live_local_result
+
+        plot_live_local_result(
+            simulation, assembly_dict, local_spectral_result,
+            local_output_path, comparisons=comparisons, profiles=profiles,
+            convergence=convergence,
         )
 
     # Layer means predict arrival times. The next solve starts from the

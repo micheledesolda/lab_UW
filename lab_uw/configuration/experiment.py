@@ -237,6 +237,10 @@ def _validate_runtime(params, wave_type):
     for key, value in params.items():
         if key.endswith("points_per_wavelength") and value < 2:
             raise ValueError(f"{key}: expected at least two points")
+    if "objective_map_levels" in params:
+        levels = np.asarray(params["objective_map_levels"], dtype=float)
+        if len(levels) < 2 or levels[0] < 0 or np.any(np.diff(levels) <= 0):
+            raise ValueError("objective_map_levels must be increasing and ≥ 0")
     if params["n_iterations"] < 0:
         raise ValueError("n_iterations must be nonnegative")
     if params["num_waveform2process"] is not None and (

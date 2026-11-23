@@ -63,6 +63,13 @@ def prepare_dds_assembly(configuration):
         "side1_params": side1,
         "side2_params": side2,
         "central_params": central,
+        "block_names": {
+            region: metadata.get("material") or metadata.get("name") or key
+            for region, metadata, key in zip(
+                ("side_block_1", "side_block_2", "central_block"),
+                (side1, side2, central), configuration["blocks"],
+            )
+        },
         "wave_type": wave_type,
         "transmitter_position": side1["z_pzt2grove"],
         "receiver_position": side2["z_pzt2grove"],

@@ -494,3 +494,45 @@ seguenti, salvo migrazione di import quando necessaria.
 - **Correzioni dopo la revisione.** La ripresa ordinaria confronta gamma, taper e definizione effettiva della finestra locale salvati con la riga globale prima di scrivere risultati o avviare il solver. Le fasi opzionali condividono la risoluzione degli assi, delle PPW e della tolleranza di parità dello spessore con il contratto globale. La cinematica congiunta registra gli assi effettivi, anche se ereditati. I fallback inutilizzati restano estranei al confronto.
 - **Regressioni della correzione.** Ripresa ordinaria con append a contratto identico e rifiuti prima del solver per gamma 0 → 0.75, taper, durata, definizione e contratto assente o incompleto, con stream identico. Quattro casi verificano assi congiunti risolti, precedenza degli assi espliciti, fallback ignorati quando inattivi e PPW ereditate. 104 test mirati dalla copia ricostruita. Le evidenze numeriche precedenti restano di riferimento. Patch completa, manifest e log della correzione in `/tmp/r035-contracts.GvTPxh`.
 - **Chiusura.** Verificate le tre modalità globali con densità fisica. La locale dichiara separatamente velocità e damping con densità fissata, velocità, damping e densità, oppure velocità e densità con damping zero. La policy raggiunge l’ingresso ordinario anche per `velocity_damping` a densità fissata. `local_restart` con `material_search` verifica la policy salvata e riparte dal modello accettato con nuova memoria L-BFGS. La revisione conclusiva ha verificato il contratto dell’obiettivo locale prima dell’append e il contratto globale degli ingressi effettivamente risolti. Dalla copia ricostruita sono passati 73 test mirati. I log dei 104 test della correzione, dei 131 test precedenti e delle equivalenze con R034 sono stati consultati senza sommare le selezioni sovrapposte. Le verifiche numeriche usano fixture sintetiche. I due errori JSON del data handler e l’errore dei metadati TSV della suite estesa sono già riprodotti sulla base. R036, R037 e V0–V6 restano da avviare.
+
+## 29. R036 — Figure DDS e rigenerazione
+
+- **Base e stato.** Candidato da revisionare su `refactor/continuous-development`, da `be8b3be468dd020a602164f0fe5ddee28b34d721`, chiusura di R035. Preservati l’output locale, la rimozione preesistente di `analyze_pkl.py`, `USER CONFIGURATION` e i backend dentini. Nessun modulo applicativo aggiunto o eliminato. Restano 5 dei 35 moduli originari.
+- **Mappe.** Renderer a celle sui campioni effettivi per KV a densità fissata, elastico e sezioni KV a densità variabile. Livelli discreti configurabili, saturazione esplicita, mancanze e fallimenti distinguibili, minimo campionato e vincitore 3D marcati. Rimosso il renderer omogeneo interno al driver. Restano separati i prodotti costitutivi esistenti.
+- **Tracce e profili.** Renderer condivisi per figure globali/locali, con ampiezze e finestre salvate, spettri con preprocessing diagnostico invariato e sola normalizzazione al picco per il grafico. Profili basati sulla griglia e sulle regioni salvate, con unità convertite e nomi dei blocchi dalla geometria. Legende condivise per P/S abbinati esplicitamente. Ritirate la vecchia ombreggiatura alternata e la duplicazione delle figure DDS nel percorso orchestrato.
+- **Rigenerazione e controlli.** La CLI esistente accetta i pickle DDS e seleziona i prodotti senza driver, forward o solver. Dati indisponibili sono segnalati. Preferenze grafiche in `output`, indipendenti dai contratti R035. Le figure per candidato sono separate dalle mappe e la richiesta incondizionata del trial omogeneo è rimossa. Metriche scientifiche preservate.
+- **Verifiche.** 145 test pertinenti passati dalla copia ricostruita. Controllati numericamente celle, stelle, scala, unità, ampiezze, finestre, P/S, assenza di mutazioni e rigenerazione con sentinelle. Confrontati punteggi, scala e traccia con grafica accesa/spenta. Rendering effettivo da piccoli risultati P/S delle tre modalità e ispezione visiva dei pannelli. Riferimenti esaminati nella sottocartella `figure_inversioni/figure_inversioni`. Patch, manifest, immagini e log in `/tmp/r036.lX4POz`.
+- **Correzioni dopo la prima revisione.** Abbinamento P/S sul tempo UW
+  sincronizzato in secondi, distinto da quello meccanico e verificabile
+  solo se il tempo effettivo è salvato. Le mappe raggruppano le sole
+  celle grafiche coincidenti, contano valutazioni e coordinate, marcano
+  le discordie e mostrano il minimo valido. La CLI segnala una convergenza
+  indisponibile e prosegue con i prodotti disponibili. La preferenza per
+  le mappe ha la stessa precedenza e lo stesso fallback in ogni fase.
+- **Consegna per revisione conclusiva.** I 67 test mirati dalla copia
+  ricostruita includono il forward della fase omogenea con assi ripetuti, la CLI e le
+  chiamate grafiche parziali. Le evidenze numeriche e visive precedenti per
+  i percorsi invariati restano valide. Patch completa, manifest e log in
+  `/tmp/r036-corrected.R9ktzr`.
+- **Limiti.** Fixture sintetiche, nessuna campagna di laboratorio. Il ridisegno segnala i prodotti privi dello stato scientifico salvato. R037 e V0–V6 restano da avviare.
+- **Chiusura.** R036 integrato su `refactor/continuous-development`.
+  Le mappe campionate, i confronti di forme d’onda e spettri e i profili
+  DDS usano renderer condivisi. La CLI rigenera i prodotti dai risultati
+  salvati senza driver, forward o solver. La revisione conclusiva ha
+  verificato la risoluzione dei quattro rilievi. L’abbinamento P/S usa il
+  tempo effettivo UW in secondi, distinto dal campione meccanico, e
+  rifiuta tempi mancanti o non finiti. Le coordinate duplicate sono
+  raggruppate solo nel renderer, con conteggi distinti e un rombo che
+  segnala gli esiti discordanti. Il minimo valido rappresentato lascia
+  invariati candidati, punteggi e selezione. La CLI segnala i prodotti
+  indisponibili e genera quelli disponibili. La primaria e le fasi
+  opzionali condividono la risoluzione del controllo delle mappe,
+  indipendente dalle figure per candidato.
+- **Evidenze di chiusura.** La revisione conclusiva ha rieseguito 42
+  test dalla copia ricostruita e prove CLI mirate su tempi UW non finiti
+  (codice 2) e convergenza vuota (avviso, nessuna figura, codice 0).
+  Consultati separatamente i log dei 67 e 145 test precedenti, il
+  confronto numerico con grafica accesa e spenta e la revisione visiva
+  delle tre modalità. Le selezioni sovrapposte non sono sommate.
+  Verifiche su fixture sintetiche. Nessuna campagna di laboratorio.
+  R037 e V0–V6 restano da avviare.

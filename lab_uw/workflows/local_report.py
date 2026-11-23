@@ -17,6 +17,8 @@ _PROFILE_FIELDS = (
 
 
 def write_local_summary(results_path, params):
+    if not params.get("plot_local_summary", True):
+        return
     if not params.get("run_local_inversion", True):
         print("Local inversion disabled: skipped local profile plots.")
         return

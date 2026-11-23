@@ -71,6 +71,12 @@ from lab_uw.execution.local import (  # noqa: E402
 )
 
 
+def _plot_objective_maps_enabled(params):
+    if "plot_objective_maps" in params:
+        return params["plot_objective_maps"]
+    return params.get("l2norm_plot", True)
+
+
 def _global_objective_options(params: Dict[str, Any]) -> Dict[str, float]:
     """Use the existing complete waveform objective in all three global grids."""
     return {
@@ -89,31 +95,6 @@ def _write_global_best_spectra(simulation, params, output_path, save_plot):
         frequency_min_mhz=float(params.get("frequency_min", 0.0)),
         frequency_max_mhz=float(params["frequency_cutoff"]),
     )
-
-
-def _plot_homogeneous_search_maps(results, output_path, *, spectral_gamma):
-    """Write complete-objective and diagnostic-only velocity/damping maps."""
-    velocities = np.unique([row[0] for row in results])
-    damping = np.unique([row[3] for row in results])
-    for metric_index, filename, label in (
-        (1, "complete_misfit.png", rf"$J_\gamma$ ($\gamma={spectral_gamma:g}$)"),
-        (4, "spectral_shape_distance.png", r"Spectral distance $D_f$"),
-    ):
-        grid = np.full((velocities.size, damping.size), np.nan)
-        for row in results:
-            iy = np.searchsorted(velocities, row[0])
-            ix = np.searchsorted(damping, row[3])
-            grid[iy, ix] = row[metric_index]
-        best = min(results, key=lambda row: row[metric_index])
-        fig, axis = plt.subplots(figsize=(7, 5), constrained_layout=True)
-        mesh = axis.pcolormesh(damping, 1.e4 * velocities, grid, shading="auto")
-        axis.scatter(best[3], 1.e4 * best[0], marker="*", s=140, color="white", edgecolor="black")
-        axis.set_xlabel(r"Damping $\nu_g$")
-        axis.set_ylabel(r"Velocity $c_g$ [m/s]")
-        axis.set_title(f"Homogeneous search: {label}")
-        fig.colorbar(mesh, ax=axis, label=label)
-        fig.savefig(Path(output_path) / filename, dpi=200)
-        plt.close(fig)
 
 
 def set_assembly_dict_guessed_with_gouge_velocity_and_damping(
@@ -1012,6 +993,9 @@ def process_uw_file(
         run_sequence = sequential.run_sequence
         resume_file = sequential.resume_file
     params = prepare_params(params)
+    params = dict(
+        params, plot_objective_maps=_plot_objective_maps_enabled(params),
+    )
     outdir_path_l2norm = params["outdir_path_l2norm"]
     start_time = tm.time()
     outfile_name = infile_path.name.split(".")[0]
@@ -1226,6 +1210,31 @@ def process_uw_file(
                 )
                 pickle.dump(global_row, f_results, protocol=pickle.HIGHEST_PROTOCOL)
                 f_results.flush()
+                if (
+                    global_row.get("global_material_search")
+                    and row.uw_idx % params["plot_save_interval"] == 0
+                ):
+                    from lab_uw.visualization.inversion import plot_dds_record
+                    from lab_uw.visualization.material_maps import (
+                        OBJECTIVE_LEVELS, plot_saved_objective,
+                    )
+
+                    out = params["outdir_path_image"] / outfile_name_wave
+                    if _plot_objective_maps_enabled(params):
+                        plot_saved_objective(
+                            global_row, out / "global_objective.png",
+                            levels=params.get(
+                                "objective_map_levels", OBJECTIVE_LEVELS,
+                            ),
+                        )
+                    plot_dds_record(
+                        global_row, out / "global",
+                        comparisons=params.get(
+                            "plot_waveform_comparisons", True,
+                        ),
+                        profiles=params.get("plot_material_profiles", True),
+                        convergence=False,
+                    )
 
             # -----------------------------
             # 2) LOCAL refine on subsequent waveforms
@@ -1418,8 +1427,12 @@ def search_constant_time_velocity_contrast(
     )
 
     contrast_output_path = plot_output_path / "velocity_contrast_search"
-    contrast_output_path.mkdir(parents=True, exist_ok=True)
-    plot_all = bool(params.get("velocity_contrast_plot_all", True)) and save_plot
+    if save_plot:
+        contrast_output_path.mkdir(parents=True, exist_ok=True)
+    plot_all = (
+        save_plot and params.get("plot_candidate_waveforms", False)
+        and bool(params.get("velocity_contrast_plot_all", True))
+    )
 
     args_list = [
         (
@@ -1442,7 +1455,7 @@ def search_constant_time_velocity_contrast(
     results = sorted(results, key=lambda item: item["log_contrast"])
     best = min(results, key=lambda item: item["misfit"])
 
-    if save_plot:
+    if save_plot and _plot_objective_maps_enabled(params):
         plot_velocity_contrast_search(
             results,
             contrast_output_path / "velocity_contrast_misfit.png",
@@ -1458,7 +1471,8 @@ def search_constant_time_velocity_contrast(
     )
 
     best_output_path = contrast_output_path / "best"
-    best_output_path.mkdir(parents=True, exist_ok=True)
+    if save_plot:
+        best_output_path.mkdir(parents=True, exist_ok=True)
     best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
@@ -1467,7 +1481,9 @@ def search_constant_time_velocity_contrast(
         points_per_wavelength=inputs["points_per_wavelength"],
         store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
-        enable_plotting=save_plot,
+        enable_plotting=(
+            save_plot and params.get("plot_waveform_comparisons", True)
+        ),
         plot_output_path=best_output_path,
     )
 
@@ -1599,8 +1615,12 @@ def search_constant_total_gouge_thickness(
     )
 
     thickness_output_path = plot_output_path / output_subdirectory
-    thickness_output_path.mkdir(parents=True, exist_ok=True)
-    plot_all = bool(params.get("gouge_thickness_plot_all", True)) and save_plot
+    if save_plot:
+        thickness_output_path.mkdir(parents=True, exist_ok=True)
+    plot_all = (
+        save_plot and params.get("plot_candidate_waveforms", False)
+        and bool(params.get("gouge_thickness_plot_all", True))
+    )
 
     args_list = [
         (
@@ -1627,7 +1647,7 @@ def search_constant_total_gouge_thickness(
         relative_tolerance=inputs["tie_relative_tolerance"],
     )
 
-    if save_plot:
+    if save_plot and _plot_objective_maps_enabled(params):
         plot_gouge_thickness_search(
             results,
             thickness_output_path / "gouge_thickness_misfit.png",
@@ -1644,7 +1664,8 @@ def search_constant_total_gouge_thickness(
     )
 
     best_output_path = thickness_output_path / "best"
-    best_output_path.mkdir(parents=True, exist_ok=True)
+    if save_plot:
+        best_output_path.mkdir(parents=True, exist_ok=True)
     best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
@@ -1653,7 +1674,9 @@ def search_constant_total_gouge_thickness(
         maximum_damping=fixed_damping,
         points_per_wavelength=inputs["points_per_wavelength"],
         normalize_waveform=True,
-        enable_plotting=save_plot,
+        enable_plotting=(
+            save_plot and params.get("plot_waveform_comparisons", True)
+        ),
         plot_output_path=best_output_path,
     )
     best_spectral = _write_global_best_spectra(
@@ -1791,8 +1814,12 @@ def search_joint_constant_time_kinematics(
     )
 
     output_dir = plot_output_path / "joint_kinematic_search"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    plot_all = bool(params.get("joint_kinematic_plot_all", False)) and save_plot
+    if save_plot:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    plot_all = (
+        save_plot and params.get("plot_candidate_waveforms", False)
+        and bool(params.get("joint_kinematic_plot_all", False))
+    )
     args_list = [
         (
             candidate,
@@ -1817,7 +1844,7 @@ def search_joint_constant_time_kinematics(
     )
     best = min(results, key=lambda item: item["misfit"])
     contrast_axis, offset_axis, misfit_grid = joint_misfit_grid(results)
-    if save_plot:
+    if save_plot and _plot_objective_maps_enabled(params):
         plot_joint_kinematic_search(
             contrast_axis, offset_axis, misfit_grid, best,
             output_dir / "joint_kinematic_misfit.png",
@@ -1834,7 +1861,8 @@ def search_joint_constant_time_kinematics(
     )
 
     best_output_path = output_dir / "best"
-    best_output_path.mkdir(parents=True, exist_ok=True)
+    if save_plot:
+        best_output_path.mkdir(parents=True, exist_ok=True)
     best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
@@ -1843,7 +1871,9 @@ def search_joint_constant_time_kinematics(
         points_per_wavelength=inputs["points_per_wavelength"],
         store_wavefield=bool(params.get('run_local_inversion', True)),
         normalize_waveform=True,
-        enable_plotting=save_plot,
+        enable_plotting=(
+            save_plot and params.get("plot_waveform_comparisons", True)
+        ),
         plot_output_path=best_output_path,
     )
 
@@ -1983,11 +2013,15 @@ def search_common_gouge_density(
     inputs = optional_search_inputs(params, "density_search")
     candidates = inputs["density_g_cm3"]
     output_dir = plot_output_path / "density_search"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    if save_plot:
+        output_dir.mkdir(parents=True, exist_ok=True)
     # Keep the same complete direct-arrival interval as the homogeneous grid.
     # Fit one scalar on this full window, consistently with the other grids.
     normalization_interval = misfit_interval
-    plot_all = bool(params.get("density_search_plot_all", False)) and save_plot
+    plot_all = (
+        save_plot and params.get("plot_candidate_waveforms", False)
+        and bool(params.get("density_search_plot_all", False))
+    )
     args_list = [
         (
             density,
@@ -2009,7 +2043,7 @@ def search_common_gouge_density(
     )
     results = sorted(results, key=lambda item: item["gouge_density"])
     best = min(results, key=lambda item: item["misfit"])
-    if save_plot:
+    if save_plot and _plot_objective_maps_enabled(params):
         plot_density_search(results, output_dir / "gouge_density_misfit.png")
 
     assembly_best = with_common_gouge_density(
@@ -2020,7 +2054,8 @@ def search_common_gouge_density(
         params, assembly_dict
     )
     best_output_path = output_dir / "best"
-    best_output_path.mkdir(parents=True, exist_ok=True)
+    if save_plot:
+        best_output_path.mkdir(parents=True, exist_ok=True)
     best_simulation = run_dds_forward(
         assembly_dict, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
@@ -2029,7 +2064,9 @@ def search_common_gouge_density(
         maximum_damping=fixed_damping,
         points_per_wavelength=inputs["points_per_wavelength"],
         normalize_waveform=params['normalize_waveform'],
-        enable_plotting=save_plot,
+        enable_plotting=(
+            save_plot and params.get("plot_waveform_comparisons", True)
+        ),
         plot_output_path=best_output_path,
     )
     print(
@@ -2230,7 +2267,6 @@ def search_joint_impedance_material(
     output_dir = plot_output_path / (
         "elastic_material_search" if elastic_only else "joint_impedance_material_search"
     )
-    output_dir.mkdir(parents=True, exist_ok=True)
     impedance_results = _evaluate_impedance_material_grid(
         candidates=impedance_candidates,
         observed_waveform=observed_waveform,
@@ -2241,11 +2277,15 @@ def search_joint_impedance_material(
         assembly_dict=assembly_dict,
         points_per_wavelength=impedance_ppw,
         stage_name="elastic material search (nu=0)" if elastic_only else "coarse impedance search",
-        plot_output_path=output_dir / "all_forward" if save_plot else None,
+        plot_output_path=(
+            output_dir / "all_forward"
+            if save_plot and params.get("plot_candidate_waveforms", False)
+            else None
+        ),
     )
     impedance_best = min(impedance_results, key=lambda item: item["waveform_shape_misfit"])
 
-    if save_plot:
+    if save_plot and params.get("plot_constitutive_maps", True):
         gamma = _global_objective_options(params)["spectral_gamma"]
         _plot_profiled_material_results(
             impedance_results,
@@ -2281,12 +2321,14 @@ def search_joint_impedance_material(
         maximum_damping=float(impedance_best['gouge_damping']),
         points_per_wavelength=impedance_ppw,
         normalize_waveform=params['normalize_waveform'],
-        enable_plotting=save_plot,
+        enable_plotting=False,
         plot_output_path=output_dir,
         plot_name_prefix="best_elastic_fit_" if elastic_only else "best_impedance_fit_",
         **_global_objective_options(params),
     )
-    best_spectral = _write_global_best_spectra(best_simulation, params, output_dir, save_plot)
+    best_spectral = _write_global_best_spectra(
+        best_simulation, params, None, False,
+    )
     print(
         f"{mode} material minimum (selected only by J_gamma): "
         f"c_g={1.0e4 * impedance_best['gouge_velocity']:.0f} m/s, "
@@ -2387,7 +2429,9 @@ def global_search_homogeneus(
     minimum_SNR            = params['minimum_SNR']
     plot_save_interval     = params['plot_save_interval']
     movie_save_interval    = params['movie_save_interval']
-    l2norm_plot   = params['l2norm_plot']
+    maps = _plot_objective_maps_enabled(params)
+    if "plot_objective_maps" not in params:
+        params = dict(params, plot_objective_maps=maps)
     outdir_path_image      = params['outdir_path_image']
 
     velocity_contrast_enabled = bool(
@@ -2436,15 +2480,21 @@ def global_search_homogeneus(
         observed_time, assembly_dict, params, predict_event_windows
     )
 
-    # Determine if we save plots and/or movies
-    save_plot  = (assembly_dict['idx_wave'] % plot_save_interval == 0) 
-    save_movie = (assembly_dict['idx_wave'] % movie_save_interval == 0) 
+    scheduled = assembly_dict["idx_wave"] % plot_save_interval == 0
+    comparisons = params.get("plot_waveform_comparisons", True)
+    candidate_plots = scheduled and params.get(
+        "plot_candidate_waveforms", False
+    )
+    save_plot = scheduled and (
+        maps or comparisons or candidate_plots
+        or params.get("plot_constitutive_maps", True)
+    )
+    save_movie = (
+        comparisons and assembly_dict["idx_wave"] % movie_save_interval == 0
+    )
 
-    # Construct output paths
-    # if save_plot:
     plot_output_name = outfile_name
     plot_output_path = Path(outdir_path_image / plot_output_name)
-    plot_output_path.mkdir(parents=True, exist_ok=True)
     homogeneous_best_misfit = None
     homogeneous_spectral_result = None
     homogeneous_search = None
@@ -2456,7 +2506,8 @@ def global_search_homogeneus(
         gouge_velocity_list = params["velocity_initial_list"]
         gouge_damping_list = params["damping_initial_list"]
         plot_output_global = plot_output_path / "global_search_homogeneus"
-        plot_output_global.mkdir(parents=True, exist_ok=True)
+        if save_plot:
+            plot_output_global.mkdir(parents=True, exist_ok=True)
         movie_output_path = (
             outdir_path_image / f"{outfile_name}.mp4" if save_movie else None
         )
@@ -2477,7 +2528,7 @@ def global_search_homogeneus(
                 misfit_interval,
                 params,
                 seed,
-                plot_output_global,
+                plot_output_global if candidate_plots else None,
             )
 
         args_list = [
@@ -2499,15 +2550,17 @@ def global_search_homogeneus(
         homogeneous_spectral_distance_list = np.array(
             [res[4] for res in results_sorted]
         )
-        if l2norm_plot:
-            _plot_homogeneous_search_maps(
-                results_sorted,
-                plot_output_global,
-                spectral_gamma=_global_objective_options(params)[
-                    "spectral_gamma"
-                ],
+        if scheduled and maps:
+            from lab_uw.visualization.material_maps import (
+                plot_homogeneous_maps,
             )
 
+            plot_homogeneous_maps(
+                results_sorted, plot_output_global,
+                spectral_gamma=_global_objective_options(params)[
+                    "spectral_gamma"
+                ], levels=params.get("objective_map_levels"),
+            )
         #####################################################
         # RE RUN WITH THE BEST MISFIT PARAMETERS
         ###################################################
@@ -2559,7 +2612,7 @@ def global_search_homogeneus(
             points_per_wavelength=params['points_per_wavelength'],
             store_wavefield=False,
             normalize_waveform=params['normalize_waveform'],
-            enable_plotting=save_plot,
+            enable_plotting=scheduled and comparisons,
             plot_output_path=plot_output_global,
             plot_name_prefix='best_homogeneus_fit_',
             movie_output_path=movie_output_path,
@@ -2568,7 +2621,7 @@ def global_search_homogeneus(
 
         homogeneous_best_misfit = float(simulation.misfit)
         homogeneous_spectral_result = _write_global_best_spectra(
-            simulation, params, plot_output_global, save_plot
+            simulation, params, plot_output_global, scheduled and comparisons
         )
         homogeneous_assembly = deepcopy(assembly_dict)
         homogeneous_search = {
@@ -2682,7 +2735,7 @@ def global_search_homogeneus(
                 elastic_material_result,
                 impedance_material_result,
                 output_path=plot_output_path / "elastic_vs_kelvin_voigt.png",
-                save_plot=save_plot,
+                save_plot=scheduled and comparisons,
             )
     simulation = primary["simulation_handler"]
 
@@ -2781,8 +2834,10 @@ def global_search_run(args):
     maximum_damping  = max(assembly_dict_guessed["gouge_damping_1"],assembly_dict_guessed["gouge_damping_2"])
 
     # Call DDS_UW_simulation with gouge_velocity_tuple
-    all_forward_path = Path(plot_output_global) / "all_forward"
-    all_forward_path.mkdir(parents=True, exist_ok=True)
+    all_forward_path = (
+        Path(plot_output_global) / "all_forward" if plot_output_global
+        else None
+    )
     simulation = run_dds_forward(
         assembly_dict_guessed, observed_waveform, observed_time,
         stf_handler, misfit_interval, params,
@@ -2790,7 +2845,7 @@ def global_search_run(args):
         maximum_damping=maximum_damping,
         points_per_wavelength=params['points_per_wavelength'],
         normalize_waveform=params['normalize_waveform'],
-        enable_plotting=True,
+        enable_plotting=all_forward_path is not None,
         plot_output_path=all_forward_path,
         **_global_objective_options(params),
     )

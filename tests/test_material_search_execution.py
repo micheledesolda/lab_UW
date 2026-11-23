@@ -228,13 +228,18 @@ def test_physical_modes_with_dds_forward_and_restart(
         parameterization=coordinates, density_bounds_g_cm3=[1.8, 3.2],
     )
     if mode.endswith("fixed_density"):
-        params["compare_elastic_material"] = True
+        params.update(
+            compare_elastic_material=True, plot_save_interval=1,
+            plot_constitutive_maps=False, plot_candidate_waveforms=False,
+            plot_objective_maps=False, plot_waveform_comparisons=False,
+            plot_material_profiles=False, plot_local_convergence=False,
+        )
     legacy = Mock(side_effect=AssertionError("Unrequested preliminary grid"))
     monkeypatch.setattr(driver, "global_search_run", legacy)
     base = dict(_assembly(.36), steel_only_time_wave=2.5)
     paired = pd.DataFrame([dict(
-        Index=0, records_na=42, uw_idx=1, time_s=11., rgt_lt_mm=.5,
-        ec_disp_mm=.1,
+        Index=0, records_na=42, uw_idx=1, time_s=11., uw_time_s=11.1,
+        rgt_lt_mm=.5, ec_disp_mm=.1,
         normal_stress_MPa=4., shear_stress_MPa=3.,
     )])
     pair, = paired.itertuples(index=False)
@@ -268,6 +273,33 @@ def test_physical_modes_with_dds_forward_and_restart(
         observed, metadata, "synthetic", stf, params, assembly,
     )
     legacy.assert_not_called()
+    if mode.endswith("fixed_density"):
+        from copy import deepcopy
+
+        assert not list(tmp_path.rglob("*.png"))
+        graphics = dict(
+            params, plot_save_interval=1, plot_candidate_waveforms=False,
+            plot_constitutive_maps=True, plot_waveform_comparisons=False,
+            outdir_path_image=tmp_path / "graphics",
+        )
+        plotted = driver.global_search_homogeneus(
+            observed, metadata, "synthetic", stf, graphics,
+            deepcopy(assembly),
+        )
+        original_scores = winner["impedance_material_result"]["coarse"]
+        for key, values in original_scores.items():
+            np.testing.assert_array_equal(
+                plotted["impedance_material_result"]["coarse"][key], values,
+            )
+        before = winner["simulation_handler"]
+        after = plotted["simulation_handler"]
+        np.testing.assert_array_equal(
+            before.synthetic_waveform, after.synthetic_waveform,
+        )
+        assert before.misfit == after.misfit
+        assert before.trace_scale == after.trace_scale
+        assert list((tmp_path / "graphics").rglob("*.png"))
+        assert not list((tmp_path / "graphics").rglob("all_forward"))
     if params.get("compare_elastic_material"):
         diagnostic = winner["elastic_material_result"]["coarse"]
         assert np.all(diagnostic["gouge_damping_list"] == 0.)
@@ -293,6 +325,8 @@ def test_physical_modes_with_dds_forward_and_restart(
         assert assembly[f"{key}_1"] == result[key_list][best]
     global_row = build_global_result_row(winner, assembly, stf, params)
     assert global_row["local_material_selection"]["coordinates"] == coordinates
+    assert global_row["uw_acquisition_time_s"] == 11.1
+    assert global_row["mechanical_sample_time_s"] == 11.
     seed_density = model.velocity_model_handler.density_array.copy()
     pure = pure_gouge_indices(model.velocity_model_handler.idx_dict)
     fixed = np.setdiff1d(np.arange(len(seed_density)), pure)
@@ -329,6 +363,8 @@ def test_physical_modes_with_dds_forward_and_restart(
         1. if calibrated else pytest.approx(1.4, rel=.25)
     )
     local_row = build_local_result_row(42, assembly, model, result)
+    assert local_row["uw_acquisition_time_s"] == 11.1
+    assert local_row["mechanical_sample_time_s"] == 11.
     saved = local_row["local_continuation_state"]
     assert local_row["local_material_selection"]["mode"] == mode
     rebuild_inputs = dict(
@@ -465,3 +501,143 @@ def test_physical_modes_with_dds_forward_and_restart(
     assert path.read_bytes() == original
     if elastic:
         assert not np.any(continued["damping_profile"])
+
+
+def test_homogeneous_trial_does_not_request_a_disabled_waveform(monkeypatch):
+    from unittest.mock import Mock
+
+    simulate = Mock(return_value=SimpleNamespace(misfit=.4))
+    diagnostics = Mock(return_value={"recorded_vs_simulated_distance": .1})
+    monkeypatch.setattr(driver, "run_dds_forward", simulate)
+    monkeypatch.setattr(driver, "_write_global_best_spectra", diagnostics)
+    params = load_experiment()["params"]
+    from test_effective_surface_modeler import _assembly
+
+    assembly = _assembly(.36)
+    record = np.arange(6.)
+    window = np.arange(1, 5)
+    result = driver.global_search_run(
+        (record, record, None, window, params, assembly, None)
+    )
+    assert simulate.call_args.kwargs["enable_plotting"] is False
+    assert simulate.call_args.kwargs["plot_output_path"] is None
+    assert result[1] == .4 and result[4] == .1
+    diagnostics.assert_called_once()
+
+
+@pytest.mark.parametrize(("stage", "renderer", "seed"), [
+    ("search_constant_time_velocity_contrast", "plot_velocity_contrast_search",
+     {"homogeneous_velocity": .36}),
+    ("search_constant_total_gouge_thickness", "plot_gouge_thickness_search",
+     {"fixed_velocity": .36}),
+    ("search_joint_constant_time_kinematics", "plot_joint_kinematic_search",
+     {"homogeneous_velocity": .36}),
+    ("search_common_gouge_density", "plot_density_search", {}),
+])
+@pytest.mark.parametrize(("preferences", "maps", "candidate"), [
+    ({"l2norm_plot": False}, False, False),
+    ({"l2norm_plot": True, "plot_objective_maps": False}, False, False),
+    ({"l2norm_plot": False, "plot_objective_maps": True}, True, False),
+    ({"l2norm_plot": False, "plot_candidate_waveforms": True}, False, True),
+])
+def test_optional_map_preference_controls_renderer_calls(
+    stage, renderer, seed, preferences, maps, candidate, tmp_path, monkeypatch,
+):
+    from unittest.mock import Mock
+
+    from test_effective_surface_modeler import _assembly
+
+    draw = Mock()
+    forward = Mock(return_value=SimpleNamespace(
+        misfit=.25, grid_handler=SimpleNamespace(dx=.02),
+        velocity_model_handler=SimpleNamespace(
+            idx_dict={"gouge_1": np.arange(2), "gouge_2": np.arange(3)},
+        ),
+    ))
+    monkeypatch.setattr(driver, renderer, draw)
+    monkeypatch.setattr(driver, "run_dds_forward", forward)
+    monkeypatch.setattr(driver, "_write_global_best_spectra", lambda *_: {
+        "recorded_vs_simulated_distance": .1,
+    })
+    params = load_experiment()["params"]
+    params.pop("plot_objective_maps", None)
+    params.update(
+        global_search_workers=1, plot_waveform_comparisons=False,
+        plot_candidate_waveforms=False, density_search_plot_all=True,
+        joint_kinematic_plot_all=True,
+    )
+    params.update(preferences)
+    result = getattr(driver, stage)(
+        observed_waveform=np.ones(5), observed_time=np.arange(5),
+        stf_handler=object(), misfit_interval=np.arange(1, 4), params=params,
+        assembly_dict=dict(_assembly(.36), gouge_thickness_1=.05,
+                           gouge_thickness_2=.05),
+        fixed_damping=.0002, plot_output_path=tmp_path, save_plot=True,
+        **seed,
+    )
+    assert result["best_misfit"] == .25
+    assert draw.call_count == int(maps)
+    assert forward.call_count > 1
+    assert all(
+        call.kwargs["enable_plotting"] == candidate
+        for call in forward.call_args_list[:-1]
+    )
+    assert forward.call_args.kwargs["enable_plotting"] is False
+
+
+def test_duplicate_homogeneous_seed_maps_preserve_forward_results(tmp_path):
+    from test_effective_surface_modeler import _assembly, _STF
+
+    params = load_experiment()["params"]
+    params.update(
+        global_material_mode="kelvin_voigt_fixed_density",
+        local_material_mode="kelvin_voigt_fixed_density",
+        fixed_gouge_density_g_cm3=2.2,
+        global_search_workers=1, velocity_contrast_search_enabled=True,
+        velocity_initial_list=np.array([.32, .32, .36]),
+        damping_initial_list=np.array([.0002, .0002, .0004]),
+        impedance_velocity_values_cm_us=np.array([.32, .36]),
+        impedance_damping_values=np.array([.0002, .0004]),
+        points_per_wavelength=8, impedance_points_per_wavelength=8,
+        minimum_SNR=0., min_velocity2simulate=.18, max_velocity2simulate=.65,
+        frequency_cutoff=2., frequency_min=.5, misfit_duration_us=2.,
+        absorbing=False, embedding_mode="effective_surface",
+        boundary_condition="free", source_injection="body_force",
+        receiver_quantity="velocity", normalize_waveform=True,
+        source_receiver_config={"interpolation_radius_cells": 4},
+        plot_save_interval=1, plot_constitutive_maps=False,
+        plot_waveform_comparisons=False, plot_candidate_waveforms=False,
+    )
+    time = np.arange(0., 8., .025)
+    trace = np.sin(2 * np.pi * time) * np.exp(-((time - 4.) ** 2))
+    stf = _STF()
+    results = []
+    for maps in (False, True):
+        assembly = dict(_assembly(.36), gouge_thickness_1=.05,
+                        gouge_thickness_2=.05, steel_only_time_wave=2.5,
+                        rec_n=42, idx_wave=0)
+        out = tmp_path / str(maps)
+        result = driver.global_search_homogeneus(
+            trace, {"time_ax_waveform": time}, "record", stf,
+            dict(params, plot_objective_maps=maps, outdir_path_image=out),
+            assembly,
+        )
+        assert bool(list(out.rglob("*.png"))) == maps
+        results.append(result)
+
+    off, on = results
+    for key in off["homogeneous_search"]:
+        np.testing.assert_array_equal(
+            off["homogeneous_search"][key], on["homogeneous_search"][key],
+        )
+    assert len(on["homogeneous_search"]["objective"]) == 9
+    for key in ("best_homogeneous_gouge_velocity", "homogeneous_best_misfit",
+                "best_gouge_velocity", "best_gouge_damping"):
+        assert off[key] == on[key]
+    np.testing.assert_array_equal(
+        off["global_objective_list"], on["global_objective_list"],
+    )
+    a, b = off["simulation_handler"], on["simulation_handler"]
+    np.testing.assert_array_equal(a.synthetic_waveform, b.synthetic_waveform)
+    assert a.misfit == b.misfit
+    assert a.trace_scale == b.trace_scale

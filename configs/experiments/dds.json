@@ -286,6 +286,14 @@
     "plot_save_interval": 1,
     "movie_save_interval": 15000,
     "l2norm_plot": true,
+    "plot_objective_maps": true,
+    "plot_candidate_waveforms": false,
+    "plot_waveform_comparisons": true,
+    "plot_material_profiles": true,
+    "plot_local_convergence": true,
+    "plot_local_summary": true,
+    "plot_constitutive_maps": true,
+    "objective_map_levels": [0.35, 0.40, 0.45, 0.50, 0.60, 0.75, 1, 1.25, 1.5, 2, 3, 5, 10, 30, 100],
     "outfolder_name": "test_2026-11_19"
   }
 }

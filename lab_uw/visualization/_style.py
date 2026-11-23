@@ -8,6 +8,14 @@ import cycler
 import matplotlib.pyplot as plt
 
 
+DDS_MODE_LABELS = {
+    "kelvin_voigt_fixed_density": "Kelvin–Voigt, densità fissata",
+    "elastic": "Elastico, damping nullo",
+    "kelvin_voigt_variable_density": "Kelvin–Voigt, densità variabile",
+}
+
+
+
 class PlotStyle:
     """Apply the common settings and manage figure output."""
 

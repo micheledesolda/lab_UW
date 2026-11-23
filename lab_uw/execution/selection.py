@@ -702,6 +702,10 @@ def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
         normal_stress=mech_data.normal_stress_MPa,
         shear_stress=mech_data.shear_stress_MPa,
         acquisition_time=mech_data.time_s, idx_wave=mech_data.uw_idx,
+        uw_acquisition_time_s=(
+            getattr(mech_data, "uw_time_s", None)
+            if getattr(mech_data, "uw_time_measured", True) else None
+        ),
         sample_dimensions=[
             assembly_dict["side1_params"]["z_pzt2grove"], thickness,
             assembly_dict["central_params"]["z"], thickness,
@@ -787,6 +791,8 @@ def build_time_paired_waveform_mech_table(
         tolerance=tol_s,  # optional; can remove if you prefer never skipping
     )
 
+    # Keep track of whether the UW axis came from acquisition metadata.
+    paired["uw_time_measured"] = t_uw_rel_s is not None
     paired["match_error_s"] = np.abs(paired["uw_time_s"] - paired["time_s"])
     return paired
 

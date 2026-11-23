@@ -227,7 +227,10 @@ def _record_fields(rec_n, assembly):
     return {
         "rec_n": rec_n,
         "idx_wave": int(assembly["idx_wave"]),
+        # Continuation and reports use the historical mechanical time.
         "acquisition_time_s": float(assembly["acquisition_time"]),
+        "mechanical_sample_time_s": float(assembly["acquisition_time"]),
+        "uw_acquisition_time_s": assembly.get("uw_acquisition_time_s"),
         "normal_stress_MPa": float(assembly["normal_stress"]),
         "shear_stress_MPa": float(assembly["shear_stress"]),
     }

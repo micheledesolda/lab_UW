@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple, Union
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ._style import PlotStyle
+from ._style import DDS_MODE_LABELS, PlotStyle
 
 
 def _local_inversion_plot_paths(
@@ -37,6 +37,7 @@ def _plot_local_misfit_history(
     output_path,
     *,
     spectral_gamma: float,
+    context="Local inversion",
 ) -> None:
     """Plot evaluated trials and the actually accepted best objective.
     """
@@ -50,11 +51,11 @@ def _plot_local_misfit_history(
     fig, axis = plt.subplots(figsize=(8, 5), constrained_layout=True)
     axis.plot(iterations, trials, color="0.65",
               linewidth=1, label="Trial objective")
-    axis.step(iterations, best, where="post", linewidth=2,
+    axis.step(iterations, best, where="post", linewidth=2, color=SIMULATED,
               label="Best accepted objective")
     for mask, color, marker, label in (
-        (evaluated & accepted, "tab:green", "o", "Accepted trial"),
-        (evaluated & ~accepted, "tab:red", "x", "Rejected trial"),
+        (evaluated & accepted, SIMULATED, "o", "Accepted trial"),
+        (evaluated & ~accepted, "#596982", "x", "Rejected trial"),
     ):
         if np.any(mask):
             axis.scatter(iterations[mask], trials[mask],
@@ -64,10 +65,10 @@ def _plot_local_misfit_history(
     axis.set_xlabel("Iteration")
     axis.set_ylabel(r"Complete misfit $J_\gamma$")
     axis.set_title(
-        f"Local inversion: gamma={spectral_gamma:g}, "
+        f"{context} · gamma={spectral_gamma:g}, "
         f"J: {best[0]:.5g} -> {best[-1]:.5g}"
     )
-    axis.grid(alpha=0.25)
+    style_dds_axes(axis)
     axis.legend()
     if iterations.size == 1:
         axis.set_xlim(-0.5, 0.5)
@@ -122,6 +123,231 @@ def _forward_plot_output_path(
     return plot_output_path
 
 
+OBSERVED = "#2d58a2"
+SIMULATED = "#dc755e"
+INK = "#203a7a"
+WINDOW = "#fae8a7"
+
+
+def style_dds_axes(axis):
+    axis.set_facecolor("#fbfcfe")
+    axis.grid(alpha=.2, color="#8192a9")
+    axis.title.set_color(INK)
+
+
+def _draw_trace_axes(
+    axis, time, observed, synthetic, interval, *, legend=True,
+):
+    from lab_uw.processing.windows import contiguous_segments
+
+    for i, segment in enumerate(contiguous_segments(interval)):
+        first, last = segment[0], segment[-1]
+        lower = (time[first - 1] + time[first]) / 2 if first else time[0]
+        upper = (time[last] + time[last + 1]) / 2 if (
+            last + 1 < len(time)
+        ) else time[-1]
+        axis.axvspan(
+            lower, upper, color=WINDOW, alpha=.8,
+            label="Finestra di misfit" if i == 0 else None,
+        )
+    axis.plot(time, observed, color=OBSERVED, label="Osservato", lw=1.4)
+    axis.plot(time, synthetic, color=SIMULATED, label="Simulato", lw=1.4)
+    axis.set(xlabel="Tempo [µs]", ylabel="Ampiezza [u.a.]")
+    if legend:
+        axis.legend(fontsize=8, loc="best")
+    style_dds_axes(axis)
+
+
+def dds_result_state(row):
+    if row.get("diagnostic_profiles_only"):
+        raise ValueError("Risultato diagnostico dentini, stato DDS assente.")
+    try:
+        state = row.get("global_continuation_state") or row[
+            "local_continuation_state"
+        ]
+        if not state or not state["restart_runtime"]["simulation"]:
+            raise KeyError("restart_runtime")
+    except KeyError as error:
+        raise ValueError("Checkpoint DDS incompleto.") from error
+    return state
+
+
+def saved_result_title(row):
+    global_row = "global_best_misfit" in row
+    state_key = (
+        "global_continuation_state" if global_row
+        else "local_continuation_state"
+    )
+    state = row.get(state_key) or {}
+    assembly = state.get("assembly_dict", {})
+    attrs = state.get("simulation_attributes", {})
+    if global_row:
+        mode = row.get("selected_material_model")
+    else:
+        mode = row.get("local_material_selection", {}).get("mode")
+        if mode is None:
+            policy = attrs.get("optimization_policy") or {}
+            mode = policy.get("material_mode")
+    phase = "Globale" if global_row else "Locale"
+    if row.get("forward_evaluated") is False:
+        phase += " · modello riusato"
+    polarization = str(assembly.get("wave_type", "?")).lstrip("_").upper()
+    return (
+        f"{phase} {polarization} · record {row['rec_n']}\n"
+        f"{DDS_MODE_LABELS.get(mode, mode or 'modalità non registrata')}"
+    )
+
+
+def verify_saved_pair(rows, *, time_tolerance_s):
+    """Validate an explicit pair by phase, polarization and time."""
+    if len(rows) != 2:
+        raise ValueError("Specificare esattamente due risultati P/S.")
+    waves = {
+        str(dds_result_state(r)["assembly_dict"].get("wave_type", "")).lower()
+        for r in rows
+    }
+    if waves != {"_p", "_s"} or (
+        ("global_best_misfit" in rows[0]) != ("global_best_misfit" in rows[1])
+    ):
+        raise ValueError("La coppia richiede P e S nella stessa fase.")
+    times = [r.get("uw_acquisition_time_s") for r in rows]
+    if any(time is None or not np.isfinite(time) for time in times):
+        raise ValueError(
+            "Abbinamento P/S non verificabile: manca il tempo UW in secondi."
+        )
+    if (
+        not np.isfinite(time_tolerance_s)
+        or time_tolerance_s < 0 or abs(times[0] - times[1]) > time_tolerance_s
+    ):
+        raise ValueError("Tempi di acquisizione P/S incompatibili.")
+
+
+def _draw_dds_comparison(axes, row, state):
+    from lab_uw.processing.spectra import compare_spectral_shapes
+    from lab_uw.processing.windows import sample_interval_mask
+
+    if row.get("forward_evaluated") is False:
+        raise ValueError("Nessuna traccia valutata sul record riusato.")
+    runtime = state["restart_runtime"]["simulation"]
+    attrs = state["simulation_attributes"]
+    time = np.asarray(runtime["observed_time"])
+    observed = np.asarray(runtime["observed_waveform"])
+    synthetic = np.asarray(attrs["synthetic_waveform"])
+    if (
+        time.ndim != 1 or time.shape != observed.shape
+        or time.shape != synthetic.shape
+    ):
+        raise ValueError("Asse e tracce salvate incompatibili.")
+    mask = sample_interval_mask(runtime["misfit_interval"], len(time))
+    _draw_trace_axes(
+        axes[0], time, observed, synthetic, np.flatnonzero(mask), legend=False,
+    )
+    gamma = attrs.get("spectral_gamma", row.get("global_spectral_gamma"))
+    score = row.get("global_best_misfit", row.get("misfit"))
+    title = saved_result_title(row)
+    uw_time = row.get("uw_acquisition_time_s")
+    if uw_time is not None and np.isfinite(uw_time):
+        title += f" · t UW {uw_time:g} s"
+    if score is not None and gamma is not None:
+        title += rf" · $J_\gamma$={score:.4g}, $\gamma$={gamma:g}"
+    axes[0].set_title(title, color=INK, fontsize=10)
+
+    local = "global_best_misfit" not in row
+    prefix = "local_" if local else ""
+    minimum = row.get(f"{prefix}spectral_frequency_min_mhz")
+    maximum = row.get(f"{prefix}spectral_frequency_max_mhz")
+    distance = row.get(f"{prefix}spectral_shape_distance")
+    if minimum is None:
+        minimum = 0.
+    if maximum is None:
+        nyquist = .5 / np.median(np.diff(time))
+        maximum = min(nyquist, runtime.get("frequency_cutoff") or nyquist)
+    axis = axes[1]
+    try:
+        spectra = compare_spectral_shapes(
+            time[mask], observed[mask], time[mask], synthetic[mask],
+            frequency_min_mhz=minimum, frequency_max_mhz=maximum,
+        )
+    except ValueError as error:
+        axis.text(.5, .5, f"Spettro indisponibile\n{error}", ha="center",
+                  va="center", transform=axis.transAxes, wrap=True)
+        axis.set_axis_off()
+        return
+    for amplitude, color, label in (
+        (spectra.first_amplitude, OBSERVED, "Osservato"),
+        (spectra.second_amplitude, SIMULATED, "Simulato"),
+    ):
+        peak = float(np.max(amplitude))
+        axis.plot(
+            spectra.frequency_mhz, amplitude / peak if peak else amplitude,
+            color=color, label=label, lw=1.4,
+        )
+    title = "Spettri nella finestra di misfit"
+    if distance is not None:
+        title += rf" · $D_f$={distance:.4g}"
+    axis.set(title=title, xlabel="Frequenza [MHz]",
+             ylabel="Ampiezza normalizzata al picco")
+    style_dds_axes(axis)
+
+
+def plot_dds_comparisons(rows, output, *, time_tolerance_s=0.):
+    """Render one record or an explicit P/S pair from saved traces."""
+    if len(rows) != 1:
+        verify_saved_pair(rows, time_tolerance_s=time_tolerance_s)
+    states = [dds_result_state(row) for row in rows]
+    fig, axes = plt.subplots(
+        len(rows), 2, squeeze=False, figsize=(11, 3.5 * len(rows) + .45),
+        width_ratios=(1.15, 1), layout="constrained",
+    )
+    try:
+        for panel, row, state in zip(axes, rows, states):
+            try:
+                _draw_dds_comparison(panel, row, state)
+            except (KeyError, TypeError) as error:
+                raise ValueError(
+                    "Tracce o finestra salvate mancanti."
+                ) from error
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        order = sorted(range(len(labels)), key=lambda i: (
+            labels[i] == "Finestra di misfit"
+        ))
+        fig.legend([handles[i] for i in order], [labels[i] for i in order],
+                   loc="outside upper center", ncols=3, frameon=False)
+        fig.supxlabel("Spettri: media rimossa, Tukey 10%, padding FFT "
+                      "4 × prossima potenza di 2 (minimo 256).\n"
+                      "Df: distanza L²/√2 fra spettri di ampiezza "
+                      "a norma L² unitaria.",
+                      fontsize=8, color=INK)
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output, dpi=180)
+    finally:
+        plt.close(fig)
+
+
+def plot_dds_record(row, output_directory, *, comparisons=True, profiles=True,
+                    convergence=True):
+    """Render products and report whether convergence was drawn."""
+    from lab_uw.visualization.profiles import plot_dds_profiles
+
+    out = Path(output_directory)
+    if comparisons:
+        plot_dds_comparisons([row], out / "waveforms_and_spectra.png")
+    if profiles:
+        plot_dds_profiles([row], out / "profiles.png")
+    if convergence and "global_best_misfit" not in row:
+        state = dds_result_state(row)
+        history = row.get("local_iteration_history", [])
+        gamma = state["simulation_attributes"].get("spectral_gamma")
+        if history and gamma is not None:
+            _plot_local_misfit_history(
+                history, out / "convergence.png", spectral_gamma=gamma,
+                context=saved_result_title(row),
+            )
+            return True
+    return False
+
+
 class InversionPlotter(PlotStyle):
     """Render waveform fits, STF updates and search diagnostics."""
 
@@ -146,132 +372,14 @@ class InversionPlotter(PlotStyle):
                 "t, sp_simulated, and sp_recorded must have the same length."
             )
 
-        # bump up title/fonts for emphasis
-        # PLOT_MISFIT_MASK_COMPAT_V1
-        # The optimizer may supply sample indices or a boolean mask.
-        # Convert for plotting and preserve the objective interval.
-        misfit_interval = np.asarray(misfit_interval)
-        if misfit_interval.ndim != 1:
-            raise ValueError(
-                "misfit_interval must be a 1D mask or index array."
-            )
-        if misfit_interval.dtype.kind == 'b':
-            if misfit_interval.size != t.size:
-                raise ValueError(
-                    "A boolean misfit mask must match the time axis."
-                )
-            misfit_interval = np.flatnonzero(misfit_interval)
-        elif misfit_interval.size:
-            if misfit_interval.dtype.kind not in 'iu':
-                raise ValueError("Misfit sample indices must be integers.")
-            if np.any(misfit_interval < 0) or np.any(
-                misfit_interval >= t.size
-            ):
-                raise ValueError(
-                    "Misfit sample indices are outside the time axis."
-                )
+        from lab_uw.processing.windows import sample_interval_mask
 
-        title_fs = int(1.2 * self.settings['fontsize_title'])
-        label_fs = int(1.1 * self.settings['fontsize_labels'])
-
-        fig, ax = plt.subplots(figsize=self.settings['figure_size'])
-
-        # colors for shading
-        light = self.get_color('misfit_light')
-        dark = self.get_color('misfit_dark')
-
-        # --- alternating misfit shading ---
-        if misfit_interval.size:
-            idx = np.sort(np.unique(misfit_interval))
-            gaps = np.where(np.diff(idx) > 1)[0]
-            blocks = np.split(idx, gaps + 1)
-
-            # region before first block
-            ax.axvspan(t[0], t[blocks[0][0]], color=light, alpha=0.3, zorder=1)
-
-            # shade each misfit block (dark) and gap (light)
-            for i, blk in enumerate(blocks):
-                ax.axvspan(
-                    t[blk[0]], t[blk[-1]], color=dark, alpha=0.5, zorder=2
-                )
-                if i + 1 < len(blocks):
-                    nxt = blocks[i + 1]
-                    ax.axvspan(
-                        t[blk[-1]], t[nxt[0]], color=light, alpha=0.3, zorder=1
-                    )
-
-            # region after last block
-            ax.axvspan(
-                t[blocks[-1][-1]], t[-1], color=light, alpha=0.3, zorder=1
-            )
-
-            # label the first misfit block
-            y0 = np.min(sp_recorded)
-            ax.text(
-                t[blocks[0][0]],
-                y0,
-                'Misfit Evaluation Interval',
-                ha='left',
-                fontsize=label_fs,
-                color=self.get_color('shadow'),
-                zorder=3,
-            )
-        else:
-            print("Misfit interval is empty; cannot shade region.")
-
-        # --- plot the data, simulation on top ---
-        ax.plot(
-            t,
-            sp_recorded,
-            label="Recorded Waveform",
-            color=self.get_color('observed'),
-            linewidth=self.settings['line_width'],
-            zorder=2,
-        )
-        ax.plot(
-            t,
-            sp_simulated,
-            label="Simulated Waveform",
-            color=self.get_color('synthetic'),
-            linewidth=2 * self.settings['line_width'],
-            alpha=0.8,
-            zorder=4,
-        )
-
-        # --- formatting ---
-        ax.set_title(
-            "Ultrasonic Wave Simulation",
-            fontsize=title_fs,
-            color=self.get_color('primary'),
-        )
-        ax.set_xlabel(
-            "Time [$\\mu s$]",
-            fontsize=label_fs,
-            color=self.get_color('primary'),
-        )
-        ax.set_ylabel(
-            "Amplitude [a.u.]",
-            fontsize=label_fs,
-            color=self.get_color('primary'),
-        )
-        ax.tick_params(
-            axis='both',
-            which='major',
-            labelsize=self.settings['fontsize_ticks'],
-            colors=self.get_color('shadow'),
-        )
-        ax.grid(alpha=0.2, color=self.get_color('shadow'))
-
-        ax.set_xlim(left=t[100], right=t[-1])
-
-        ax.legend(
-            fontsize=self.settings['fontsize_ticks'],
-            facecolor=self.get_color('background'),
-            edgecolor=self.get_color('shadow'),
-            framealpha=0.8,
-        )
-
-        fig.tight_layout()
+        mask = sample_interval_mask(misfit_interval, len(t))
+        fig, axis = plt.subplots(figsize=self.settings['figure_size'],
+                                 layout="constrained")
+        _draw_trace_axes(axis, t, sp_recorded, sp_simulated,
+                         np.flatnonzero(mask))
+        axis.set_title("Confronto d’onda", color=INK)
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
     def plot_original_vs_updated_stf(
@@ -637,3 +745,38 @@ def density_plot(sim, output_path):
     ax.grid(alpha=0.2)
     fig.savefig(str(output_path), dpi=180)
     plt.close(fig)
+
+
+def plot_live_local_result(simulation, assembly, spectral, output, **products):
+    """Borrow live arrays for the saved-result renderer."""
+    from lab_uw.inversion.parameters import material_selection
+
+    model = simulation.velocity_model_handler
+    row = {
+        "rec_n": assembly["rec_n"],
+        "uw_acquisition_time_s": assembly.get("uw_acquisition_time_s"),
+        "misfit": simulation.misfit,
+        "local_material_selection": material_selection(
+            getattr(simulation, "optimization_policy", None) or {}
+        ) or {},
+        "local_iteration_history": simulation.local_inversion_history,
+        "local_continuation_state": {
+            "assembly_dict": assembly,
+            "grid_spatial_axis": simulation.grid_handler.spatial_axis,
+            "idx_dict": model.idx_dict,
+            "velocity_array": model.velocity_array,
+            "damping_array": model.damping_array,
+            "density_array": model.density_array,
+            "simulation_attributes": vars(simulation),
+            "restart_runtime": {"simulation": vars(simulation)},
+        },
+    }
+    if spectral is not None:
+        row.update(
+            local_spectral_frequency_min_mhz=spectral["frequency_min_mhz"],
+            local_spectral_frequency_max_mhz=spectral["frequency_max_mhz"],
+            local_spectral_shape_distance=(
+                spectral["recorded_vs_simulated_distance"]
+            ),
+        )
+    plot_dds_record(row, output, **products)

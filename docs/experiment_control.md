@@ -361,3 +361,68 @@ storico per le immagini del seed omogeneo.
 
 Le mappe delle ricerche salvate sono accessibili con
 `poetry run python -m lab_uw.visualization.material_maps --help`.
+
+### Figure DDS e rigenerazione
+
+Nel gruppo `output`, `plot_objective_maps` attiva le mappe campionate e
+`plot_candidate_waveforms` controlla separatamente le figure per
+candidato. `plot_constitutive_maps` controlla i prodotti costitutivi
+esistenti, inclusi i prodotti diagnostici spettrali. Le minimizzazioni
+costitutive sono prodotti distinti dalle sezioni campionate.
+`plot_waveform_comparisons`, `plot_material_profiles`,
+`plot_local_convergence` e `plot_local_summary` selezionano i rispettivi
+prodotti. La cadenza per record resta `plot_save_interval`; le diagnostiche
+di ispezione, gate e calibrazione mantengono i propri interruttori.
+`l2norm_plot` fornisce il valore storico quando manca
+`plot_objective_maps`, anche nelle fasi di contrasto, spessore
+(inclusa quella successiva alla ricerca dei materiali), cinematica congiunta
+e densità comune. I flag di fase `*_plot_all` restringono
+ulteriormente le figure dei candidati opzionali.
+
+`objective_map_levels` contiene soglie finite e strettamente crescenti.
+La scala condivisa usa intervalli discreti, celle ai punti medi fra
+campioni, triangoli per valori sotto la prima soglia o a partire
+dall’ultima, grigio per campioni mancanti, croci per campioni falliti e
+stelle per minimi campionati. Il vincitore complessivo della griglia 3D
+è cerchiato nella relativa sezione. Nessuna interpolazione delle mappe.
+A coordinate ripetute, esiti equivalenti occupano una sola cella. Un
+rombo indica punteggi finiti diversi o una combinazione di esiti validi
+e falliti. La cella mostra il minimo valido. La figura distingue il numero
+di valutazioni da quello delle coordinate uniche. Candidati, ordine,
+punteggi e selezione della ricerca restano invariati.
+
+Da un pickle DDS salvato si possono rigenerare figure senza driver o
+solver, ad esempio:
+
+```sh
+poetry run python -m lab_uw.visualization.material_maps results.pkl \
+  --record 42 --phase both --output figures
+```
+
+Per i pannelli P/S, aggiungere `--paired-input results_s.pkl
+--paired-record 91`. La coppia richiede polarizzazioni opposte, stessa
+fase e tempi UW effettivi compatibili con `--pair-time-tolerance-s`
+(default zero). Le righe salvano `uw_acquisition_time_s` sulla scala
+temporale sincronizzata, in secondi, e `mechanical_sample_time_s` per il
+campione meccanico associato. Il campo storico `acquisition_time_s`
+mantiene il significato meccanico per report e ripartenze. Se manca il
+tempo UW effettivo, anche nei risultati precedenti a questa modifica,
+la coppia è dichiarata non verificabile (codice d’uscita 2). Per le
+mappe appaiate devono coincidere anche modalità e gamma. `--products` limita i prodotti e
+`--levels` permette di scegliere i livelli del ridisegno senza modificare
+il contratto scientifico. Gli ingressi CSV/NPZ della CLI continuano a
+generare i prodotti costitutivi. I pickle vanno aperti da fonti fidate.
+Se si richiede `convergence` in fase locale e la cronologia è assente o
+vuota, la CLI segnala il prodotto indisponibile, salva gli altri grafici
+richiesti disponibili e termina con codice 0, come per gli altri prodotti
+indisponibili.
+
+Il confronto temporale usa le ampiezze effettive salvate. Gli spettri
+usano la stessa finestra per osservato e simulato, con rimozione della
+media, taper Tukey 10% e padding di quattro volte la prossima potenza
+di 2, minimo 256 campioni, secondo la diagnostica esistente.
+La normalizzazione al picco è grafica. La figura usa la banda diagnostica
+salvata se disponibile e indica (D_f) solo quando è salvato. Il valore
+di (J_\gamma) viene dal risultato. Finestre, assi, geometrie e
+contrazioni provengono dal checkpoint. Risultati incompleti, riusati o
+diagnostici dei dentini riportano i prodotti indisponibili.

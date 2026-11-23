@@ -198,13 +198,33 @@ def test_global_row_elastic_fields(global_winner, material):
     assert pickle.dumps(row) == frozen
 
 
+@pytest.mark.parametrize(("preferences", "draw_map"), [
+    ({"l2norm_plot": False}, False),
+    ({"l2norm_plot": True, "plot_objective_maps": False}, False),
+    ({"l2norm_plot": False, "plot_objective_maps": True}, True),
+    ({"l2norm_plot": False, "plot_candidate_waveforms": True}, False),
+])
 def test_elastic_global_row_published_before_local(
-    global_winner, tmp_path, monkeypatch,
+    global_winner, tmp_path, monkeypatch, preferences, draw_map,
 ):
     import local_optimization_FWI_velocity_1D as driver
     from lab_uw.configuration.experiment import load_experiment
+    from lab_uw.visualization import material_maps
 
     result, assembly, stf = global_winner
+    result.update(
+        global_material_search={"mode": "elastic"},
+        best_gouge_density_g_cm3=2.4,
+    )
+    drawings = []
+
+    def draw(row, path, **options):
+        assert path.name == "global_objective.png"
+        saved, = load_pickle_stream(tmp_path / "synthetic.pkl")
+        assert row["rec_n"] == saved["rec_n"]
+        drawings.append(path)
+
+    monkeypatch.setattr(material_maps, "plot_saved_objective", draw)
     paired = pd.DataFrame([dict(
         Index=0, records_na=42, uw_idx=0, time_s=11., rgt_lt_mm=.5,
         ec_disp_mm=.1, normal_stress_MPa=4., shear_stress_MPa=3.,
@@ -213,7 +233,13 @@ def test_elastic_global_row_published_before_local(
         waveform_data=stf.waveform_data[None, :], metadata=stf.metadata,
     )
     params = load_experiment()["params"]
-    params.update(outdir_path_l2norm=tmp_path, run_local_inversion=True)
+    params.pop("plot_objective_maps", None)
+    params.update(
+        outdir_path_l2norm=tmp_path, outdir_path_image=tmp_path,
+        run_local_inversion=True, plot_waveform_comparisons=False,
+        plot_material_profiles=False,
+    )
+    params.update(preferences)
     for key in (
         "adaptive_inversion", "adaptive_noise_preselection", "local_restart",
         "mechanical_selection", "mechanical_selection_inspection",
@@ -234,6 +260,7 @@ def test_elastic_global_row_published_before_local(
         row, = load_pickle_stream(tmp_path / "synthetic.pkl")
         assert kwargs["simulation"] is result["simulation_handler"]
         assert row["selected_material_model"] == "elastic"
+        assert len(drawings) == int(draw_map)
         coarse = result["elastic_material_result"]["coarse"]
         for target, source in _ELASTIC_ARRAY_FIELDS.items():
             np.testing.assert_array_equal(row[target], coarse[source])
