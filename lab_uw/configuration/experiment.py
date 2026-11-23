@@ -337,8 +337,6 @@ def _validate_runtime(params, wave_type):
         strategy = params.get("local_update_strategy", "material_search")
         if strategy != "material_search":
             raise ValueError("DDS local mode requires material_search")
-    adaptive = params["adaptive_inversion"]
-    preselection = params.get("adaptive_noise_preselection", {})
     scan = params.get("source_gain_scan", {})
     if scan.get("enabled") and (
         params["source_receiver_config"]["source_amplitude"] != 1
@@ -347,14 +345,30 @@ def _validate_runtime(params, wave_type):
     ):
         raise ValueError(
             "Source gain scan requires unit gain and the FD backend")
-    if (
-        preselection.get("enabled")
-        and not preselection.get("export_only", True)
-        and not scan.get("enabled")
-        and adaptive["mode"] != "independent"
+    validate_preselection_entry(params)
+
+
+def validate_preselection_entry(params):
+    preselection = params.get("adaptive_noise_preselection", {})
+    adaptive = params.get("adaptive_inversion", {})
+    path = preselection.get("input_npz")
+    if path and (
+        not preselection.get("enabled")
+        or preselection.get("export_only", True)
+        or not adaptive.get("enabled")
+        or adaptive.get("mode") != "sequential"
+        or not params.get("run_local_inversion", True)
+        or any(params.get(key, {}).get("enabled") for key in (
+            "local_restart", "source_gain_scan",
+            "mechanical_selection_inspection",
+        ))
+        or params.get("diagnostic_plot_only")
     ):
         raise ValueError(
-            "Continuing from preselection requires independent mode")
+            "Preselection input_npz requires enabled sequential continuation."
+        )
+    if preselection.get("enabled") and not adaptive.get("enabled"):
+        raise ValueError("Preselection requires adaptive inversion settings.")
 
 
 def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:

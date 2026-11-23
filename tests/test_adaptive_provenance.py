@@ -4,6 +4,7 @@ import io
 import json
 import pickle
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -51,7 +52,8 @@ def acquisition():
 
 @pytest.fixture
 def prepare(acquisition, tmp_path, monkeypatch):
-    def run(mode="independent", *, controls=None, thickness=0.2, **changes):
+    def run(mode="independent", *, controls=None, thickness=0.2,
+            input_file=None, **changes):
         params = load_experiment()["params"]
         options = params["adaptive_inversion"]
         options.update(
@@ -72,7 +74,8 @@ def prepare(acquisition, tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(selection, "update_array_digest", spy)
             product = select_and_export(
-                **inputs, params=params, infile_path=tmp_path / "uw.tsv",
+                **inputs, params=params,
+                infile_path=input_file or tmp_path / "uw.tsv",
                 assembly_dict=dict(
                     wave_type="_p", steel_only_time_wave=4.0,
                 ),
@@ -83,11 +86,12 @@ def prepare(acquisition, tmp_path, monkeypatch):
                     side_effect=AssertionError("Explicit window supplied")
                 ),
             )
+        matched = inputs["paired"].loc[inputs["paired"]["Index"].notna()]
         expected = [
             inputs["waveform_metadata"]["time_ax_waveform"],
             inputs["stf_handler"].waveform_data,
             inputs["stf_handler"].metadata["time_ax_waveform"],
-            *inputs["observed_waveform_data"],
+            *(inputs["observed_waveform_data"][idx] for idx in matched.uw_idx),
         ]
         assert spy.call_count == len(expected)
         for call, array in zip(spy.call_args_list, expected, strict=True):
@@ -192,9 +196,12 @@ def test_resume_checks_completed_preselection(
     active, current = prepare(mode, **changes)
     np.testing.assert_array_equal(current["waveforms"], first["waveforms"])
     pd.testing.assert_frame_equal(current["paired"], first["paired"])
-    assert active["_adaptive_preselection"]["entries"] == (
-        params["_adaptive_preselection"]["entries"]
+    first_entries = selection.preselection_entries(
+        params["_adaptive_preselection"]
     )
+    assert selection.preselection_entries(
+        active["_adaptive_preselection"]
+    ) == first_entries
 
     rescan = Mock(side_effect=AssertionError("Rehashed prepared traces"))
     monkeypatch.setattr(selection, "update_array_digest", rescan)
@@ -389,3 +396,83 @@ def test_preselection_uses_local_window_at_first_snr_anchor(
             assert metadata["signal_window_us"] == [
                 expected_time[0], expected_time[-1],
             ]
+
+
+@pytest.mark.parametrize("change", [
+    "none", "diagnostics", "selection", "reference", "window",
+])
+def test_independent_resume_with_r036_identity(
+    change, prepare, acquisition, tmp_path, monkeypatch,
+):
+    fixture = (
+        Path(__file__).resolve().parent
+        / "fixtures/r036_preselection_identity.json"
+    )
+    reference = json.loads(fixture.read_text())["adaptive_resume_identity"]
+    acquisition["paired"]["optional_mechanical_measurement"] = np.nan
+    # Relative input name matches the deterministic R036 fixture.
+    monkeypatch.chdir(tmp_path)
+    params, export = prepare(input_file=Path("uw.tsv"))
+    rows = list(export["paired"].itertuples(index=False))
+    path = tmp_path / "r036.pkl"
+    _save_completed_run(path, independent, params, rows, acquisition)
+    with path.open("rb") as stream:
+        row = pickle.load(stream)
+        suffix = stream.read()
+    row["adaptive_resume_identity"] = reference
+    path.write_bytes(pickle.dumps(row) + suffix)
+    frozen = path.read_bytes()
+
+    plan = params["_adaptive_preselection"]
+    last = selection.preselection_entries(plan)[-1]
+    if change == "diagnostics":
+        plan["signal_window_origin"] = "Updated description"
+        plan["snr_by_uw_idx"]["0"] = 99
+        last["decision"]["presentation_label"] = "Additional annotation"
+    elif change == "selection":
+        last["selected"] = False
+    elif change == "reference":
+        last["reference_position"] += 1
+    elif change == "window":
+        plan["signal_mask"] = np.roll(plan["signal_mask"], 1)
+
+    runner = Mock(side_effect=AssertionError("New independent work started"))
+    resume = dict(
+        run_workers=runner, results_pkl=path, paired_rows=rows, params=params,
+        waveform_metadata=acquisition["waveform_metadata"],
+        stf_handler=acquisition["stf_handler"], outfile_name="uw",
+        assembly_dict={},
+        observed_waveform_data=acquisition["observed_waveform_data"],
+    )
+    if change in {"none", "diagnostics"}:
+        independent.resume_file(**resume)
+    else:
+        with pytest.raises(ValueError, match="data or active settings differ"):
+            independent.resume_file(**resume)
+    assert path.read_bytes() == frozen
+    runner.assert_not_called()
+
+
+def test_preselection_provenance_scope(prepare, acquisition):
+    table = acquisition["paired"].copy()
+    table.loc[1, "Index"] = np.nan
+    params, first = prepare(paired=table)
+    assert first["paired"]["uw_idx"].tolist() == [0, 3]
+    digest = params["_adaptive_preselection"]["inputs_digest"]
+
+    traces = acquisition["observed_waveform_data"].copy()
+    traces[1, 5] += .1
+    unmatched, same = prepare(paired=table, observed_waveform_data=traces)
+    assert unmatched["_adaptive_preselection"]["inputs_digest"] == digest
+    assert same["path"] == first["path"]
+
+    traces[2, 5] += .01
+    discarded, changed = prepare(paired=table, observed_waveform_data=traces)
+    assert changed["paired"]["uw_idx"].tolist() == [0, 3]
+    assert discarded["_adaptive_preselection"]["inputs_digest"] != digest
+
+    table.loc[1, "shear_stress_MPa"] += .1
+    changed_metadata, _ = prepare(paired=table)
+    assert (
+        changed_metadata["_adaptive_preselection"]["inputs_digest"] != digest
+    )

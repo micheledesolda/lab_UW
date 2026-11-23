@@ -426,3 +426,60 @@ salvata se disponibile e indica (D_f) solo quando è salvato. Il valore
 di (J_\gamma) viene dal risultato. Finestre, assi, geometrie e
 contrazioni provengono dal checkpoint. Risultati incompleti, riusati o
 diagnostici dei dentini riportano i prodotti indisponibili.
+
+### Preselezione adattiva e sequenziale (R037)
+
+`diagnostics.adaptive_noise_preselection.enabled` attiva il piano iniziale
+sulle tracce già preparate. Con `export_only: true` il comando termina
+dopo l’esportazione. Con `export_only: false` e
+`adaptive_inversion.mode: "sequential"` prosegue con la ricerca globale
+e il runner sequenziale. La matrice completa resta in memoria con gli
+indici UW originari; il runner riceve la tabella selezionata in ordine.
+Il percorso indipendente in memoria conserva il contratto esistente.
+
+`all_gate_decisions.csv` registra le associazioni, gli esiti SNR, il
+riferimento effettivo, le metriche del confronto tra dati e le soglie
+applicate, il motivo della decisione e le finestre congelate. La riga
+globale salva il piano e la sua provenienza. Il gate sequenziale conserva
+la propria attivazione e usa il riferimento locale aggiornato. Le sue
+decisioni e finestre sono registrate a parte. I confronti iniziali non
+producono un obiettivo di inversione.
+
+`adaptive_noise_preselection.plot_comparisons` controlla le immagini del
+piano. `wave_difference_diagnostic.plot_comparisons` controlla quelle
+del confronto distinto fra acquisizioni consecutive. Entrambe le opzioni
+lasciano invariati calcolo e riepiloghi numerici. I flag sequenziali
+`plot_gate_updates` e `plot_gate_reused_records` controllano anche la
+visualizzazione dei confronti in attesa di conferma secondo il loro esito.
+
+Per proseguire in un secondo processo, impostare
+`adaptive_noise_preselection.input_npz` sul file
+`P_adaptive_selected.npz` o `S_adaptive_selected.npz` prodotto dal
+workflow. Il percorso è relativo al control file. Sono necessari
+`enabled: true`, `export_only: false` e il sequenziale attivo. Il DDS usa
+i campioni, gli assi (µs), i tempi UW e meccanici (s), la sorgente,
+la geometria e la selezione dell’archivio. Conserva `uw_idx` e usa una
+posizione separata per accedere alla matrice compatta. Il nome dello
+stream deriva dal nome dell’ingresso originale registrato nell’NPZ.
+Per riprendere uno stream, usare la stessa directory di risultati.
+
+L’NPZ schema 2 verifica un SHA-256 di array e metadati, inclusi le
+associazioni, le finestre, la sorgente e il digest di provenienza.
+Quest’ultimo copre i campioni dei record abbinati considerati dalla
+preselezione, inclusi gli scarti del gate, e i metadati delle associazioni
+senza match. I campioni delle tracce senza match sono fuori dal perimetro
+del pianificatore e del digest. Viene verificato il payload disponibile,
+senza ricalcolare la provenienza sui soli record selezionati.
+
+Export e caricamento richiedono campioni finiti nelle finestre del piano.
+I campioni esterni alle finestre rimangono intatti. Il runner applica i
+controlli delle proprie finestre ai campioni che usa effettivamente.
+Le annotazioni diagnostiche restano fuori dall’impronta scientifica
+della ripresa, che conserva la compatibilità con i checkpoint indipendenti
+R036 equivalenti.
+
+I vecchi export schema 1 richiedono una nuova preparazione. Le
+impostazioni scientifiche effettive devono coincidere. Restano
+modificabili i budget e le preferenze grafiche previsti dal runner.
+L’ingresso NPZ non usa restart manuale, scansione del guadagno,
+ispezione della selezione o runner indipendente.

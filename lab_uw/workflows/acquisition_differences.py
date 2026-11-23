@@ -19,6 +19,7 @@ from lab_uw.processing.windows import (
     noise_window,
     taper_weights,
 )
+from lab_uw.execution.selection import trace_index
 from lab_uw.visualization.data import plot_acquisition_differences
 
 
@@ -68,7 +69,7 @@ def compare_selected(
     if not rows:
         print("Differenze fra onde: nessuna onda selezionata.", flush=True)
         return bool(settings.get("only", False))
-    indices = [int(row.uw_idx) for row in rows]
+    indices = [trace_index(row) for row in rows]
     if (
         len(indices) != len(set(indices))
         or min(indices) < 0
@@ -144,8 +145,8 @@ def compare_selected(
     )
     for position in range(1, len(rows)):
         previous, current = rows[position - 1], rows[position]
-        a = np.asarray(data[int(previous.uw_idx)], dtype=float)
-        b = np.asarray(data[int(current.uw_idx)], dtype=float)
+        a = np.asarray(data[trace_index(previous)], dtype=float)
+        b = np.asarray(data[trace_index(current)], dtype=float)
         status = "ok"
         if not np.all(np.isfinite(a[mask])) or not np.all(
             np.isfinite(b[mask])
@@ -233,8 +234,10 @@ def compare_selected(
             " to the later waveform"
         ),
         "selection": (
-            "all and only selected records, before SNR filtering and before"
-            " worker chains"
+            "records retained by the initial adaptive preselection"
+            if params.get("_adaptive_preselection") is not None else
+            "all mechanically selected records, before SNR filtering and"
+            " before worker chains"
         ),
         "diagnostic_only": bool(settings.get("only", False)),
         "adaptive_inversion_implemented": bool(
@@ -280,21 +283,22 @@ def compare_selected(
     prefix.with_suffix(".json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n"
     )
-    plot_acquisition_differences(
-        results,
-        time,
-        data[indices[0]],
-        data[indices[-1]],
-        mask,
-        gamma,
-        assembly_dict.get("wave_type"),
-        prefix,
-        noise_mask,
-    )
+    if settings.get("plot_comparisons", True):
+        plot_acquisition_differences(
+            results,
+            time,
+            data[indices[0]],
+            data[indices[-1]],
+            mask,
+            gamma,
+            assembly_dict.get("wave_type"),
+            prefix,
+            noise_mask,
+        )
     print(
         f"Differenze fra onde: {len(rows)} onde, {len(results)} coppie;"
         f" gamma={gamma:g}; finestra [{time[mask][0]:g}, {time[mask][-1]:g}]"
-        f" µs.\nGrafico: {prefix.name}_successive.png\nCartella: {output}",
+        f" µs.\nCartella: {output}",
         flush=True,
     )
     return bool(settings.get("only", False))

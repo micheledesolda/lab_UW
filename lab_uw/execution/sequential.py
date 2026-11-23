@@ -13,7 +13,7 @@ import io
 import numpy as np
 
 from lab_uw.data_io.adaptive_results import (
-    iter_result_rows, build_checkpoint_row,
+    iter_result_rows, build_checkpoint_row, load_pickle_stream,
     restore_local_continuation_state, record_gate, write_checkpoint,
     restore_checkpoint_runtime,
     merge_iteration_history,
@@ -29,6 +29,7 @@ from .selection import (
     enabled,
     gate_decision,
     settings,
+    trace_index,
     validate,
 )
 from lab_uw.modeling.geometry import compute_dds_travel_time
@@ -211,7 +212,7 @@ def run_sequence(
         update_assembly_dict_with_mech_data(
             assembly_dict=assembly, mech_data=row
         )
-        observed = np.asarray(observed_waveform_data[int(row.uw_idx)])
+        observed = np.asarray(observed_waveform_data[trace_index(row)])
         if not np.all(np.isfinite(observed[state["signal_mask"]])):
             raise ValueError(
                 f'rec_n={assembly["rec_n"]}: nonfinite selected data; no'
@@ -273,6 +274,7 @@ def run_sequence(
                 current_rec_n=int(assembly["rec_n"]),
                 reference_time_s=float(state["reference_time_s"]),
                 current_time_s=float(row.time_s),
+                window_source="sequential_reference",
             )
         if decision and gate_reference is not None:
             diagnostics = record_gate(
@@ -286,10 +288,11 @@ def run_sequence(
                 / "reference_comparisons",
                 prefix=outfile_name,
                 write_plot=(s["plot_gate_updates"] and not reuse)
-                or s["plot_gate_reused_records"]
-                or decision.get("gate_status") == "awaiting_confirmation",
+                or (s["plot_gate_reused_records"] and reuse),
                 append_csv=not continuing,
             )
+            for key in ("signal_window_us", "noise_window_us"):
+                decision[key] = diagnostics[key]
             print(
                 f'Adaptive gate: reference={decision["reference_rec_n"]},'
                 f' current={assembly["rec_n"]},'
@@ -525,8 +528,10 @@ def resume_sequence(
     start = anchor + len(completed)
     pending_file = _pending_path(results_pkl)
     if pending_file.exists():
-        with pending_file.open("rb") as f:
-            pending = pickle.load(f)
+        pending_rows = load_pickle_stream(pending_file)
+        if len(pending_rows) != 1:
+            raise ValueError("Expected one pending adaptive checkpoint.")
+        pending, = pending_rows
         pending_position = positions[int(pending["idx_wave"])]
         if pending["adaptive_state"]["fingerprint"] != fingerprint:
             raise ValueError(
@@ -547,16 +552,6 @@ def resume_sequence(
         raise ValueError(
             "Saved reference predates the material optimizer."
         )
-    _, simulation = rebuild_saved_model(
-        saved_row=global_row,
-        global_row=global_row,
-        paired_row=paired_rows[anchor],
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
-        params=params,
-        base_assembly=assembly_dict,
-    )
     stored = saved.get(
         "local_continuation_state", saved.get("global_continuation_state")
     )
@@ -568,11 +563,21 @@ def resume_sequence(
         from lab_uw.inversion.parameters import require_checkpoint_policy
 
         require_checkpoint_policy(stored, params)
+    _, simulation = rebuild_saved_model(
+        saved_row=global_row,
+        global_row=global_row,
+        paired_row=paired_rows[anchor],
+        observed_waveform_data=observed_waveform_data,
+        waveform_metadata=waveform_metadata,
+        stf_handler=stf_handler,
+        params=params,
+        base_assembly=assembly_dict,
+    )
     assembly = restore_local_continuation_state(
         simulation, stored
     )
     observed = np.asarray(
-        observed_waveform_data[int(paired_rows[saved_position].uw_idx)]
+        observed_waveform_data[trace_index(paired_rows[saved_position])]
     )
     restore_checkpoint_runtime(
         simulation,
@@ -595,9 +600,13 @@ def resume_sequence(
         previous_optimizer = state.get("optimization_policy_fingerprint")
         _adopt_optimizer_policy(state, params)
         reference = np.asarray(
-            observed_waveform_data[state["reference_idx_wave"]]
+            observed_waveform_data[trace_index(
+                paired_rows[positions[state["reference_idx_wave"]]]
+            )]
         )
-        if not np.array_equal(reference, state["reference_observed"]):
+        if not np.array_equal(
+            reference, state["reference_observed"], equal_nan=True,
+        ):
             raise ValueError(
                 "Saved reference observation changed; resume refused."
             )

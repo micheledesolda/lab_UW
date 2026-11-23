@@ -896,7 +896,9 @@ def restore_checkpoint_runtime(simulation, state, observed, observed_time):
     saved = runtime["simulation"]
     if not np.array_equal(
         observed_time, saved["observed_time"]
-    ) or not np.array_equal(observed, saved["observed_waveform"]):
+    ) or not np.array_equal(
+        observed, saved["observed_waveform"], equal_nan=True,
+    ):
         raise ValueError(
             "Dato o preprocessing diversi da quelli del checkpoint: non "
             "è la stessa inversione."

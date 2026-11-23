@@ -968,15 +968,35 @@ def process_uw_file(
       - mechanical metadata for later analysis/plotting
     """
 
-    from lab_uw.configuration.experiment import validate_global_search
+    from lab_uw.configuration.experiment import (
+        validate_global_search, validate_preselection_entry,
+    )
+    from lab_uw.workflows.adaptive_preselection import (
+        load_preselection, select_and_export,
+    )
     from lab_uw.workflows.local_report import write_local_summary
-
-    validate_global_search(params)
-    # ADAPTIVE_NOISE_REFERENCE_V1
     from lab_uw.execution import independent, sequential
     from lab_uw.execution.selection import (
-        annotate_global, enabled, is_independent, prepare_params,
+        annotate_global, enabled, is_independent, prepare_params, trace_index,
     )
+
+    validate_global_search(params)
+    validate_preselection_entry(params)
+    saved = None
+    npz = params.get("adaptive_noise_preselection", {}).get("input_npz")
+    if npz:
+        wave = configuration["wave_type"] if configuration else assembly_dict[
+            "wave_type"
+        ]
+        saved = load_preselection(
+            npz, params, wave, update_assembly_dict_with_mech_data,
+            configuration=configuration,
+        )
+        infile_path = saved["input_file"]
+        stf_handler = saved["stf"]
+        assembly_dict = saved["assembly"]
+    if configuration is not None:
+        configuration = {**configuration, "input_file": infile_path}
 
     if is_independent(params):
         from functools import partial
@@ -1003,14 +1023,19 @@ def process_uw_file(
 
     last_good_result = {"simulation_handler": None}
 
-    observed_waveform_data = uw_data_handler.waveform_data
-    waveform_metadata = uw_data_handler.metadata
-
-    paired = build_time_paired_waveform_mech_table(
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        mechanical_dataframe=mechanical_dataframe,
-    )
+    if saved is None:
+        observed_waveform_data = uw_data_handler.waveform_data
+        waveform_metadata = uw_data_handler.metadata
+        paired = build_time_paired_waveform_mech_table(
+            observed_waveform_data=observed_waveform_data,
+            waveform_metadata=waveform_metadata,
+            mechanical_dataframe=mechanical_dataframe,
+        )
+    else:
+        observed_waveform_data = saved["waveforms"]
+        waveform_metadata = saved["waveform_metadata"]
+        paired = saved["paired"]
+        params["_adaptive_preselection"] = saved["frozen"]
     if params.get("local_restart", {}).get("enabled", False):
         from lab_uw.workflows.continuation import continue_saved_waveform
 
@@ -1049,7 +1074,12 @@ def process_uw_file(
             raise ValueError("Ordinary resume requires one global checkpoint")
         require_global_material(global_rows[0], params)
         require_ordinary_local_objective(global_rows[0], stf_handler, params)
-    paired = select_mechanical_records(paired, mechanical_dataframe, params, infile_path)
+    if saved is None:
+        paired = select_mechanical_records(
+            paired, mechanical_dataframe, params, infile_path,
+        )
+    if saved is not None:
+        outdir_path_l2norm.mkdir(parents=True, exist_ok=True)
     if configuration is not None:
         from lab_uw.configuration.experiment import (
             save_effective_configuration,
@@ -1061,22 +1091,20 @@ def process_uw_file(
     if paired.empty:
         return
 
-    # ADAPTIVE_NOISE_PRESELECTION_V2_STAGE
-    from lab_uw.workflows.adaptive_preselection import select_and_export
-    selection = select_and_export(
-        update_assembly=update_assembly_dict_with_mech_data,
-        evaluate_snr=evaluate_snr, predict_windows=predict_event_windows,
-        compute_travel_time=compute_dds_travel_time,
-        paired=paired,
-        observed_waveform_data=observed_waveform_data, waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler, params=params, assembly_dict=assembly_dict, infile_path=infile_path)
-    if selection is not None:
-        if params["adaptive_noise_preselection"].get("export_only", True):
-            return
-        if (not params.get("source_gain_scan", {}).get("enabled", False)
-                and params.get("adaptive_inversion", {}).get("mode", "sequential") != "independent"):
-            raise ValueError("Continuing from preselected data requires adaptive mode='independent'.")
-        paired = selection["paired"]
+    if saved is None:
+        prepared = select_and_export(
+            update_assembly=update_assembly_dict_with_mech_data,
+            evaluate_snr=evaluate_snr, predict_windows=predict_event_windows,
+            compute_travel_time=compute_dds_travel_time,
+            paired=paired, observed_waveform_data=observed_waveform_data,
+            waveform_metadata=waveform_metadata, stf_handler=stf_handler,
+            params=params, assembly_dict=assembly_dict,
+            infile_path=infile_path, configuration=configuration,
+        )
+        if prepared is not None:
+            if params["adaptive_noise_preselection"].get("export_only", True):
+                return
+            paired = prepared["paired"]
 
     # SOURCE_GAIN_SCAN_V2_STAGE
     if params.get("source_gain_scan", {}).get("enabled", False):
@@ -1097,7 +1125,7 @@ def process_uw_file(
 
     from lab_uw.workflows.inspection import inspect_selected
 
-    if inspect_selected(
+    if saved is None and inspect_selected(
         paired=paired,
         observed_waveform_data=observed_waveform_data,
         waveform_metadata=waveform_metadata,
@@ -1176,7 +1204,7 @@ def process_uw_file(
                 )
                 continue
 
-            observed_waveform = observed_waveform_data[int(row.uw_idx)]
+            observed_waveform = observed_waveform_data[trace_index(row)]
             mech_data = row
 
             update_assembly_dict_with_mech_data(assembly_dict=assembly_dict, mech_data=mech_data)
@@ -2891,6 +2919,19 @@ def main():
 
     configuration = _load_experiment_cli()
     params = configuration["params"]
+    npz = params.get("adaptive_noise_preselection", {}).get("input_npz")
+    if npz:
+        process_uw_file(
+            infile_path=npz, uw_data_handler=None, mechanical_dataframe=None,
+            stf_handler=None, assembly_dict=None,
+            params={
+                **params,
+                "outdir_path_l2norm": configuration["outdir_path_l2norm"],
+                "outdir_path_image": configuration["outdir_path_image"],
+            },
+            configuration=configuration,
+        )
+        return
     stf_handler = load_dds_source(configuration)
     mechanical, sync_peaks = read_dds_mechanics(configuration)
     assembly = prepare_dds_assembly(configuration)

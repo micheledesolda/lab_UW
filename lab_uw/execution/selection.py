@@ -195,10 +195,52 @@ def restart_settings(options):
     }
 
 
+def trace_index(row):
+    """Locate a trace while retaining its original acquisition index."""
+    return int(getattr(row, "npz_trace_position", row.uw_idx))
+
+
 def update_array_digest(digest, array):
     array = np.asarray(array)
     digest.update(repr((array.dtype.str, array.shape)).encode())
     digest.update(array.tobytes())
+
+
+def preselection_entries(preselection):
+    """Derive the ordered selected entries from the plan."""
+    return sorted(
+        (entry for entry in preselection["plan"].values()
+         if entry["selected"]),
+        key=lambda entry: entry["position"],
+    )
+
+
+def _scientific_preselection(preselection):
+    """Use the scientific fields of the R036 identity."""
+    keys = (
+        "inputs_digest", "exported_assembly_digest", "selected_records",
+        "selected_uw_indices", "signal_mask", "noise_mask",
+    )
+    entry_keys = (
+        "position", "selected", "reference_position", "rec_n",
+    )
+    decision_keys = (
+        "data_reference_misfit", "noise_pair_misfit", "calibrated_threshold",
+        "effective_threshold", "gate_status", "gate_confirmation_count",
+        "gate_confirm_records", "gate_strong_factor", "raw_noise_compatible",
+        "will_optimize", "reference_rec_n", "current_rec_n",
+        "reference_time_s", "current_time_s",
+    )
+    result = {key: preselection[key] for key in keys}
+    result["entries"] = [
+        {
+            **{key: entry[key] for key in entry_keys},
+            "decision": {key: entry["decision"][key] for key in decision_keys
+                         if key in entry["decision"]},
+        }
+        for entry in preselection_entries(preselection)
+    ]
+    return result
 
 
 def resume_identity(
@@ -245,7 +287,9 @@ def resume_identity(
                 "Preselection provenance missing; prepare it again."
             )
         configuration["preselection_inputs_digest"] = inputs_digest
-        plan = json.loads(json.dumps(preselection, default=encode))
+        plan = json.loads(json.dumps(
+            _scientific_preselection(preselection), default=encode,
+        ))
         configuration["preselection_digest"] = resume_fingerprint(plan)
     # Store plain JSON data, independently of the runtime containers.
     configuration = json.loads(json.dumps(configuration, default=encode))
@@ -267,6 +311,14 @@ def resume_identity(
     # stresses. A changed table must not be appended to the previous
     # run.
     mechanical_records = [dict(r._asdict()) for r in paired_rows]
+    # The sequential NPZ path serializes missing observations as null.
+    # The independent path keeps the R036 mechanical fingerprint.
+    if preselection is not None and options["mode"] == "sequential":
+        for record in mechanical_records:
+            record.pop("npz_trace_position", None)
+            for key, value in record.items():
+                if isinstance(value, float) and not np.isfinite(value):
+                    record[key] = None
     h.update(
         json.dumps(
             mechanical_records, sort_keys=True, default=encode
@@ -428,7 +480,7 @@ def _reference_threshold(
     start = position + 1
     stop = start + int(s["gate_calibration_records"])
     for row in rows[start:stop]:
-        sample = wn * np.asarray(data[int(row.uw_idx)])[noise_mask]
+        sample = wn * np.asarray(data[trace_index(row)])[noise_mask]
         if (
             np.all(np.isfinite(sample))
             and float(sample @ sample) > s["minimum_signal_energy"]
@@ -666,7 +718,7 @@ def frozen_plan(update_assembly, manifest, paired_rows, params):
             rec_n=records[i],
             original_preselection_position=int(e["position"]),
         )
-        for i, e in enumerate(f["entries"])
+        for i, e in enumerate(preselection_entries(f))
     }
 
 
@@ -682,6 +734,10 @@ def annotate_global(
             paired_rows, waveform_metadata, stf, params, data
         )
         row["adaptive_resume_identity"] = identity
+        if "_adaptive_preselection" in params:
+            row["adaptive_preselection"] = deepcopy(
+                params["_adaptive_preselection"]
+            )
         return resume_fingerprint(identity)
 
 

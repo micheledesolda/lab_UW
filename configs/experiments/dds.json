@@ -210,6 +210,7 @@
     "spectral_diagnostics_enabled": true,
     "local_spectral_diagnostics_enabled": true,
     "wave_difference_diagnostic": {
+      "plot_comparisons": true,
       "enabled": true,
       "only": false,
       "window_us": null,
@@ -234,6 +235,8 @@
       "map_max_rows": 1024
     },
     "adaptive_noise_preselection": {
+      "input_npz": null,
+      "plot_comparisons": false,
       "enabled": false,
       "export_only": false
     },

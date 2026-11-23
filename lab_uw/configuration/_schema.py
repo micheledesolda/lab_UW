@@ -211,7 +211,7 @@ SECTIONS = {
             """,
         ),
         "wave_difference_diagnostic": _fields(
-            boolean="enabled only noise_enabled",
+            boolean="enabled only noise_enabled plot_comparisons",
             interval="window_us noise_window_us",
             optional_number="spectral_gamma taper_fraction",
             number="noise_end_us",
@@ -228,7 +228,9 @@ SECTIONS = {
                 spectral_zero_padding_factor
             """,
         ),
-        "adaptive_noise_preselection": _fields(boolean="enabled export_only"),
+        "adaptive_noise_preselection": _fields(
+            boolean="enabled export_only plot_comparisons", path="input_npz",
+        ),
         "source_gain_scan": _fields(
             boolean="enabled plot_maps export_only",
             records="record_numbers",

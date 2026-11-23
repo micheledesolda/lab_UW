@@ -8,9 +8,11 @@ import csv
 import hashlib
 import json
 import os
-from tempfile import NamedTemporaryFile
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
+from zipfile import BadZipFile
+
 import numpy as np
 from lab_uw.execution import selection
 from lab_uw.processing.windows import initial_gate_window
@@ -42,6 +44,236 @@ def _json(path, value):
     tmp.replace(path)
 
 
+def _payload_digest(arrays):
+    digest = hashlib.sha256()
+    for name, array in sorted(arrays.items()):
+        digest.update(name.encode())
+        array = np.ascontiguousarray(array)
+        digest.update(repr((array.dtype.str, array.shape)).encode())
+        digest.update(memoryview(array).cast("B"))
+    return digest.hexdigest()
+
+
+def _read_npz(path):
+    try:
+        with np.load(path, allow_pickle=False) as archive:
+            arrays = dict(archive)
+        metadata = json.loads(arrays.pop("metadata_json").item())
+        expected = metadata.pop("payload_sha256")
+        arrays["metadata_json"] = np.array(
+            json.dumps(metadata, sort_keys=True, allow_nan=False)
+        )
+        if expected != _payload_digest(arrays):
+            raise ValueError("Preselection NPZ payload digest mismatch.")
+        arrays.pop("metadata_json")
+        if metadata["schema"] != 2 or metadata["product_type"] != (
+            "adaptive_noise_preselection"
+        ):
+            raise ValueError("Unsupported preselection NPZ schema.")
+        return metadata, arrays
+    except (KeyError, TypeError, AttributeError, OSError, BadZipFile) as error:
+        raise ValueError(f"Invalid preselection NPZ: {path}") from error
+
+
+def _scientific_contract(params, source):
+    from lab_uw.inversion.parameters import material_selection, settings
+    from lab_uw.processing.windows import local_objective_settings
+    from lab_uw.workflows.dds import material_search_contract
+
+    return _plain({
+        "global": material_search_contract(params),
+        "local_material": material_selection(settings(params)),
+        "local_objective": local_objective_settings(source, params),
+        "adaptive": selection.restart_settings(selection.settings(params)),
+        "minimum_SNR": params.get("minimum_SNR", 0.0),
+        "waveform_duration_us": params.get("maxtime2simulate"),
+    })
+
+
+def _experiment_identity(configuration):
+    return _plain({
+        key: configuration[key] for key in (
+            "machine_name", "experiment_name", "blocks", "source_mode",
+        ) if key in configuration
+    }) if configuration else {}
+
+
+def _validate_selected_samples(data, time, source, source_time, signal, noise):
+    """Check the samples required by the frozen gate and source."""
+    for axis in (time, source_time):
+        if (
+            axis.ndim != 1 or axis.size < 2 or axis.dtype.kind not in "fiu"
+            or not np.isfinite(axis).all()
+            or np.any(np.diff(axis.astype(float)) <= 0)
+        ):
+            raise ValueError("Invalid preselection time axis.")
+    if (
+        data.ndim != 2 or len(data) == 0 or data.shape[1] != time.size
+        or data.dtype.kind not in "fiu" or source.dtype.kind not in "fiu"
+        or source.shape != source_time.shape or not np.isfinite(source).all()
+        or not np.any(source)
+    ):
+        raise ValueError("Invalid preselection traces or source.")
+    if any(
+        mask.dtype != bool or mask.shape != time.shape or not mask.any()
+        for mask in (signal, noise)
+    ) or np.any(signal & noise):
+        raise ValueError("Invalid frozen preselection windows.")
+    samples = signal | noise
+    for waveform in data:
+        if not np.isfinite(waveform[samples]).all():
+            raise ValueError(
+                "Nonfinite samples in frozen preselection windows."
+            )
+
+
+def _validate_prepared_source(stf, params, wave_type):
+    from lab_uw.data_io.calibrated_source import validate_handler
+    from lab_uw.modeling.operators import validate_calibrated_operator
+
+    calibration = validate_handler(stf)
+    if calibration is not None:
+        validate_calibrated_operator(
+            calibration, embedding_mode=params["embedding_mode"],
+            polarization=wave_type,
+            frequency_cutoff=params["frequency_cutoff"],
+            boundary_condition=params["boundary_condition"],
+            source_injection=params["source_injection"],
+            receiver_quantity=params["receiver_quantity"],
+            absorbing=params["absorbing"], boundary_impedance=None,
+            source_receiver_config=params["source_receiver_config"],
+            montecarlo=False,
+        )
+        if not np.isclose(
+            params["frequency_min"], calibration["frequency_min_mhz"]
+        ):
+            raise ValueError("Preselection calibrated source band differs.")
+    return calibration
+
+
+def load_preselection(
+    path, params, wave_type, update_assembly, *, configuration=None,
+):
+    """Read prepared inputs and retain original record identities."""
+    import pandas as pd
+
+    m, fields = _read_npz(path)
+    required = {
+        "selected_waveforms", "time_us", "source_waveform", "source_time_us",
+        "signal_mask", "noise_mask", "original_uw_indices",
+        "original_paired_positions", "record_numbers",
+        "selected_paired_columns",
+        "selected_paired_rows_json", "assembly_by_record_json",
+    }
+    if fields.keys() != required:
+        raise ValueError("Invalid preselection NPZ fields.")
+    if not all(
+        fields[key].ndim == 1 and fields[key].dtype.kind == "U"
+        for key in required if key.endswith(("_json", "_columns"))
+    ):
+        raise ValueError("Invalid preselection NPZ metadata vectors.")
+    expected = _experiment_identity(configuration)
+    if any(
+        m["experiment"].get(key) != value for key, value in expected.items()
+    ):
+        raise ValueError("Incompatible preselection experiment metadata.")
+    data = fields["selected_waveforms"]
+    time = fields["time_us"]
+    source = fields["source_waveform"]
+    source_time = fields["source_time_us"]
+    if m["wave_type"] != wave_type.lstrip("_").upper() or m["units"] != {
+        "waveform_time": "us", "source_time": "us", "acquisition_time": "s",
+    }:
+        raise ValueError("Preselection polarization or units differ.")
+    signal, noise = fields["signal_mask"], fields["noise_mask"]
+    _validate_selected_samples(data, time, source, source_time, signal, noise)
+    count = m["selected_waveforms"]
+    if (
+        count != len(data)
+        or m["waveform_metadata"]["time_ax_waveform"] != time.tolist()
+    ):
+        raise ValueError("Inconsistent preselection trace metadata.")
+    stf = SimpleNamespace(
+        waveform_data=source,
+        metadata={**m["source_metadata"], "time_ax_waveform": source_time},
+    )
+    calibration = _validate_prepared_source(stf, params, wave_type)
+    if (
+        m["source_metadata"]["time_ax_waveform"] != source_time.tolist()
+        or calibration != m["source_calibration"]
+        or m["scientific_contract"] != _scientific_contract(params, stf)
+    ):
+        raise ValueError("Incompatible preselection source or science.")
+    frozen = m["frozen_plan"]
+    provenance = m["preselection_inputs_digest"]
+    if len(provenance) != 64 or any(c not in "0123456789abcdef"
+                                    for c in provenance):
+        raise ValueError("Missing or invalid preselection provenance digest.")
+    for key in ("original_uw_indices", "original_paired_positions",
+                "record_numbers"):
+        array = fields[key]
+        if (
+            array.dtype.kind not in "iu" or array.shape != (count,)
+            or np.any(array < 0) or len(np.unique(array)) != count
+            or (key != "record_numbers" and np.any(array[1:] <= array[:-1]))
+        ):
+            raise ValueError(f"Invalid preselection mapping: {key}.")
+    columns = fields["selected_paired_columns"].tolist()
+    records = [json.loads(row) for row in fields["selected_paired_rows_json"]]
+    if (
+        len(records) != count or len(set(columns)) != len(columns)
+        or "npz_trace_position" in columns
+        or any(list(row) != columns for row in records)
+    ):
+        raise ValueError("Invalid preselection mechanical metadata.")
+    if not {"uw_idx", "uw_time_s", "time_s", "Index"} <= set(columns):
+        raise ValueError("Incomplete preselection mechanical metadata.")
+    paired = pd.DataFrame(records, columns=columns, dtype=object)
+    geometries = [
+        json.loads(row) for row in fields["assembly_by_record_json"]
+    ]
+    entries = selection.preselection_entries(frozen)
+    indices = fields["original_uw_indices"].tolist()
+    records = fields["record_numbers"].tolist()
+    base = m["base_assembly"]
+    if (
+        len(geometries) != count
+        or paired["uw_idx"].tolist() != indices
+        or [entry["rec_n"] for entry in entries] != records
+        or selection.resume_fingerprint(geometries)
+        != frozen["exported_assembly_digest"]
+        or fields["original_paired_positions"][-1]
+        >= m["original_mechanical_selection_rows"]
+        or not np.isfinite(
+            paired[["uw_time_s", "time_s"]].to_numpy(dtype=float)
+        ).all()
+        or np.any(np.diff(paired["uw_time_s"]) <= 0)
+    ):
+        raise ValueError("Inconsistent preselection metadata and mapping.")
+    for i, row in enumerate(paired.itertuples(index=False)):
+        geometry = deepcopy(base)
+        update_assembly(assembly_dict=geometry, mech_data=row)
+        if (
+            _plain(geometry) != geometries[i]
+            or geometry["rec_n"] != records[i]
+        ):
+            raise ValueError("Inconsistent preselection geometry.")
+    original_positions = fields["original_paired_positions"].tolist()
+    frozen.update(
+        inputs_digest=provenance, signal_mask=signal, noise_mask=noise,
+        selected_uw_indices=indices, selected_records=records,
+        selected_original_positions=original_positions,
+        minimum_SNR=m["scientific_contract"]["minimum_SNR"],
+        signal_window_origin=m["signal_window_origin"],
+    )
+    paired["npz_trace_position"] = np.arange(count)
+    return dict(
+        paired=paired, waveforms=data, stf=stf, assembly=base,
+        waveform_metadata={**m["waveform_metadata"], "time_ax_waveform": time},
+        frozen=frozen, input_file=Path(m["input_file"]),
+    )
+
+
 def _publish_npz(path, identity, **arrays):
     """Publish once and verify an existing product before reusing it."""
     if not path.exists():
@@ -50,12 +282,16 @@ def _publish_npz(path, identity, **arrays):
             stream.flush()
             try:
                 os.link(stream.name, path)
+                return
             except FileExistsError:
                 pass
-    with np.load(path, allow_pickle=False) as archive:
-        saved = json.loads(archive["metadata_json"].item())
-    if saved.get("export_identity") != identity:
-        raise ValueError(f"Incompatible adaptive export already at {path}")
+    try:
+        saved, _ = _read_npz(path)
+        if saved["export_identity"] == identity:
+            return
+    except (ValueError, KeyError):
+        pass
+    raise ValueError(f"Incompatible adaptive export already at {path}")
 
 
 def select_and_export(
@@ -71,6 +307,7 @@ def select_and_export(
     params,
     assembly_dict,
     infile_path,
+    configuration=None,
 ):
     """Export selected P/S records using data-only gate decisions."""
     o = params.get("adaptive_noise_preselection", {})
@@ -145,20 +382,17 @@ def select_and_export(
         )
     # Original global search starts at the first acquisition passing its
     # SNR gate.
+    snrs = []
     anchor = None
     for i, row in enumerate(valid_rows):
-        first = deepcopy(assembly_dict)
-        update_assembly(assembly_dict=first, mech_data=row)
-        snr = float(
-            evaluate_snr(
-                time, data[int(row.uw_idx)], first["steel_only_time_wave"]
-            )
-        )
-        if not np.isnan(snr) and snr >= float(
-            params.get("minimum_SNR", 0.0)
-        ):
-            anchor = i
-            break
+        geometry = deepcopy(assembly_dict)
+        update_assembly(assembly_dict=geometry, mech_data=row)
+        snr = float(evaluate_snr(
+            time, data[int(row.uw_idx)], geometry["steel_only_time_wave"]
+        ))
+        snrs.append(snr)
+        if anchor is None and snr >= float(params.get("minimum_SNR", 0.0)):
+            anchor, first = i, geometry
     if anchor is None:
         raise ValueError(
             "No acquisition passes minimum_SNR for the adaptive reference."
@@ -243,9 +477,8 @@ def select_and_export(
     selected_original = np.asarray(
         [valid_positions[i] for i in selected_positions], dtype=np.int64
     )
-    selected_entries = [deepcopy(plan[i]) for i in selected_positions]
     selected_records = np.asarray(
-        [e["rec_n"] for e in selected_entries], dtype=np.int64
+        [plan[i]["rec_n"] for i in selected_positions], dtype=np.int64
     )
     if len(np.unique(selected_records)) != len(selected_records):
         raise ValueError(
@@ -256,13 +489,14 @@ def select_and_export(
         a = deepcopy(assembly_dict)
         update_assembly(assembly_dict=a, mech_data=row)
         assembly_by_record.append(a)
-    from lab_uw.data_io.calibrated_source import validate_handler
-
-    calibration = validate_handler(stf_handler)
+    calibration = _validate_prepared_source(
+        stf_handler, params, assembly_dict["wave_type"],
+    )
     metadata = dict(
-        schema=1,
+        schema=2,
         product_type="adaptive_noise_preselection",
         input_file=str(infile_path),
+        experiment=_experiment_identity(configuration),
         wave_type=str(assembly_dict["wave_type"]).lstrip("_").upper(),
         original_mechanical_selection_rows=len(paired),
         valid_mechanical_rows=len(valid),
@@ -277,6 +511,10 @@ def select_and_export(
         source_calibrated=calibration is not None,
         source_calibration=calibration,
         source_metadata=stf_handler.metadata,
+        waveform_metadata=waveform_metadata,
+        base_assembly=assembly_dict,
+        units=dict(waveform_time="us", source_time="us", acquisition_time="s"),
+        scientific_contract=_scientific_contract(params, stf_handler),
         preselection_inputs_digest=inputs_digest,
         processing=dict(
             additional_filter=False,
@@ -302,19 +540,16 @@ def select_and_export(
     }
     metadata = _plain(metadata)
     exported_assembly = _plain(assembly_by_record)
-    export_identity = selection.resume_fingerprint(dict(
-        metadata=metadata, assembly=exported_assembly,
-        plan=_plain(plan), signal_mask=signal.tolist(),
-        noise_mask=noise.tolist(), columns=list(selected.columns),
-    ))
-    metadata["export_identity"] = export_identity
-    root = (
-        Path(params["outdir_path_l2norm"]) / "adaptive_noise_preselection"
+    frozen = dict(
+        exported_assembly_digest=selection.resume_fingerprint(
+            exported_assembly
+        ),
+        plan=_plain(plan),
+        snr_by_uw_idx=_plain(dict(zip(ids.tolist(), snrs, strict=True))),
     )
-    out = root / f"{Path(infile_path).stem}_{export_identity[:12]}"
-    out.mkdir(parents=True, exist_ok=True)
-    prefix = str(assembly_dict["wave_type"]).lstrip("_").upper()
-    dest = out / f"{prefix}_adaptive_selected.npz"
+    metadata["frozen_plan"] = frozen
+    export_identity = selection.resume_fingerprint(metadata)
+    metadata["export_identity"] = export_identity
     mechanical_json = np.asarray(
         [
             json.dumps(_plain(row._asdict()), allow_nan=False)
@@ -327,8 +562,17 @@ def select_and_export(
         if last_uw - first_uw + 1 == len(selected_uw)
         else data[selected_uw]
     )
-    _publish_npz(
-        dest, export_identity,
+    _validate_selected_samples(
+        selected_waveforms, time, source, source_time, signal, noise,
+    )
+    root = (
+        Path(params["outdir_path_l2norm"]) / "adaptive_noise_preselection"
+    )
+    out = root / f"{Path(infile_path).stem}_{export_identity[:12]}"
+    out.mkdir(parents=True, exist_ok=True)
+    prefix = str(assembly_dict["wave_type"]).lstrip("_").upper()
+    dest = out / f"{prefix}_adaptive_selected.npz"
+    arrays = dict(
         selected_waveforms=selected_waveforms,
         time_us=time,
         original_uw_indices=selected_uw,
@@ -348,14 +592,15 @@ def select_and_export(
                 for a in exported_assembly
             ]
         ),
-        selected_gate_entries_json=np.asarray(
-            [
-                json.dumps(_plain(e), allow_nan=False)
-                for e in selected_entries
-            ]
+        metadata_json=np.array(
+            json.dumps(metadata, sort_keys=True, allow_nan=False)
         ),
-        metadata_json=np.array(json.dumps(metadata, allow_nan=False)),
     )
+    metadata["payload_sha256"] = _payload_digest(arrays)
+    arrays["metadata_json"] = np.array(
+        json.dumps(metadata, allow_nan=False)
+    )
+    _publish_npz(dest, export_identity, **arrays)
     selected.to_csv(
         out / "selected_mechanical_data.csv",
         index=False,
@@ -375,8 +620,11 @@ def select_and_export(
         "calibrated_threshold",
         "effective_threshold",
         "gate_confirmation_count",
+        "signal_window_us", "noise_window_us", "signal_window_origin",
+        "snr", "snr_passed", "minimum_SNR",
     ]
     reverse_valid = {v: i for i, v in enumerate(valid_positions)}
+    minimum_snr = float(params.get("minimum_SNR", 0.0))
     with (out / "all_gate_decisions.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=columns)
         w.writeheader()
@@ -408,24 +656,41 @@ def select_and_export(
                 rec_n=record,
                 selected=bool(e.get("selected", False)),
                 gate_status=status,
+                signal_window_us=metadata["signal_window_us"],
+                noise_window_us=metadata["noise_window_us"],
+                signal_window_origin=origin,
+                snr=None if i is None else snrs[i],
+                snr_passed=None if i is None else snrs[i] >= minimum_snr,
+                minimum_SNR=minimum_snr,
             )
             item.update(
                 {k: decision.get(k) for k in columns if k not in item}
             )
+            if i == anchor:
+                item["reference_rec_n"] = record
             w.writerow(item)
+    if o.get("plot_comparisons", False):
+        from lab_uw.data_io.adaptive_results import record_gate
+
+        for i, entry in plan.items():
+            if entry["decision"]:
+                reference = valid_rows[entry["reference_position"]]
+                record_gate(
+                    time=time, reference=data[int(reference.uw_idx)],
+                    current=data[int(valid_rows[i].uw_idx)],
+                    signal_mask=signal, noise_mask=noise,
+                    decision=entry["decision"],
+                    output_directory=out / "initial_comparisons",
+                    prefix="preselection", append_csv=False,
+                )
     _json(out / "selection_summary.json", metadata)
-    frozen = dict(
-        inputs_digest=inputs_digest,
-        exported_assembly_digest=selection.resume_fingerprint(
-            exported_assembly
-        ),
+    params["_adaptive_preselection"] = dict(
+        frozen, inputs_digest=inputs_digest, signal_mask=signal,
+        noise_mask=noise, selected_uw_indices=selected_uw.tolist(),
         selected_records=selected_records.tolist(),
-        selected_uw_indices=selected_uw.tolist(),
-        signal_mask=signal.copy(),
-        noise_mask=noise.copy(),
-        entries=selected_entries,
+        selected_original_positions=selected_original.tolist(),
+        minimum_SNR=minimum_snr, signal_window_origin=origin,
     )
-    params["_adaptive_preselection"] = frozen
     print(
         f"Adaptive noise preselection: {len(selected)}/{len(valid)}"
         " mechanically matched waves; no forward calculation. Saved"

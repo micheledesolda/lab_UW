@@ -536,3 +536,79 @@ seguenti, salvo migrazione di import quando necessaria.
   delle tre modalità. Le selezioni sovrapposte non sono sommate.
   Verifiche su fixture sintetiche. Nessuna campagna di laboratorio.
   R037 e V0–V6 restano da avviare.
+
+## 30. R037 — Preselezione adattiva e continuazione DDS
+
+- **Base e stato.** Candidato da revisionare su
+  `refactor/continuous-development`, da
+  `788cdaa1b62b9d77d138b19f99bd4df4dcfc61d1`, chiusura di R036.
+  Preservati indice, output locale, rimozione preesistente di
+  `analyze_pkl.py`, `USER CONFIGURATION` e backend dentini.
+- **Continuità in memoria.** Rimossi i due blocchi sul sequenziale.
+  Il runner riceve la selezione sparsa e la matrice già preprocessata
+  con STF, assi e associazioni originali, senza altre letture
+  sperimentali, filtri o scansioni per il digest di provenienza.
+  L’indipendente conserva il proprio percorso.
+- **Decisioni e immagini.** Il piano precede la ricerca globale.
+  Riepilogo con SNR, soglie, riferimenti, decisioni e finestre. Nel
+  risultato globale il piano iniziale resta distinto dalle decisioni
+  e dalle finestre del gate sequenziale. I confronti iniziali, quelli
+  consecutivi e quelli del runner conservano controlli grafici propri.
+  Rimossa la produzione incondizionata delle figure in attesa di conferma.
+- **NPZ e ripresa.** L’ingresso sequenziale verifica schema 2, SHA-256
+  del payload, provenienza, corrispondenza fra posizione compatta e
+  indice UW, geometrie per record, sorgente, assi, finestre e contratti
+  scientifici. La ripresa conserva piano, prefisso e riferimento.
+  Gli stream corrotti e i checkpoint pendenti incompleti vengono
+  rifiutati. L’archivio sorgente rimane intatto.
+- **Prove e limiti.** 150 test pertinenti dalla copia ricostruita.
+  Forward globale e locale effettivi in fixture
+  ordinarie e calibrate, con equivalenza fra ingresso in memoria e
+  NPZ, geometria variabile e ripresa da prefisso. Verificate sentinelle
+  sui lettori, una sola scansione per la provenienza, corruzione
+  dell’archivio e dello stream, compatibilità scientifica e indipendenza
+  delle immagini. La provenienza copre i campioni dei record abbinati
+  considerati, inclusi gli scarti del gate, e i metadati delle associazioni
+  senza match. I campioni senza match sono fuori dal digest. Il
+  caricamento verifica il solo artefatto disponibile.
+  Gli export schema 1 richiedono rigenerazione. Nessuna campagna di
+  laboratorio. Nessun modulo originario eliminato; ne restano 5 dei 35
+  in `lab_uw`. Patch, manifest e log in `/tmp/r037.4Ny6Fo`.
+  V0–V6 restano da avviare.
+- **Correzioni dopo la revisione.** Impronta scientifica canonica
+  compatibile con R036 e indipendente dalle annotazioni diagnostiche.
+  Il test di ripresa indipendente usa un’identità minima prodotta da
+  R036, con un’osservazione meccanica facoltativa mancante. Il piano
+  completo alimenta la vista delle decisioni selezionate. L’NPZ conserva
+  ciascuna maschera come array una sola volta. Export e caricamento
+  condividono i controlli dei campioni consumati nelle finestre del piano.
+  Un NaN esterno alle finestre rimane nel payload e nei checkpoint. La
+  ripresa confronta anche la posizione dei NaN. Verificati il rifiuto di
+  campioni non finiti necessari e la distinzione fra checksum NPZ e
+  digest di provenienza, con prove sui record scartati e senza match.
+  55 test mirati dalla copia ricostruita. Evidenze precedenti riusate
+  per i percorsi invariati. Patch e manifest
+  aggiornati in `/tmp/r037-corrected.7ykBcq`.
+- **Chiusura.** R037 integrato su `refactor/continuous-development`.
+  La preselezione passa al sequenziale in memoria senza riletture
+  sperimentali, secondo filtro o nuova scansione per il digest di
+  provenienza. L’ingresso NPZ conserva indici, associazioni e finestre.
+  Il piano iniziale resta distinto dal gate sequenziale, con riferimento
+  aggiornato. Le immagini della preselezione, del confronto fra
+  acquisizioni consecutive e del gate hanno controlli indipendenti.
+  L’impronta scientifica conserva la compatibilità con i checkpoint
+  indipendenti R036 equivalenti. Export e caricamento condividono la
+  validazione dei campioni necessari e preservano quelli fuori finestra.
+  La provenienza copre i campioni abbinati considerati, compresi gli
+  scarti del gate, e i soli metadati delle associazioni senza match.
+  Il checksum NPZ verifica separatamente l’artefatto disponibile.
+- **Evidenze di chiusura.** La revisione conclusiva ha rieseguito 55
+  test mirati, riprodotto la fixture con il codice della base R036
+  e verificato il rifiuto di un campione non finito richiesto dalla
+  sola finestra locale, in memoria e da NPZ, con diagnostica spettrale
+  attiva e disattiva. Consultati separatamente i log dei 150 test
+  iniziali e dei 55 della correzione, senza sommare le selezioni
+  sovrapposte. Le prove usano fixture sintetiche. Gli export schema 1
+  richiedono una nuova preparazione e l’ingresso NPZ è riservato al
+  sequenziale. R035–R037 completano le funzionalità preliminari richieste.
+  V0–V6 restano da avviare.

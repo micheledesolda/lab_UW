@@ -15,7 +15,9 @@ if TYPE_CHECKING:
 import numpy as np
 
 from lab_uw.data_io.calibrated_source import require_saved_source
-from lab_uw.execution.selection import update_assembly_dict_with_mech_data
+from lab_uw.execution.selection import (
+    trace_index, update_assembly_dict_with_mech_data,
+)
 from lab_uw.modeling.geometry import (
     compute_dds_travel_time, extended_dds_velocity_limits,
     with_common_gouge_density, with_dds_gouge_thicknesses,
@@ -236,7 +238,7 @@ def rebuild_saved_model(
         waveform_metadata["time_ax_waveform"],
         dtype=float,
     )
-    observed_waveform = observed_waveform_data[int(paired_row.uw_idx)]
+    observed_waveform = observed_waveform_data[trace_index(paired_row)]
     packet_duration_us = float(params["misfit_duration_us"])
     arrival_time = compute_dds_travel_time(
         assembly,
@@ -595,7 +597,7 @@ def continue_saved_waveform(
     if saved_mode != base_assembly["wave_type"]:
         raise ValueError("Il checkpoint appartiene all'altra polarizzazione.")
     paired_row = _matching_pair(saved, paired)
-    observed = np.asarray(observed_waveform_data[int(paired_row.uw_idx)])
+    observed = np.asarray(observed_waveform_data[trace_index(paired_row)])
     observed_time = np.asarray(waveform_metadata["time_ax_waveform"])
     # The original global result rebuilds the original discretization
     # and clock.

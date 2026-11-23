@@ -1,0 +1,66 @@
+{
+  "adaptive_resume_identity": {
+    "configuration": {
+      "adaptive": {
+        "enabled": true,
+        "gate_calibration_records": 4,
+        "gate_confirm_records": 2,
+        "gate_enabled": true,
+        "gate_fallback_noise_multiplier": 2.0,
+        "gate_metric": "relative_l2",
+        "gate_noise_factor": 1.25,
+        "gate_noise_quantile": 0.99,
+        "gate_strong_factor": 2.0,
+        "independent_lower_bound_fraction": 0.25,
+        "initial_model": "local",
+        "minimum_signal_energy": 1e-30,
+        "minimum_signal_samples": 3,
+        "mode": "independent",
+        "noise_end_us": 10.0,
+        "noise_window_us": [
+          0.0,
+          3.0
+        ],
+        "output_subdirectory": "adaptive_noise",
+        "require_verified_reference": true,
+        "signal_window_source": "global",
+        "signal_window_us": [
+          4.0,
+          7.0
+        ],
+        "velocity_lower_bound_m_s": null
+      },
+      "local_misfit_duration_us": 4,
+      "numeric": {
+        "absorbing": false,
+        "boundary_condition": "free",
+        "direct_window_padding_us": 0.1,
+        "embedding_mode": "effective_surface",
+        "frequency_cutoff": 6,
+        "frequency_min": 0.1,
+        "local_objective_taper_fraction": 0.0,
+        "local_spectral_gamma": 0.0,
+        "max_velocity2simulate": 0.33,
+        "maxtime2simulate": 25,
+        "min_velocity2simulate": 0.08,
+        "points_per_wavelength": 4,
+        "receiver_quantity": "velocity",
+        "source_injection": "body_force",
+        "source_receiver_config": {
+          "interpolation_radius_cells": 4,
+          "receiver_extension_cm": 0.0,
+          "receiver_normalization": "sum",
+          "source_amplitude": 2.6,
+          "source_extension_cm": 0.0,
+          "source_normalization": "integral",
+          "spatial_boundary_mode": "truncate"
+        }
+      },
+      "preselection_digest": "ee5d01693cab75b2ffeba047ce8515db78ece3db592a4eaf0a8cb7ef2cda6920",
+      "preselection_inputs_digest": "04ccd4489b6b432267c512887ac8aac826d2888a41bd1bb2c99e153a897b896e"
+    },
+    "data_digest": "b422b390b2f10ea965853feb64a7b724d06f2306960c66a4c202f720ccd46f68",
+    "schema": 2
+  },
+  "base": "788cdaa1b62b9d77d138b19f99bd4df4dcfc61d1"
+}
