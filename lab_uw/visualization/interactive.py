@@ -125,6 +125,71 @@ class InteractivePlotter(Plotter):
         return picked_times
 
 
+def _plot_mechanical_series(axis, times, mechanical):
+    """Overlay the measurements with independent, padded physical scales."""
+    thickness = "rgt_lt_mm" if "rgt_lt_mm" in mechanical else "lt_ec_mm"
+    series = [
+        ("shear_stress_MPa", "Shear stress [MPa]", "tab:blue", "right", True),
+        ("normal_stress_MPa", "Normal stress [MPa]",
+         "tab:orange", "right", False),
+        ("ob_disp", "Relative shear displacement [mm]",
+         "tab:green", "left", True),
+        (thickness, "Layer thickness [mm]", "tab:purple", "left", False),
+    ]
+
+    axes_per_side = {"left": 0, "right": 0}
+    lines = []
+    scales = []
+    for name, label, color, side, primary in series:
+        if name not in mechanical:
+            continue
+        values = mechanical[name].to_numpy(dtype=float)
+        finite = values[np.isfinite(values)]
+        if finite.size == 0:
+            continue
+        if name == "ob_disp":
+            reference = finite[0]
+            values = values - reference
+            finite = finite - reference
+        scale = axis.twinx() if lines else axis
+        opposite = "left" if side == "right" else "right"
+        scale.spines[opposite].set_visible(False)
+        scale.spines[side].set_visible(True)
+        scale.spines[side].set_position(("outward", 65 * axes_per_side[side]))
+        scales.append((scale, side))
+        scale.set_zorder(2 if primary else 1)
+        scale.patch.set_visible(False)
+        axes_per_side[side] += 1
+        scale.spines[side].set_color(color)
+        scale.tick_params(axis="y", colors=color)
+        scale.set_ylabel(label, color=color)
+        lower, upper = finite.min(), finite.max()
+        span = upper - lower or max(abs(lower), 1.0)
+        margin = 0.05 * span
+        scale.set_ylim(lower - margin, upper + margin)
+        line, = scale.plot(
+            times, values, label=label, color=color,
+            linewidth=1.5 if primary else 0.8,
+            alpha=1.0 if primary else 0.25,
+        )
+        lines.append(line)
+
+    # twinx() resets the host's tick side. Place ticks after all twins exist.
+    for scale, side in scales:
+        scale.yaxis.set_ticks_position(side)
+        scale.yaxis.set_label_position(side)
+
+    axis.set(
+        xlabel="Experiment time [s]",
+        title="Click start and end, or enter the times and click Confirm.",
+    )
+    axis.grid(axis="x", alpha=0.25)
+    if lines:
+        axis.figure.legend(
+            handles=lines, loc="outside lower center", ncols=len(lines),
+        )
+
+
 def choose_interval_graphically(
     mechanical, paired, *, parse_interval, paired_mask
 ):
@@ -145,51 +210,22 @@ def choose_interval_graphically(
         # Tk raises TclError when DISPLAY is absent. Do not silently
         # select all data.
         raise RuntimeError(
-            "Selezione grafica non disponibile. Installa python3-tk/usa "
-            "un desktop, "
-            "oppure imposta "
-            "mechanical_selection['time_interval_s']=(inizio_s, fine_s)."
+            "The graphical selector is unavailable. Install python3-tk "
+            "and use a desktop session, or set record_selection.mechanical "
+            "to mode 'fixed' with interval_s [start_s, end_s]. "
+            "In format 1, set mechanical_selection.time_interval_s."
         ) from exc
-    root.title("Intervallo meccanico da invertire")
-    figure = Figure(figsize=(11, 6), constrained_layout=True)
+    root.title("Select a mechanical time interval")
+    figure = Figure(figsize=(12.5, 6), constrained_layout=True)
     axis = figure.add_subplot(111)
     mechanical = mechanical.sort_values("time_s")
     times = mechanical["time_s"].to_numpy(dtype=float)
     if not len(times) or not np.all(np.isfinite(times)):
         root.destroy()
         raise ValueError(
-            "Il dato meccanico non contiene un asse time_s valido."
+            "The mechanical data has no valid time_s axis."
         )
-    stresses = [
-        name
-        for name in ("shear_stress_MPa", "normal_stress_MPa")
-        if name in mechanical
-    ]
-    for name in stresses:
-        axis.plot(times, mechanical[name], label=name, linewidth=1)
-    axis.set(
-        xlabel="Tempo dell'esperimento [s]",
-        ylabel="Stress [MPa]",
-        title=("Due click: inizio e fine. "
-               "Oppure scrivi i tempi e premi Conferma."),
-    )
-    axis.grid(alpha=0.25)
-    if stresses:
-        axis.legend(loc="upper left")
-    displacement = next(
-        (
-            name
-            for name in ("lp_disp_mm", "ec_disp_mm", "disp_mm", "slip_mm")
-            if name in mechanical
-        ),
-        None,
-    )
-    if displacement:
-        other = axis.twinx()
-        other.plot(
-            times, mechanical[displacement], color="tab:green", alpha=0.6
-        )
-        other.set_ylabel(displacement + " [mm]")
+    _plot_mechanical_series(axis, times, mechanical)
     matched_times = paired["uw_time_s"].to_numpy(dtype=float)
     axis.plot(
         matched_times,
@@ -205,14 +241,14 @@ def choose_interval_graphically(
     toolbar.update()
     controls = tk.Frame(root)
     controls.pack(fill=tk.X)
-    tk.Label(controls, text="Inizio [s]").pack(side=tk.LEFT)
+    tk.Label(controls, text="Start [s]").pack(side=tk.LEFT)
     start_var = tk.StringVar(value=f"{times[0]:.9g}")
     tk.Entry(controls, textvariable=start_var, width=18).pack(side=tk.LEFT)
-    tk.Label(controls, text="Fine [s]").pack(side=tk.LEFT)
+    tk.Label(controls, text="End [s]").pack(side=tk.LEFT)
     end_var = tk.StringVar(value=f"{times[-1]:.9g}")
     tk.Entry(controls, textvariable=end_var, width=18).pack(side=tk.LEFT)
     status = tk.StringVar(
-        value="La fascia selezionata comprende entrambi gli estremi."
+        value="Both endpoints are included."
     )
     tk.Label(root, textvariable=status).pack()
     state = {"result": None, "clicks": [], "patch": None}
@@ -240,29 +276,36 @@ def choose_interval_graphically(
         state["clicks"].append(float(event.xdata))
         if len(state["clicks"]) == 1:
             start_var.set(f"{state['clicks'][0]:.9g}")
-            status.set("Ora scegli la fine dell'intervallo.")
+            status.set("Now select the end of the interval.")
         else:
             a, b = sorted(state["clicks"])
             start_var.set(f"{a:.9g}")
             end_var.set(f"{b:.9g}")
-            status.set("Premi Conferma per salvare e avviare la selezione.")
+            status.set("Click Confirm to save the interval and continue.")
             highlight()
 
     def confirm():
         try:
             value = parse_interval((start_var.get(), end_var.get()))
+        except (TypeError, ValueError):
+            messagebox.showerror(
+                "Invalid interval",
+                "Enter finite start and end times, with start before end.",
+                parent=root,
+            )
+            return
+        try:
             if value[0] < times[0] or value[1] > times[-1]:
                 raise ValueError(
-                    "Scegli tempi compresi nel tratto meccanico visualizzato."
+                    "Choose times within the displayed mechanical interval."
                 )
             if not np.any(paired_mask(paired, *value)):
                 raise ValueError(
-                    "Nell'intervallo non ci sono onde associate al dato "
-                    "meccanico."
+                    "There are no matched waveforms in this interval."
                 )
         except (TypeError, ValueError) as exc:
             messagebox.showerror(
-                "Intervallo non valido", str(exc), parent=root
+                "Invalid interval", str(exc), parent=root
             )
             return
         state["result"] = value
@@ -274,14 +317,14 @@ def choose_interval_graphically(
         end_var.set(f"{times[-1]:.9g}")
         highlight()
 
-    tk.Button(controls, text="Mostra intervallo", command=highlight).pack(
+    tk.Button(controls, text="Show interval", command=highlight).pack(
         side=tk.LEFT
     )
-    tk.Button(controls, text="Intero tratto", command=reset).pack(side=tk.LEFT)
-    tk.Button(controls, text="Conferma", command=confirm).pack(side=tk.RIGHT)
+    tk.Button(controls, text="Full range", command=reset).pack(side=tk.LEFT)
+    tk.Button(controls, text="Confirm", command=confirm).pack(side=tk.RIGHT)
     canvas.mpl_connect("button_press_event", on_click)
     highlight()
     root.mainloop()
     if state["result"] is None:
-        raise RuntimeError("Selezione annullata: nessuna inversione avviata.")
+        raise RuntimeError("Selection cancelled before processing started.")
     return state["result"]

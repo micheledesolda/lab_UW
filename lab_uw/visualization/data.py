@@ -1178,37 +1178,37 @@ def plot_adaptive_gate(time, a, b, signal_mask, noise_mask, d, path):
     try:
         reference = d["reference_rec_n"]
         current = d["current_rec_n"]
-        axes[0].plot(ts, a[signal_mask], label=f'Riferimento: rec {reference}',
+        axes[0].plot(ts, a[signal_mask], label=f'Reference: record {reference}',
                      lw=1.6)
-        axes[0].plot(ts, b[signal_mask], label=f'Nuova onda: rec {current}',
+        axes[0].plot(ts, b[signal_mask], label=f'Current trace: record {current}',
                      lw=1.4)
-        axes[0].set_ylabel('Ampiezza del dato')
+        axes[0].set_ylabel('Observed amplitude')
         axes[0].legend(fontsize=9)
         axes[0].grid(alpha=.2)
         description = d.get('data_description',
-                            'Confronto che decide l’aggiornamento')
+                            'Adaptive gate comparison')
         axes[0].set_title(
             f'{description} — {d.get("gate_status", "")}\n'
             f'D = {d["relative_L2_norm"]:.5f}; J = {j:.6g}; '
-            f'soglia J = {threshold:.6g}', fontsize=12,
+            f'threshold J = {threshold:.6g}', fontsize=12,
         )
         delta = b[signal_mask] - a[signal_mask]
         noise_delta = b[noise_mask] - a[noise_mask]
         rms = float(np.sqrt(np.mean(noise_delta**2)))
-        axes[1].plot(ts, delta, label='Differenza nel diretto', lw=1.3)
+        axes[1].plot(ts, delta, label='Direct-arrival difference', lw=1.3)
         axes[1].axhspan(-rms, rms, color='gray', alpha=.2,
-                        label='± RMS della differenza di rumore')
+                        label='± RMS of the noise difference')
         axes[1].axhline(0, color='black', lw=.6)
-        axes[1].set_ylabel('Nuova − riferimento')
-        axes[1].set_xlabel('Tempo nella forma d’onda (µs)')
+        axes[1].set_ylabel('Current − reference')
+        axes[1].set_xlabel('Waveform time [µs]')
         axes[1].grid(alpha=.2)
         axes[1].legend(fontsize=9)
         # The RMS shading is descriptive.
-        labels = ['Differenza nel diretto', 'Rumore equivalente',
-                  'Soglia operativa']
+        labels = ['Direct-arrival difference', 'Equivalent noise',
+                  'Decision threshold']
         axes[2].bar(labels, [j, jn, threshold],
                     color=['#2476a2', '#dd8732', '#677b68'])
-        axes[2].set_ylabel('Norma L2 relativa²')
+        axes[2].set_ylabel('Squared relative L2 norm')
         axes[2].grid(axis='y', alpha=.2)
         axes[2].set_ylim(0, 1.25 * max(j, jn, threshold, 1e-15))
         for i, value in enumerate([j, jn, threshold]):
@@ -1288,17 +1288,17 @@ def plot_acquisition_differences(
         ax.text(
             0.5,
             0.5,
-            "Serve almeno una coppia di onde selezionate",
+            "At least one pair of selected traces is required",
             ha="center",
             va="center",
             transform=ax.transAxes,
         )
-    ax.set_xlabel("Tempo dell'esperimento [s]")
+    ax.set_xlabel("Experiment time [s]")
     ax.ticklabel_format(axis="x", style="plain", useOffset=False)
-    ax.set_ylabel(r"Misfit fra onde consecutive, $J_\gamma$")
+    ax.set_ylabel(r"Misfit between consecutive traces, $J_\gamma$")
     label = str(wave_type or "").replace("_", "").upper()
     ax.set_title(
-        f"Onde {label}: differenze fra acquisizioni consecutive — γ={gamma:g}"
+        f"{label} waves: consecutive acquisition differences — γ={gamma:g}"
     )
     ax.grid(alpha=0.25)
     fig.savefig(prefix.with_name(prefix.name + "_successive.png"), dpi=180)
@@ -1316,26 +1316,26 @@ def plot_acquisition_differences(
             acquisition,
             series("relative_l2"),
             lw=0.8,
-            label="Differenza nell'arrivo diretto, L2",
+            label="Direct-arrival difference, L2",
         )
         axes[0].plot(
             acquisition,
             series("J_noise_equivalent_signal_L2"),
             lw=0.8,
             alpha=0.85,
-            label="Rumore riportato all'energia del segnale, L2",
+            label="Noise scaled to signal energy, L2",
         )
-        axes[0].set_ylabel("Differenza / energia del segnale")
-        axes[0].set_title("Confronto fra variazioni del segnale e del rumore")
+        axes[0].set_ylabel("Difference / signal energy")
+        axes[0].set_title("Signal and noise differences")
         axes[1].plot(
             acquisition,
             series("J_noise_relative"),
             lw=0.8,
             color="tab:orange",
-            label=f"Norma relativa nella sola finestra di rumore, γ={gamma:g}",
+            label=f"Relative norm in the noise window, γ={gamma:g}",
         )
-        axes[1].set_ylabel("Differenza / energia del rumore")
-        axes[1].set_xlabel("Tempo dell'esperimento [s]")
+        axes[1].set_ylabel("Difference / noise energy")
+        axes[1].set_xlabel("Experiment time [s]")
         for ax in axes:
             ax.ticklabel_format(axis="x", style="plain", useOffset=False)
             ax.grid(alpha=0.25)
@@ -1345,14 +1345,14 @@ def plot_acquisition_differences(
         )
         plt.close(fig)
     fig, ax = plt.subplots(figsize=(10, 4.2), constrained_layout=True)
-    ax.plot(time, first, label="Prima onda selezionata", lw=1.0)
-    ax.plot(time, last, label="Ultima onda selezionata", lw=1.0, alpha=0.8)
+    ax.plot(time, first, label="First selected trace", lw=1.0)
+    ax.plot(time, last, label="Last selected trace", lw=1.0, alpha=0.8)
     ax.axvspan(
         time[mask][0],
         time[mask][-1],
         color="tab:green",
         alpha=0.15,
-        label="Finestra comune del confronto",
+        label="Shared comparison window",
     )
     if noise_mask is not None:
         ax.axvspan(
@@ -1360,11 +1360,11 @@ def plot_acquisition_differences(
             time[noise_mask][-1],
             color="tab:orange",
             alpha=0.15,
-            label="Finestra di rumore",
+            label="Noise window",
         )
-    ax.set_xlabel("Tempo nella forma d'onda [µs]")
-    ax.set_ylabel("Ampiezza del dato preprocessato")
-    ax.set_title("Controllo della finestra dell'arrivo diretto")
+    ax.set_xlabel("Waveform time [µs]")
+    ax.set_ylabel("Preprocessed amplitude")
+    ax.set_title("Direct-arrival window")
     ax.grid(alpha=0.25)
     ax.legend()
     fig.savefig(prefix.with_name(prefix.name + "_window.png"), dpi=160)

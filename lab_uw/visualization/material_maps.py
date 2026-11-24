@@ -126,9 +126,11 @@ def sample_edges(samples):
 
 
 def plot_sampled_sections(sections, mode, output, *, levels=OBJECTIVE_LEVELS,
-                          context="", metric=r"$J_gamma$"):
+                          context="", metric=r"$J_\gamma$"):
     from matplotlib.colors import BoundaryNorm, LinearSegmentedColormap
 
+    if not sections:
+        return []
     levels = objective_levels(levels)
     cmap = LinearSegmentedColormap.from_list(
         "dds_objective",
@@ -142,89 +144,84 @@ def plot_sampled_sections(sections, mode, output, *, levels=OBJECTIVE_LEVELS,
     norm = BoundaryNorm(levels, cmap.N)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for start in range(0, len(sections), 6):
-        page = sections[start:start + 6]
-        columns = min(2, len(page))
-        rows = (len(page) + columns - 1) // columns
-        fig, axes = plt.subplots(
-            rows, columns, figsize=(5.25 * columns + 1.3, max(5., rows * 3.7)),
-            squeeze=False, layout="constrained",
+    columns = min(3 if len(sections) > 6 else 2, len(sections))
+    rows = (len(sections) + columns - 1) // columns
+    fig, axes = plt.subplots(
+        rows, columns, figsize=(5.25 * columns + 1.3, max(5., rows * 3.7)),
+        squeeze=False, layout="constrained",
+    )
+    label = DDS_MODE_LABELS.get(
+        mode, "Homogeneous seed, normalized density",
+    )
+    fig.suptitle(f"{context + ' · ' if context else ''}{label}\n{metric}",
+                 color="#203a7a")
+    for ax, section in zip(axes.flat, sections):
+        x, y = section["x"], section["y"]
+        values = section["values"]
+        mesh = ax.pcolormesh(
+            sample_edges(x), sample_edges(y), np.ma.masked_invalid(values),
+            cmap=cmap, norm=norm, shading="flat",
         )
-        label = DDS_MODE_LABELS.get(
-            mode, "Seed omogeneo, densità normalizzata",
-        )
-        fig.suptitle(f"{context + ' · ' if context else ''}{label}\n{metric}",
-                     color="#203a7a")
-        for ax, section in zip(axes.flat, page):
-            x, y = section["x"], section["y"]
-            values = section["values"]
-            mesh = ax.pcolormesh(
-                sample_edges(x), sample_edges(y), np.ma.masked_invalid(values),
-                cmap=cmap, norm=norm, shading="flat",
-            )
-            failed = section["present"] & ~np.isfinite(values)
-            iy, ix = np.nonzero(failed)
-            if ix.size:
-                ax.scatter(x[ix], y[iy], marker="x", c="#444e5c", s=26)
-            conflicts = section["discordant"]
-            iy, ix = np.nonzero(conflicts)
-            if ix.size:
-                ax.scatter(x[ix], y[iy], marker="D", facecolors="none",
-                           edgecolors="#24232a", s=105, zorder=5)
-            if section["minimum"] is not None:
-                ax.scatter(*section["minimum"], marker="*", s=135,
-                           color="white", edgecolor="#192b46", zorder=4)
-                if (
-                    section["winner"]
-                    and mode == "kelvin_voigt_variable_density"
-                ):
-                    ax.scatter(
-                        *section["minimum"], marker="o", s=210,
-                        facecolor="none", edgecolor="#fbe4a4", zorder=3,
-                    )
-            rho = section["density"]
-            if mode == "elastic":
-                title = "Damping = 0 m²/s"
-            elif rho is not None:
-                title = f"Densità = {1000 * rho:g} kg/m³"
-            else:
-                title = "Densità normalizzata"
-            if section.get("context"):
-                title = f"{section['context']}\n{title}"
-            if section["minimum_score"] is not None:
-                title += f" · minimo {section['minimum_score']:.4g}"
-            count = np.count_nonzero(section["present"])
-            if section["evaluations"] != count:
-                title += (
-                    f"\nValutazioni {section['evaluations']} · "
-                    f"coordinate uniche {count}"
+        failed = section["present"] & ~np.isfinite(values)
+        iy, ix = np.nonzero(failed)
+        if ix.size:
+            ax.scatter(x[ix], y[iy], marker="x", c="#444e5c", s=26)
+        conflicts = section["discordant"]
+        iy, ix = np.nonzero(conflicts)
+        if ix.size:
+            ax.scatter(x[ix], y[iy], marker="D", facecolors="none",
+                       edgecolors="#24232a", s=105, zorder=5)
+        if section["minimum"] is not None:
+            ax.scatter(*section["minimum"], marker="*", s=135,
+                       color="white", edgecolor="#192b46", zorder=4)
+            if (
+                section["winner"]
+                and mode == "kelvin_voigt_variable_density"
+            ):
+                ax.scatter(
+                    *section["minimum"], marker="o", s=210,
+                    facecolor="none", edgecolor="#fbe4a4", zorder=3,
                 )
-            ax.set(title=title, xlabel="Velocità [m/s]",
-                   ylabel="Densità [kg/m³]" if mode == "elastic"
-                   else "Damping [m²/s]")
-            ax.title.set_color("#203a7a")
-        for ax in list(axes.flat)[len(page):]:
-            ax.set_visible(False)
-        bar = fig.colorbar(
-            mesh, ax=list(axes.flat)[:len(page)], ticks=levels,
-            extend="both", fraction=.09, pad=.035,
-        )
-        bar.set_label(f"{metric} · saturazione ai due estremi")
-        bar.ax.tick_params(labelsize=8)
-        explanation = "★ minimo campionato   × fallito   grigio: mancante"
-        if mode == "kelvin_voigt_variable_density":
-            explanation += "   ○ vincitore complessivo"
-        if any(section["discordant"].any() for section in page):
-            explanation += "\n◇ esiti discordanti · mostrato il minimo valido"
-        fig.supxlabel(explanation, fontsize=9, color="#203a7a")
-        path = output if len(sections) <= 6 else output.with_stem(
-            f"{output.stem}_{1 + start // 6:02d}"
-        )
-        _save_figure(fig, path, dpi=180)
+        rho = section["density"]
+        if mode == "elastic":
+            title = "Damping = 0 m²/s"
+        elif rho is not None:
+            title = f"Density = {1000 * rho:g} kg/m³"
+        else:
+            title = "Normalized density"
+        if section.get("context"):
+            title = f"{section['context']}\n{title}"
+        if section["minimum_score"] is not None:
+            title += f" · minimum {section['minimum_score']:.4g}"
+        count = np.count_nonzero(section["present"])
+        if section["evaluations"] != count:
+            title += (
+                f"\nEvaluations {section['evaluations']} · "
+                f"unique coordinates {count}"
+            )
+        ax.set(title=title, xlabel="Velocity [m/s]",
+               ylabel="Density [kg/m³]" if mode == "elastic"
+               else "Damping [m²/s]")
+        ax.title.set_color("#203a7a")
+    for ax in list(axes.flat)[len(sections):]:
+        ax.set_visible(False)
+    bar = fig.colorbar(
+        mesh, ax=list(axes.flat)[:len(sections)], ticks=levels,
+        extend="both", fraction=.09, pad=.035,
+    )
+    bar.set_label(f"{metric} · saturation at both ends")
+    bar.ax.tick_params(labelsize=8)
+    explanation = "★ sampled minimum   × failed   gray: missing"
+    if mode == "kelvin_voigt_variable_density":
+        explanation += "   ○ global winner"
+    if any(section["discordant"].any() for section in sections):
+        explanation += "\n◇ conflicting samples · showing the valid minimum"
+    fig.supxlabel(explanation, fontsize=9, color="#203a7a")
+    try:
+        _save_figure(fig, output, dpi=180)
+    finally:
         plt.close(fig)
-        paths.append(path)
-    return paths
+    return [output]
 
 
 def plot_homogeneous_maps(results, output, *, spectral_gamma, levels=None):
@@ -393,24 +390,24 @@ def plot_material_maps(
                 "o-",
             )
             _axis_scale(axis, np.array([r[key] for r in ordered]), "x")
-            axis.set(xlabel=key, ylabel="Punteggio − minimo")
+            axis.set(xlabel=key, ylabel="Score − minimum")
         else:
             axis.axis("off")
             axis.text(
                 0.5,
                 0.5,
-                "Un solo candidato: nessun piano di ricerca"
+                "One candidate: no search plane"
                 f" 2D.\nρ={best['rho_kg_m3']:.6g} kg/m³;"
                 f" M={best['modulus_Pa']:.6g} Pa;"
                 f" η={best['viscosity_Pa_s']:.6g} Pa"
-                f" s\nPunteggio={float(best[metric_key]):.6g}",
+                f" s\nScore={float(best[metric_key]):.6g}",
                 ha="center",
                 va="center",
                 transform=axis.transAxes,
             )
         axis.set_title(
             f'{context_label + ": " if context_label else ""}{metric_label}:'
-            " ricerca con meno di due dimensioni libere"
+            " fewer than two varying coordinates"
         )
         _save_figure(fig, output_path, dpi=180)
         _save_figure(fig, output_path.with_suffix(".pdf"))
@@ -452,9 +449,9 @@ def plot_material_maps(
         "M_eta": r"$\min_{\rho}\,J(\rho,M,\eta)$",
     }
     labels = {
-        "modulus_Pa": r"Modulo $M$ [Pa]",
-        "viscosity_Pa_s": r"Viscosità $\eta$ [Pa s]",
-        "rho_kg_m3": r"Densità $\rho$ [kg/m³]",
+        "modulus_Pa": r"Modulus $M$ [Pa]",
+        "viscosity_Pa_s": r"Viscosity $\eta$ [Pa s]",
+        "rho_kg_m3": r"Density $\rho$ [kg/m³]",
     }
     fig, axes = plt.subplots(
         1,
@@ -531,7 +528,7 @@ def plot_material_maps(
             edgecolors="black",
             linewidths=0.6,
             zorder=4,
-            label="Minimi campionati a ρ fissata",
+            label="Sampled minima at fixed ρ",
         )
         # Reference paths preserve bulk k; they are not fitted Hessian
         # eigenvectors.
@@ -554,7 +551,7 @@ def plot_material_maps(
                 "--",
                 c="#e9553b",
                 lw=1.5,
-                label="Scala comune di ρ, M, η",
+                label="Common scaling of ρ, M, η",
             )
         axis.legend(fontsize=7, loc="best", framealpha=0.85)
         axis.set(
@@ -572,21 +569,21 @@ def plot_material_maps(
     fig.colorbar(
         image,
         ax=list(axes.flat),
-        label=color_label + " (scala log oltre la zona lineare)",
+        label=color_label + " (log scale beyond the linear range)",
         shrink=0.88,
     )
     label = (
-        "Omogeneo elastico (η=0)" if elastic_only else "Omogeneo Kelvin–Voigt"
+        "Homogeneous elastic (η=0)" if elastic_only else "Homogeneous Kelvin–Voigt"
     )
     fig.suptitle(
         f'{context_label + ": " if context_label else ""}{label} ·'
-        f' {metric_label}\n{"D_f" if diagnostic else "J"} minimo campionato ='
-        f" {float(best[metric_key]):.6g}; ampiezza: {scale_policy}",
+        f' {metric_label}\n{"D_f" if diagnostic else "J"} sampled minimum ='
+        f" {float(best[metric_key]):.6g}; amplitude: {scale_policy}",
         fontsize=12,
     )
     fig.supxlabel(
-        "Minimo sui nodi del parametro escluso; interpolazione nella griglia"
-        " originaria. Grigio: fuori supporto.",
+        "Minimum across the omitted parameter; interpolation on the"
+        " original grid. Gray: outside support.",
         fontsize=9,
     )
     _save_figure(fig, output_path, dpi=180)
@@ -715,7 +712,7 @@ def plot_teeth_maps(rows, outdir, mode=None, context_label=""):
                 metric_label=label,
                 output_path=outdir / (filename + suffix + ".png"),
                 elastic_only=elastic,
-                scale_policy="profilata per candidato",
+                scale_policy="profiled per candidate",
                 context_label=(
                     f'{context_label + "; " if context_label else ""}'
                     f"Poisson={poisson:g}"
@@ -1083,7 +1080,7 @@ def main(argv=None):
                 metric_key=metric,
                 metric_label=metric,
                 output_path=out / (name + ".png"),
-                scale_policy="vedere metadati della ricerca originale",
+                scale_policy="see original search metadata",
                 elastic_only=all(float(r["gouge_damping"]) == 0 for r in rows),
             )
     print(f"Mappe salvate in {out.resolve()}")

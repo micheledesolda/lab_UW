@@ -1249,8 +1249,11 @@ def process_uw_file(
 
                     out = params["outdir_path_image"] / outfile_name_wave
                     if _plot_objective_maps_enabled(params):
+                        maps = _material_search_plot_directory(
+                            out, global_row["global_material_search"]["mode"],
+                        )
                         plot_saved_objective(
-                            global_row, out / "global_objective.png",
+                            global_row, maps / "global_objective.png",
                             levels=params.get(
                                 "objective_map_levels", OBJECTIVE_LEVELS,
                             ),
@@ -2262,6 +2265,14 @@ def _plot_profiled_material_results(
         output_path=output_path, elastic_only=elastic_only, scale_policy="; ".join(modes))
 
 
+def _material_search_plot_directory(record_dir, mode):
+    name = (
+        "elastic_material_search" if mode == "elastic"
+        else "joint_impedance_material_search"
+    )
+    return record_dir / name
+
+
 def search_joint_impedance_material(
     *,
     observed_waveform: np.ndarray,
@@ -2292,9 +2303,7 @@ def search_joint_impedance_material(
     )
     impedance_ppw = contract["points_per_wavelength"]
 
-    output_dir = plot_output_path / (
-        "elastic_material_search" if elastic_only else "joint_impedance_material_search"
-    )
+    output_dir = _material_search_plot_directory(plot_output_path, mode)
     impedance_results = _evaluate_impedance_material_grid(
         candidates=impedance_candidates,
         observed_waveform=observed_waveform,

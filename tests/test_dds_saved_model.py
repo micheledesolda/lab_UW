@@ -220,6 +220,7 @@ def test_elastic_global_row_published_before_local(
 
     def draw(row, path, **options):
         assert path.name == "global_objective.png"
+        assert path.parent.name == "elastic_material_search"
         saved, = load_pickle_stream(tmp_path / "synthetic.pkl")
         assert row["rec_n"] == saved["rec_n"]
         drawings.append(path)

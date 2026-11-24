@@ -408,5 +408,5 @@ def test_sampled_maps_report_discordant_duplicates(
                         figures.append(fig))
     maps.plot_sampled_sections(sections, "elastic", tmp_path / "map.png")
     fig, = figures
-    assert "Valutazioni 2 · coordinate uniche 1" in fig.axes[0].get_title()
-    assert ("esiti discordanti" in fig._supxlabel.get_text()) == marked
+    assert "Evaluations 2 · unique coordinates 1" in fig.axes[0].get_title()
+    assert ("conflicting samples" in fig._supxlabel.get_text()) == marked

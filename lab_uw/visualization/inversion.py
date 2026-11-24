@@ -148,11 +148,11 @@ def _draw_trace_axes(
         ) else time[-1]
         axis.axvspan(
             lower, upper, color=WINDOW, alpha=.8,
-            label="Finestra di misfit" if i == 0 else None,
+            label="Misfit window" if i == 0 else None,
         )
-    axis.plot(time, observed, color=OBSERVED, label="Osservato", lw=1.4)
-    axis.plot(time, synthetic, color=SIMULATED, label="Simulato", lw=1.4)
-    axis.set(xlabel="Tempo [µs]", ylabel="Ampiezza [u.a.]")
+    axis.plot(time, observed, color=OBSERVED, label="Observed", lw=1.4)
+    axis.plot(time, synthetic, color=SIMULATED, label="Simulated", lw=1.4)
+    axis.set(xlabel="Time [µs]", ylabel="Amplitude [a.u.]")
     if legend:
         axis.legend(fontsize=8, loc="best")
     style_dds_axes(axis)
@@ -188,13 +188,13 @@ def saved_result_title(row):
         if mode is None:
             policy = attrs.get("optimization_policy") or {}
             mode = policy.get("material_mode")
-    phase = "Globale" if global_row else "Locale"
+    phase = "Global" if global_row else "Local"
     if row.get("forward_evaluated") is False:
-        phase += " · modello riusato"
+        phase += " · reused model"
     polarization = str(assembly.get("wave_type", "?")).lstrip("_").upper()
     return (
         f"{phase} {polarization} · record {row['rec_n']}\n"
-        f"{DDS_MODE_LABELS.get(mode, mode or 'modalità non registrata')}"
+        f"{DDS_MODE_LABELS.get(mode, mode or 'mode not recorded')}"
     )
 
 
@@ -269,24 +269,24 @@ def _draw_dds_comparison(axes, row, state):
             frequency_min_mhz=minimum, frequency_max_mhz=maximum,
         )
     except ValueError as error:
-        axis.text(.5, .5, f"Spettro indisponibile\n{error}", ha="center",
+        axis.text(.5, .5, f"Spectrum unavailable\n{error}", ha="center",
                   va="center", transform=axis.transAxes, wrap=True)
         axis.set_axis_off()
         return
     for amplitude, color, label in (
-        (spectra.first_amplitude, OBSERVED, "Osservato"),
-        (spectra.second_amplitude, SIMULATED, "Simulato"),
+        (spectra.first_amplitude, OBSERVED, "Observed"),
+        (spectra.second_amplitude, SIMULATED, "Simulated"),
     ):
         peak = float(np.max(amplitude))
         axis.plot(
             spectra.frequency_mhz, amplitude / peak if peak else amplitude,
             color=color, label=label, lw=1.4,
         )
-    title = "Spettri nella finestra di misfit"
+    title = "Spectra in the misfit window"
     if distance is not None:
         title += rf" · $D_f$={distance:.4g}"
-    axis.set(title=title, xlabel="Frequenza [MHz]",
-             ylabel="Ampiezza normalizzata al picco")
+    axis.set(title=title, xlabel="Frequency [MHz]",
+             ylabel="Peak-normalized amplitude")
     style_dds_axes(axis)
 
 
@@ -309,14 +309,14 @@ def plot_dds_comparisons(rows, output, *, time_tolerance_s=0.):
                 ) from error
         handles, labels = axes[0, 0].get_legend_handles_labels()
         order = sorted(range(len(labels)), key=lambda i: (
-            labels[i] == "Finestra di misfit"
+            labels[i] == "Misfit window"
         ))
         fig.legend([handles[i] for i in order], [labels[i] for i in order],
                    loc="outside upper center", ncols=3, frameon=False)
-        fig.supxlabel("Spettri: media rimossa, Tukey 10%, padding FFT "
-                      "4 × prossima potenza di 2 (minimo 256).\n"
-                      "Df: distanza L²/√2 fra spettri di ampiezza "
-                      "a norma L² unitaria.",
+        fig.supxlabel("Spectra: mean removed, 10% Tukey, FFT padding "
+                      "4 × next power of 2 (minimum 256).\n"
+                      "Df: L²/√2 distance between "
+                      "unit-L² amplitude spectra.",
                       fontsize=8, color=INK)
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -379,7 +379,7 @@ class InversionPlotter(PlotStyle):
                                  layout="constrained")
         _draw_trace_axes(axis, t, sp_recorded, sp_simulated,
                          np.flatnonzero(mask))
-        axis.set_title("Confronto d’onda", color=INK)
+        axis.set_title("Waveform comparison", color=INK)
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
     def plot_original_vs_updated_stf(

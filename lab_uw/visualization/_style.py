@@ -9,9 +9,9 @@ import matplotlib.pyplot as plt
 
 
 DDS_MODE_LABELS = {
-    "kelvin_voigt_fixed_density": "Kelvin–Voigt, densità fissata",
-    "elastic": "Elastico, damping nullo",
-    "kelvin_voigt_variable_density": "Kelvin–Voigt, densità variabile",
+    "kelvin_voigt_fixed_density": "Kelvin–Voigt, fixed density",
+    "elastic": "Elastic, zero damping",
+    "kelvin_voigt_variable_density": "Kelvin–Voigt, variable density",
 }
 
 

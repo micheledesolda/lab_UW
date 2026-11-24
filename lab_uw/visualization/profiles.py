@@ -192,113 +192,6 @@ def plot_shear_and_avg_velocity(rows, out_png: Path) -> None:
     plt.close(fig)
 
 
-def _common_x_ref(rows_with_profiles, *, dx_target=None):
-    """
-    Build a common physical x-axis (cm).
-    Strategy: use the earliest (typically largest) domain as reference.
-    If later grids shrink, we will fill outside-domain with NaNs.
-    """
-    # Sort by time
-    rows_sorted = sorted(
-        rows_with_profiles, key=lambda r: _safe_float(r["acquisition_time_s"]),
-    )
-    x0 = np.asarray(rows_sorted[0]["x_axis_cm"], dtype=float)
-
-    if dx_target is None:
-        # estimate dx from first axis
-        if x0.size < 2:
-            raise ValueError("x_axis_cm too short to infer dx.")
-        dx_target = float(np.median(np.diff(x0)))
-
-    # Build uniform reference axis spanning the first record
-    return np.arange(
-        x0.min(), x0.max() + 0.5 * dx_target, dx_target, dtype=float,
-    )
-
-
-def plot_profile_evolution(
-    rows,
-    out_vel_png: Path,
-    out_damp_png: Path,
-) -> None:
-
-    # Keep only rows that contain profiles and x axis
-    prof_rows = [
-        row for row in rows
-        if row.get("velocity_profile") is not None
-        and row.get("x_axis_cm") is not None
-        and "acquisition_time_s" in row
-    ]
-
-    if not prof_rows:
-        raise RuntimeError("No rows with velocity_profile and x_axis_cm.")
-
-    prof_rows.sort(key=lambda r: _safe_float(r["acquisition_time_s"]))
-
-    # Common physical x reference (cm)
-    x_ref = _common_x_ref(prof_rows)
-
-    # Build matrices
-    t = np.array(
-        [_safe_float(r["acquisition_time_s"]) for r in prof_rows], dtype=float,
-    )
-
-    vel_mat = []
-    damp_mat = []
-    have_damp = True
-
-    for r in prof_rows:
-        x = np.asarray(r["x_axis_cm"], dtype=float)
-        v = np.asarray(r["velocity_profile"], dtype=float)
-        vel_mat.append(_resample_1d(x, v, x_ref))
-
-        d = r.get("damping_profile", None)
-        if d is None:
-            have_damp = False
-        else:
-            d = np.asarray(d, dtype=float)
-            damp_mat.append(_resample_1d(x, d, x_ref))
-
-    vel_mat = np.vstack(vel_mat)  # shape: (nt, nx_ref)
-
-    # ---- Velocity heatmap ----
-    fig, ax = plt.subplots()
-    im = ax.imshow(
-        vel_mat,
-        aspect="auto",
-        origin="lower",
-        interpolation="nearest",
-        extent=[x_ref[0], x_ref[-1], t[0], t[-1]],
-    )
-    ax.set_xlabel("x (cm)")
-    ax.set_ylabel("Time (s)")
-    ax.set_title("Velocity profile evolution")
-    fig.colorbar(im, ax=ax)
-    fig.tight_layout()
-    fig.savefig(out_vel_png, dpi=200)
-    plt.close(fig)
-
-    # ---- Damping heatmap (if present) ----
-    if have_damp and damp_mat:
-        damp_mat = np.vstack(damp_mat)
-
-        fig, ax = plt.subplots()
-        im = ax.imshow(
-            damp_mat,
-            aspect="auto",
-            origin="lower",
-            interpolation="nearest",
-            extent=[x_ref[0], x_ref[-1], t[0], t[-1]],
-        )
-        ax.set_xlabel("x (cm)")
-        ax.set_ylabel("Time (s)")
-        ax.set_title("Damping profile evolution")
-        fig.colorbar(im, ax=ax)
-        fig.tight_layout()
-        fig.savefig(out_damp_png, dpi=200)
-        plt.close(fig)
-
-
 def plot_local_summary(rows, pkl_path: Path) -> None:
     out_g1 = pkl_path.with_name(
         pkl_path.stem + "_gouge1_profiles_vs_time_with_shear.png"
@@ -318,16 +211,6 @@ def plot_local_summary(rows, pkl_path: Path) -> None:
     plot_shear_and_avg_velocity(rows, out1)
     print(f"Saved: {out1}")
 
-    out_vel = pkl_path.with_name(
-        pkl_path.stem + "_velocity_profiles_vs_time.png"
-    )
-    out_dmp = pkl_path.with_name(
-        pkl_path.stem + "_damping_profiles_vs_time.png"
-    )
-    plot_profile_evolution(rows, out_vel, out_dmp)
-    print(f"Saved: {out_vel}")
-    print(f"Saved: {out_dmp}")
-
 
 def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
     """Render native nodal profiles over the saved material regions."""
@@ -344,9 +227,9 @@ def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
         "block": "#e9eef4", "gouge": "#fff0b9", "groove": "#ded9eb",
     }
     quantities = (
-        ("velocity_array", 1e4, "Velocità [m/s]"),
+        ("velocity_array", 1e4, "Velocity [m/s]"),
         ("damping_array", 1e2, "Damping [m²/s]"),
-        ("density_array", 1e3, "Densità [kg/m³]"),
+        ("density_array", 1e3, "Density [kg/m³]"),
     )
     fig, axes = plt.subplots(
         len(rows), len(quantities), squeeze=False,
@@ -358,8 +241,8 @@ def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
             edges = sample_edges(x)
             assembly = state["assembly_dict"]
             names = {
-                "side_block_1": "Blocco 1", "central_block": "Blocco centrale",
-                "side_block_2": "Blocco 2", **assembly.get("block_names", {}),
+                "side_block_1": "Block 1", "central_block": "Central block",
+                "side_block_2": "Block 2", **assembly.get("block_names", {}),
             }
             attrs = state["simulation_attributes"]
             material = row.get("local_material_selection", {})
@@ -401,20 +284,20 @@ def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
                             transform=axis.get_xaxis_transform(),
                         )
                 axis.plot(x, values, color=SIMULATED, lw=1.7)
-                axis.set(xlabel="Posizione [mm]", ylabel=label)
+                axis.set(xlabel="Position [mm]", ylabel=label)
                 if i == 0:
                     axis.set_title(
                         saved_result_title(row), fontsize=10, pad=19,
                     )
                 if key == "damping_array" and mode == "elastic":
                     axis.set_title(
-                        "Damping fissato a zero", fontsize=9, pad=19,
+                        "Damping fixed at zero", fontsize=9, pad=19,
                     )
                 if key == "density_array":
                     density_label = (
-                        "Densità fissata al profilo del seed" if
+                        "Density fixed to the seed profile" if
                         fixed.get("density") == "seed_profile" else
-                        "Densità invertita nei nodi puri del gouge" if
+                        "Density inverted at pure gouge nodes" if
                         attrs.get("local_density_inverted") else ""
                     )
                     if (
@@ -424,7 +307,7 @@ def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
                         rho = row.get("best_gouge_density_g_cm3")
                         if rho is not None:
                             density_label = (
-                                f"Densità gouge fissata: {rho * 1000:g} kg/m³"
+                                f"Fixed gouge density: {rho * 1000:g} kg/m³"
                             )
                     if density_label:
                         axis.set_title(density_label, fontsize=9, pad=19)
@@ -433,15 +316,15 @@ def plot_dds_profiles(rows, output, *, time_tolerance_s=0.):
         from matplotlib.patches import Patch
 
         profile = (
-            "Profilo globale" if "global_best_misfit" in rows[0]
-            else "Profilo locale"
+            "Global profile" if "global_best_misfit" in rows[0]
+            else "Local profile"
         )
         fig.legend(
             [Line2D([], [], color=SIMULATED, label=profile),
-             Patch(facecolor=colors["block"], label="Blocchi"),
+             Patch(facecolor=colors["block"], label="Blocks"),
              Patch(facecolor=colors["gouge"], label="Gouge"),
              Patch(facecolor=colors["groove"], label="Grooves")],
-            [profile, "Blocchi", "Gouge", "Grooves"],
+            [profile, "Blocks", "Gouge", "Grooves"],
             loc="outside upper center", ncols=4, frameon=False,
         )
         output = Path(output)

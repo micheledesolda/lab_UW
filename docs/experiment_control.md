@@ -368,7 +368,10 @@ Nel gruppo `output`, `plot_objective_maps` attiva le mappe campionate e
 `plot_candidate_waveforms` controlla separatamente le figure per
 candidato. `plot_constitutive_maps` controlla i prodotti costitutivi
 esistenti, inclusi i prodotti diagnostici spettrali. Le minimizzazioni
-costitutive sono prodotti distinti dalle sezioni campionate.
+costitutive sono prodotti distinti dalle sezioni campionate. Nel
+workflow DDS tutte le sezioni della ricerca primaria sono riunite in
+`global_objective.png`, nella cartella `joint_impedance_material_search`
+o `elastic_material_search` del record.
 `plot_waveform_comparisons`, `plot_material_profiles`,
 `plot_local_convergence` e `plot_local_summary` selezionano i rispettivi
 prodotti. La cadenza per record resta `plot_save_interval`; le diagnostiche
