@@ -275,3 +275,28 @@ MECHANICAL = _fields(
     boolean="enabled reselect", interval="time_interval_s",
     path="selection_file",
 )
+
+
+# Version 2 groups the controls used to decide which records to process.
+# Advanced fields retain the same types and names in both layouts.
+RECORD_SELECTION = {
+    "mechanical": _fields(
+        text="mode", interval="interval_s", path="saved_interval_file",
+    ),
+    "inspection": {
+        "mode": "text",
+        **{key: kind for key, kind in
+           SECTIONS["diagnostics"]["mechanical_selection_inspection"].items()
+           if key not in {"enabled", "only"}},
+    },
+    "preselection": _fields(
+        text="mode", boolean="save_figures", path="input_npz",
+    ),
+    "consecutive_comparison": {
+        **_fields(text="mode", boolean="save_figures"),
+        **{key: kind for key, kind in
+           SECTIONS["diagnostics"]["wave_difference_diagnostic"].items()
+           if key not in {"enabled", "only", "plot_comparisons"}},
+    },
+    "adaptive_runner": SECTIONS["local_inversion"]["adaptive_inversion"],
+}

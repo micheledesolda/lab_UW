@@ -8,7 +8,10 @@ poetry run python local_optimization_FWI_velocity_1D.py --validate-config
 poetry run python local_optimization_FWI_velocity_1D.py --config percorso/dds.json
 ```
 
-Il [control file DDS](configs/experiments/dds.json) è l’esempio completo e
-il default. Il [formato e i comandi](docs/experiment_control.md) spiegano
-come copiarlo, scegliere il profilo P/S e selezionare i file senza
-perdere la corrispondenza con la sincronizzazione meccanica.
+Il [control file DDS](configs/experiments/dds.json) predefinito carica
+l’[esempio reale S incluso nel pacchetto](lab_uw/examples/dds_s/README.md).
+Il blocco `record_selection` riunisce scelta dei record, figure e
+preselezione. La guida dell’esempio spiega come generare le figure, scegliere
+l’intervallo e avviare l’inversione. Il
+[formato del control file](docs/experiment_control.md) descrive anche
+i profili e la sincronizzazione degli esperimenti personali.

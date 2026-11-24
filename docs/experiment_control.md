@@ -20,8 +20,11 @@ Per esempio, sostituire i campi corrispondenti nella copia con:
     "base_directory": "../laboratorio",
     "uw_files": ["005_reload_ss_1_P", "011_reload_ss_1_P"]
   },
-  "mechanical_selection": {
-    "time_interval_s": [30.0, 120.0]
+  "record_selection": {
+    "mechanical": {
+      "mode": "fixed",
+      "interval_s": [30.0, 120.0]
+    }
   },
   "output": {
     "outfolder_name": "prova_p"
@@ -29,20 +32,45 @@ Per esempio, sostituire i campi corrispondenti nella copia con:
 }
 ```
 
-Il frammento va applicato ai campi della copia completa. La validazione
-risolve percorsi e griglie e controlla il contratto senza leggere forme
+Il frammento va applicato ai campi della copia completa. Aggiornare anche
+i percorsi espliciti dei dati UW, della meccanica, dei blocchi, della STF
+e dell’output, che nel file distribuito puntano all’esempio incluso.
+La validazione risolve percorsi e griglie e controlla il contratto senza leggere forme
 d’onda, metadati sperimentali, matrici P2 o checkpoint, avviare solver,
 aprire finestre o creare cartelle dei risultati. Compatibilità con il
 contenuto dei file, geometria effettiva, Nyquist e copertura della finestra
 sono verificati dai consumatori quando i dati sono disponibili.
 Il filtro DDS richiede `0 < frequency_min_mhz < frequency_cutoff_mhz`.
 
-## Formato 1
+## Formati 2 e 1
 
-- `format_version` vale `1`. Il documento usa JSON standard. Le chiavi
-  sconosciute e duplicate sono errori. I valori vengono copiati e convertiti
-  in ingressi runtime. Il documento originale resta separato dai dati,
-  dagli handler e dallo stato di continuazione.
+Il control file distribuito usa il formato 2. I file personali in
+formato 1 restano leggibili con i nomi e il comportamento precedenti.
+Il lettore accetta JSON con commenti su righe separate che iniziano
+con `//`. Le chiavi sconosciute e duplicate sono errori. I valori vengono copiati e convertiti
+in ingressi runtime. Il documento originale resta separato dai dati,
+dagli handler e dallo stato di continuazione.
+
+### Impostazioni per scegliere i record e proseguire
+
+Nel formato 2 queste opzioni si trovano tutte in `record_selection`.
+
+| Gruppo | Modalità |
+|---|---|
+| `mechanical.mode` | `choose` apre il selettore, `reuse` richiede un intervallo salvato, `fixed` usa `interval_s`, `all` salta la selezione meccanica. |
+| `inspection.mode` | `off`, `save` per salvare le figure e proseguire, `save_only` per fermarsi dopo l’ispezione. |
+| `preselection.mode` | `off`, `save_only` per salvare l’NPZ e fermarsi, `run` per proseguire in memoria, `from_npz` per partire dall’NPZ. |
+| `consecutive_comparison.mode` | `off`, `report` per calcolare il confronto e proseguire, `report_only` per fermarsi dopo il confronto. |
+
+Con `mechanical.mode: reuse`, se il file dell’intervallo salvato manca, la CLI
+segnala un errore esplicito. Per riusare l’intervallo e avviare
+l’inversione scegliere `mechanical.mode: reuse`,
+`preselection.mode: run` e `inspection.mode: off` oppure `save`.
+`preselection.save_figures` e `consecutive_comparison.save_figures`
+controllano separatamente le figure. `adaptive_runner` conserva le
+impostazioni scientifiche e di esecuzione del runner adattivo.
+
+### Regole comuni
 - `experiment.wave_type` sceglie `_p` o `_s`. I valori espliciti di quel
   profilo prevalgono su `profiles.common`, campo per campo anche dentro
   `source`. Le griglie vengono sostituite interamente. Un campo assente
@@ -82,7 +110,8 @@ Il filtro DDS richiede `0 < frequency_min_mhz < frequency_cutoff_mhz`.
 | `profiles.*` e `source` | profilo effettivo, STF HDF5 o sorgente calibrata e `source_receiver_config.source_amplitude` |
 | `profiles.*` scientifico | `velocity_initial_list`, `damping_initial_list`, griglie di impedenza, `min_velocity2simulate`, `max_velocity2simulate`, `maxtime2simulate`, `frequency_min`, `frequency_cutoff`, `misfit_duration_us`, `local_misfit_duration_us` |
 | `preprocessing`, `forward`, `global_search`, `local_inversion`, `diagnostics`, `restart`, `parallelism` | chiavi preesistenti di `params`, inclusi i dizionari annidati |
-| `mechanical_selection` | `params.mechanical_selection` con `experiment_key` derivato da macchina ed esperimento |
+| `record_selection` (formato 2) | Impostazioni di selezione, ispezione, preselezione, confronto consecutivo e runner adattivo |
+| `mechanical_selection` (formato 1) | `params.mechanical_selection` con `experiment_key` derivato da macchina ed esperimento |
 | `output` | politica di salvataggio e percorsi `outdir_path_l2norm` e `outdir_path_image` |
 
 Le convenzioni automatiche partono da
@@ -141,8 +170,8 @@ Una richiesta di mappe distingue il relativo insieme di prodotti.
 Un NPZ con identità uguale viene riusato. Identità assente o diversa
 blocca la pubblicazione su un percorso occupato.
 
-`mechanical_selection.time_interval_s: null` consente di riusare la
-selezione salvata o di sceglierla interattivamente durante la run.
+Nel formato 1, `mechanical_selection.time_interval_s: null` consente
+di riusare la selezione salvata o di sceglierla durante l’esecuzione.
 
 ### Opzioni alternative
 
@@ -432,34 +461,46 @@ diagnostici dei dentini riportano i prodotti indisponibili.
 
 ### Preselezione adattiva e sequenziale (R037)
 
-`diagnostics.adaptive_noise_preselection.enabled` attiva il piano iniziale
-sulle tracce già preparate. Con `export_only: true` il comando termina
-dopo l’esportazione. Con `export_only: false` e
-`adaptive_inversion.mode: "sequential"` prosegue con la ricerca globale
-e il runner sequenziale. La matrice completa resta in memoria con gli
-indici UW originari; il runner riceve la tabella selezionata in ordine.
-Il percorso indipendente in memoria conserva il contratto esistente.
+Con `record_selection.preselection.mode: save_only` il comando termina
+dopo l’esportazione. Con `mode: run` e
+`record_selection.adaptive_runner.mode: sequential` prosegue con la
+ricerca globale e il runner sequenziale. La prima onda selezionata
+fornisce il seed globale e il primo riferimento locale. Il sequenziale
+inverte tutte le onde del piano in ordine e parte dall’ultimo modello
+accettato per ciascuna inversione successiva. Lo stesso criterio vale
+con `from_npz`. La matrice completa resta in memoria con gli indici UW
+originari durante il percorso `run`. Il percorso indipendente in memoria
+conserva il contratto esistente.
 
 `all_gate_decisions.csv` registra le associazioni, gli esiti SNR, il
 riferimento effettivo, le metriche del confronto tra dati e le soglie
 applicate, il motivo della decisione e le finestre congelate. La riga
-globale salva il piano e la sua provenienza. Il gate sequenziale conserva
-la propria attivazione e usa il riferimento locale aggiornato. Le sue
-decisioni e finestre sono registrate a parte. I confronti iniziali non
-producono un obiettivo di inversione.
+globale salva il piano e la sua provenienza. Il gate sequenziale decide
+eventuali riusi nelle esecuzioni senza preselezione. I confronti iniziali
+non producono un obiettivo di inversione. Per reinvertire una vecchia run
+in cui il sequenziale ha riusato onde preselezionate, usare una nuova
+directory di output. Un prefisso già invertito e coerente può essere
+ripreso nella nuova directory.
 
-`adaptive_noise_preselection.plot_comparisons` controlla le immagini del
-piano. `wave_difference_diagnostic.plot_comparisons` controlla quelle
+`record_selection.preselection.save_figures` controlla le immagini del
+piano per le sole onde selezionate dopo il riferimento iniziale. Il CSV
+continua a riportare anche gli scarti. L'export usa la sottocartella con
+il nome del dataset sotto `adaptive_noise_preselection`. A parità di
+ingressi e contratto scientifico riusa la preselezione già salvata,
+anche da una precedente sottocartella con suffisso identificativo.
+Se la cartella standard contiene una preselezione valida con ingressi
+diversi, il nuovo archivio usa una sottocartella con suffisso.
+`record_selection.consecutive_comparison.save_figures` controlla quelle
 del confronto distinto fra acquisizioni consecutive. Entrambe le opzioni
 lasciano invariati calcolo e riepiloghi numerici. I flag sequenziali
 `plot_gate_updates` e `plot_gate_reused_records` controllano anche la
 visualizzazione dei confronti in attesa di conferma secondo il loro esito.
 
 Per proseguire in un secondo processo, impostare
-`adaptive_noise_preselection.input_npz` sul file
-`P_adaptive_selected.npz` o `S_adaptive_selected.npz` prodotto dal
-workflow. Il percorso è relativo al control file. Sono necessari
-`enabled: true`, `export_only: false` e il sequenziale attivo. Il DDS usa
+`record_selection.preselection.mode` a `from_npz` e `input_npz`
+sul file `P_adaptive_selected.npz` o `S_adaptive_selected.npz` prodotto dal
+workflow. Il percorso è relativo al control file. Sono necessari il
+sequenziale attivo e l’ispezione disattivata. Il DDS usa
 i campioni, gli assi (µs), i tempi UW e meccanici (s), la sorgente,
 la geometria e la selezione dell’archivio. Conserva `uw_idx` e usa una
 posizione separata per accedere alla matrice compatta. Il nome dello

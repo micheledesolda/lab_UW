@@ -1,19 +1,126 @@
 {
-  "format_version": 1,
+  "format_version": 2,
   "experiment": {
     "machine_name": "big_biax",
     "experiment_name": "r0072suw03anhdol_6035",
     "wave_type": "_s",
-    "base_directory": null,
-    "uw_directory": null,
-    "mechanical_directory": null,
-    "mechanical_file": null,
-    "blocks_metadata": null,
+    "base_directory": "../../lab_uw/examples/dds_s",
+    "uw_directory": "../../lab_uw/examples/dds_s/waves",
+    "mechanical_directory": "../../lab_uw/examples/dds_s/mechanical",
+    "mechanical_file": "window.tsv",
+    "blocks_metadata": "../../lab_uw/examples/dds_s/blocks.json",
     "blocks": [
       "guglielmi_side1",
       "guglielmi_side2",
       "central_block_titanium"
     ]
+  },
+  // I valori predefiniti generano le diagnostiche e salvano la preselezione.
+  "record_selection": {
+    "mechanical": {
+      // "choose" apre la finestra; "reuse" usa il file salvato.
+      // "fixed" usa interval_s: [inizio, fine]; "all" usa tutte le onde.
+      "mode": "fixed",
+      "interval_s": [3268.65, 4186.46],
+      "saved_interval_file": "../../example_output/dds_s/runin/interval.json"
+    },
+    "inspection": {
+      // Cartella mechanical_selection_inspection: "save" genera le figure e prosegue.
+      // "off" salta le figure; "save_only" si ferma dopo l’ispezione.
+      "mode": "save",
+      "window_us": null,
+      "spectrum_max_mhz": 8.0,
+      "spectral_remove_mean": true,
+      "spectral_taper_fraction": 0.1,
+      "spectral_zero_padding_factor": 4,
+      "save_pdf": false,
+      "processing_memory_mb": 32,
+      "processing_block_rows": 128,
+      "map_max_columns": 1600,
+      "map_max_rows": 1024
+    },
+    "preselection": {
+      // "save_only" salva la preselezione e si ferma; "run" prosegue con l’inversione.
+      // "off" salta la preselezione; "from_npz" legge quella già salvata e la usa per l’inversione.
+      // In "from_npz", input_npz è il percorso del file, relativo a questo control file.
+      // Per tornare a "run" o "save_only", imposta input_npz a null.
+      "mode": "save_only",
+      "input_npz": null,
+      // true salva in initial_comparisons i confronti delle sole onde selezionate
+      // dopo il riferimento iniziale. Il CSV include anche gli scarti.
+      "save_figures": true
+    },
+    "consecutive_comparison": {
+      // Confronta onde consecutive: "report" prosegue, "report_only" si ferma, "off" salta.
+      "mode": "report",
+      // false conserva il report numerico senza figure delle coppie consecutive.
+      "save_figures": false,
+      "window_us": null,
+      "spectral_gamma": null,
+      "taper_fraction": null,
+      "noise_enabled": true,
+      "noise_window_us": null,
+      "noise_end_us": 10.0
+    },
+    "adaptive_runner": {
+      "enabled": true,
+      "mode": "sequential",
+      "initial_model": "local",
+      "velocity_lower_bound_m_s": null,
+      "independent_lower_bound_fraction": 0.25,
+      "gate_enabled": true,
+      "gate_metric": "relative_l2",
+      "signal_window_source": "global",
+      "signal_window_us": null,
+      "minimum_signal_samples": 3,
+      "minimum_signal_energy": 1e-30,
+      "noise_window_us": null,
+      "noise_end_us": 10.0,
+      "gate_noise_quantile": 0.99,
+      "gate_noise_factor": 1.25,
+      "gate_calibration_records": 200,
+      "gate_fallback_noise_multiplier": 2.0,
+      "gate_confirm_records": 2,
+      "gate_strong_factor": 2.0,
+      "first_max_iterations": 500,
+      "update_max_iterations": 500,
+      "plot_gate_updates": true,
+      "plot_gate_reused_records": false,
+      "require_verified_reference": true,
+      "output_subdirectory": "adaptive_noise"
+    }
+  },
+  "output": {
+    "plot_save_interval": 1,
+    "movie_save_interval": 15000,
+    "l2norm_plot": true,
+    "plot_objective_maps": true,
+    "plot_candidate_waveforms": false,
+    "plot_waveform_comparisons": true,
+    "plot_material_profiles": true,
+    "plot_local_convergence": true,
+    "plot_local_summary": true,
+    "plot_constitutive_maps": true,
+    "objective_map_levels": [
+      0.35,
+      0.4,
+      0.45,
+      0.5,
+      0.6,
+      0.75,
+      1,
+      1.25,
+      1.5,
+      2,
+      3,
+      5,
+      10,
+      30,
+      100
+    ],
+    "outfolder_name": "dds_s_example",
+    "results_directory": "../../example_output/dds_s/runin",
+    "images_directory": "../../example_output/dds_s/runin/images"
   },
   "profiles": {
     "common": {
@@ -29,7 +136,7 @@
       "source": {
         "stf_machine": "on_bench",
         "stf_experiment": "STF_pfake500_s250_multichannel",
-        "stf_h5_path": null,
+        "stf_h5_path": "../../lab_uw/examples/dds_s/source/stf.h5",
         "stf_cycle_index": 0,
         "calibrated_source_path": null
       }
@@ -58,7 +165,7 @@
       "maximum_velocity_cm_us": 0.33,
       "waveform_duration_us": 25,
       "misfit_duration_us": 4,
-      "uw_basename": "006_reload_ss_1_S",
+      "uw_basename": "002_runin_S",
       "source": {
         "source_amplitude": 2.6,
         "stf_name": "s_70V_100nm",
@@ -125,12 +232,18 @@
   "global_search": {
     "direct_window_padding_us": 0.1,
     "velocity_contrast_search_enabled": false,
-    "velocity_contrast_log_values": [0.0],
+    "velocity_contrast_log_values": [
+      0.0
+    ],
     "gouge_thickness_search_enabled": false,
-    "gouge_thickness_offset_mm_values": [0.0],
+    "gouge_thickness_offset_mm_values": [
+      0.0
+    ],
     "joint_kinematic_search_enabled": false,
     "density_search_enabled": false,
-    "gouge_density_values_g_cm3": [1.9],
+    "gouge_density_values_g_cm3": [
+      1.9
+    ],
     "global_material_mode": "kelvin_voigt_variable_density",
     "impedance_points_per_wavelength": 4,
     "post_impedance_thickness_search_enabled": false,
@@ -168,101 +281,67 @@
       "forward_consistency_rtol": 1e-08,
       "forward_consistency_atol": 1e-12
     },
-    "adaptive_inversion": {
-      "enabled": true,
-      "mode": "sequential",
-      "initial_model": "local",
-      "velocity_lower_bound_m_s": null,
-      "independent_lower_bound_fraction": 0.25,
-      "gate_enabled": true,
-      "gate_metric": "relative_l2",
-      "signal_window_source": "global",
-      "signal_window_us": null,
-      "minimum_signal_samples": 3,
-      "minimum_signal_energy": 1e-30,
-      "noise_window_us": null,
-      "noise_end_us": 10.0,
-      "gate_noise_quantile": 0.99,
-      "gate_noise_factor": 1.25,
-      "gate_calibration_records": 200,
-      "gate_fallback_noise_multiplier": 2.0,
-      "gate_confirm_records": 2,
-      "gate_strong_factor": 2.0,
-      "first_max_iterations": 500,
-      "update_max_iterations": 500,
-      "plot_gate_updates": true,
-      "plot_gate_reused_records": false,
-      "require_verified_reference": true,
-      "output_subdirectory": "adaptive_noise"
-    },
     "local_spectral_gamma": 0.0,
     "local_objective_taper_fraction": 0.0,
     "local_retain_wavefield": false
-  },
-  "mechanical_selection": {
-    "enabled": true,
-    "time_interval_s": null,
-    "reselect": false,
-    "selection_file": null
   },
   "diagnostics": {
     "diagnostic_plot_only": false,
     "spectral_diagnostics_enabled": true,
     "local_spectral_diagnostics_enabled": true,
-    "wave_difference_diagnostic": {
-      "plot_comparisons": true,
-      "enabled": true,
-      "only": false,
-      "window_us": null,
-      "spectral_gamma": null,
-      "taper_fraction": null,
-      "noise_enabled": true,
-      "noise_window_us": null,
-      "noise_end_us": 10.0
-    },
-    "mechanical_selection_inspection": {
-      "enabled": true,
-      "only": false,
-      "window_us": null,
-      "spectrum_max_mhz": 8.0,
-      "spectral_remove_mean": true,
-      "spectral_taper_fraction": 0.10,
-      "spectral_zero_padding_factor": 4,
-      "save_pdf": false,
-      "processing_memory_mb": 32,
-      "processing_block_rows": 128,
-      "map_max_columns": 1600,
-      "map_max_rows": 1024
-    },
-    "adaptive_noise_preselection": {
-      "input_npz": null,
-      "plot_comparisons": false,
-      "enabled": false,
-      "export_only": false
-    },
     "source_gain_scan": {
       "enabled": false,
       "export_only": false,
       "plot_maps": true,
-      "record_numbers": [334906],
+      "record_numbers": [
+        10938
+      ],
       "window_us": null,
       "velocity_points": 5,
       "damping_points": 5,
       "gain_values": [
-        0.1, 0.11416309914166939, 0.13033213205630634,
-        0.14879120113289246, 0.16986464646342472, 0.1939227447486858,
-        0.22138821534568862, 0.252743647773071, 0.2885399811814427,
-        0.32940618477952466, 0.3760603093086394, 0.4293221037484905,
-        0.4901274189394899, 0.5595446512043951, 0.6387935148963818,
-        0.7292664737217109, 0.8325532074018732, 0.9504685435733489,
-        1.0, 1.0850843457100232, 1.2387659173636685,
-        1.4142135623730951, 1.614510031286931, 1.8431746876702966,
-        2.1042253460391955, 2.4022488679628626, 2.7424817567620736,
-        3.130902166914482, 3.5743349448432555, 4.080571546736739,
-        4.658506940447816, 5.318295896944989, 6.071531417476643,
-        6.931448431551464, 7.9131563448657865, 9.033904523224429,
-        10.31338537721246, 11.774080373049493, 13.44165504930433,
-        15.345409980218513, 17.51879560941249, 20.0
+        0.1,
+        0.11416309914166939,
+        0.13033213205630634,
+        0.14879120113289246,
+        0.16986464646342472,
+        0.1939227447486858,
+        0.22138821534568862,
+        0.252743647773071,
+        0.2885399811814427,
+        0.32940618477952466,
+        0.3760603093086394,
+        0.4293221037484905,
+        0.4901274189394899,
+        0.5595446512043951,
+        0.6387935148963818,
+        0.7292664737217109,
+        0.8325532074018732,
+        0.9504685435733489,
+        1.0,
+        1.0850843457100232,
+        1.2387659173636685,
+        1.4142135623730951,
+        1.614510031286931,
+        1.8431746876702966,
+        2.1042253460391955,
+        2.4022488679628626,
+        2.7424817567620736,
+        3.130902166914482,
+        3.5743349448432555,
+        4.080571546736739,
+        4.658506940447816,
+        5.318295896944989,
+        6.071531417476643,
+        6.931448431551464,
+        7.9131563448657865,
+        9.033904523224429,
+        10.31338537721246,
+        11.774080373049493,
+        13.44165504930433,
+        15.345409980218513,
+        17.51879560941249,
+        20.0
       ]
     }
   },
@@ -284,19 +363,5 @@
     "local_inversion_workers": 1,
     "local_anchor_stride": 1,
     "local_records_per_worker": 1
-  },
-  "output": {
-    "plot_save_interval": 1,
-    "movie_save_interval": 15000,
-    "l2norm_plot": true,
-    "plot_objective_maps": true,
-    "plot_candidate_waveforms": false,
-    "plot_waveform_comparisons": true,
-    "plot_material_profiles": true,
-    "plot_local_convergence": true,
-    "plot_local_summary": true,
-    "plot_constitutive_maps": true,
-    "objective_map_levels": [0.35, 0.40, 0.45, 0.50, 0.60, 0.75, 1, 1.25, 1.5, 2, 3, 5, 10, 30, 100],
-    "outfolder_name": "test_2026-11_19"
   }
 }

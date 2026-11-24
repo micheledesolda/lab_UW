@@ -14,7 +14,8 @@ import numpy as np
 from lab_uw.data_io.paths import ProjectPaths
 
 from ._schema import (
-    EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, SECTIONS, _fields,
+    EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, RECORD_SELECTION,
+    SECTIONS, _fields,
 )
 
 DEFAULT_CONTROL_RELATIVE_PATH = Path("configs/experiments/dds.json")
@@ -37,12 +38,17 @@ def _invalid_constant(value):
 
 
 def read_control_file(path: str | Path):
-    """Read standard JSON and reject duplicate keys and NaN/Infinity."""
+    """Read JSON with optional whole-line // comments."""
     with Path(path).expanduser().open(encoding="utf-8") as stream:
-        return json.load(
-            stream, object_pairs_hook=_json_object,
-            parse_constant=_invalid_constant,
+        # Preserve line numbers for JSON syntax errors.
+        content = "".join(
+            "\n" if line.lstrip().startswith("//") else line
+            for line in stream
         )
+    return json.loads(
+        content, object_pairs_hook=_json_object,
+        parse_constant=_invalid_constant,
+    )
 
 
 def _number(value):
@@ -371,6 +377,74 @@ def validate_preselection_entry(params):
         raise ValueError("Preselection requires adaptive inversion settings.")
 
 
+def _unpack_record_selection(document):
+    """Map the grouped controls to the existing workflow settings."""
+    options = document.pop("record_selection")
+    _require(options, RECORD_SELECTION, "record_selection")
+
+    def take_mode(group, modes):
+        control = options[group]
+        mode = control.pop("mode", None)
+        if mode not in modes:
+            raise ValueError(
+                f"record_selection.{group}.mode: expected "
+                + ", ".join(modes)
+            )
+        return mode, control
+
+    mechanical_mode, mechanical = take_mode(
+        "mechanical", ("choose", "reuse", "fixed", "all"),
+    )
+    interval = mechanical.get("interval_s")
+    if (interval is not None) != (mechanical_mode == "fixed"):
+        raise ValueError(
+            "record_selection.mechanical.interval_s is required in fixed "
+            "mode and must be null or omitted in other modes"
+        )
+    document["mechanical_selection"] = {
+        "enabled": mechanical_mode != "all",
+        "reselect": mechanical_mode == "choose",
+        "require_saved_interval": mechanical_mode == "reuse",
+        "time_interval_s": interval,
+        "selection_file": mechanical.get("saved_interval_file"),
+    }
+    inspection_mode, inspection = take_mode(
+        "inspection", ("off", "save", "save_only"),
+    )
+    preselection_mode, preselection = take_mode(
+        "preselection", ("off", "save_only", "run", "from_npz"),
+    )
+    if bool(preselection.get("input_npz")) != (preselection_mode == "from_npz"):
+        raise ValueError(
+            "record_selection.preselection.input_npz is required in "
+            "from_npz mode and must be null or omitted in other modes"
+        )
+    comparison_mode, comparison = take_mode(
+        "consecutive_comparison", ("off", "report", "report_only"),
+    )
+    save_comparisons = comparison.pop("save_figures", True)
+    document["diagnostics"].update(
+        mechanical_selection_inspection=dict(
+            inspection, enabled=inspection_mode != "off",
+            only=inspection_mode == "save_only",
+        ),
+        adaptive_noise_preselection={
+            "enabled": preselection_mode != "off",
+            "export_only": preselection_mode == "save_only",
+            "plot_comparisons": preselection.get("save_figures", False),
+            "input_npz": preselection.get("input_npz"),
+        },
+        wave_difference_diagnostic=dict(
+            comparison, enabled=comparison_mode != "off",
+            only=comparison_mode == "report_only",
+            plot_comparisons=save_comparisons,
+        ),
+    )
+    document["local_inversion"]["adaptive_inversion"] = options[
+        "adaptive_runner"
+    ]
+
+
 def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
     """Resolve and validate a document without experimental I/O.
 
@@ -385,10 +459,30 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
         "profiles": {name: PROFILE for name in ("common", "_s", "_p")},
         "mechanical_selection": MECHANICAL,
     }
+    if isinstance(document, dict) and "format_version" in document:
+        version = document["format_version"]
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError("Unsupported control format_version (1 or 2)")
+    else:
+        version = 1
+    if version == 2:
+        schema.pop("mechanical_selection")
+        schema["record_selection"] = RECORD_SELECTION
+        schema["local_inversion"] = {
+            key: kind for key, kind in SECTIONS["local_inversion"].items()
+            if key != "adaptive_inversion"
+        }
+        schema["diagnostics"] = {
+            key: kind for key, kind in SECTIONS["diagnostics"].items()
+            if key not in {
+                "mechanical_selection_inspection",
+                "adaptive_noise_preselection", "wave_difference_diagnostic",
+            }
+        }
     resolved = _read_section(document, schema, directory, "control")
     _require(resolved, schema, "control")
-    if resolved["format_version"] != 1:
-        raise ValueError("Unsupported control format_version (expected 1)")
+    if version == 2:
+        _unpack_record_selection(resolved)
     experiment = resolved["experiment"]
     _require(
         experiment, ("machine_name", "experiment_name", "wave_type", "blocks"),
@@ -519,7 +613,7 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
     if isinstance(files, str):
         files = [files]
     return {
-        "format_version": 1,
+        "format_version": version,
         "control_file": control_path,
         "control_document_sha256": hashlib.sha256(
             json.dumps(document, sort_keys=True, allow_nan=False).encode()

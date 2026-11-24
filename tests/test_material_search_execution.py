@@ -224,6 +224,7 @@ def test_physical_modes_with_dds_forward_and_restart(
         local_spectral_diagnostics_enabled=False,
     )
     params["adaptive_inversion"]["enabled"] = False
+    params["adaptive_noise_preselection"]["enabled"] = False
     params["local_optimizer"].update(
         parameterization=coordinates, density_bounds_g_cm3=[1.8, 3.2],
     )

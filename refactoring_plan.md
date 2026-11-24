@@ -612,3 +612,35 @@ seguenti, salvo migrazione di import quando necessaria.
   richiedono una nuova preparazione e l’ingresso NPZ è riservato al
   sequenziale. R035–R037 completano le funzionalità preliminari richieste.
   V0–V6 restano da avviare.
+
+### Esempio DDS — confronti della preselezione
+
+Le figure iniziali mostrano le sole onde selezionate con un confronto
+effettivo. Il CSV conserva tutte le decisioni. Il control file dell'esempio
+produce il report consecutivo senza le relative figure. L'export usa una
+cartella con il nome del dataset e riusa la preselezione compatibile dopo
+aver verificato checksum, provenienza e contratto scientifico. Gli export
+con il vecchio suffisso possono essere riusati nella nuova cartella.
+Verifica circoscritta alle regressioni DDS e alla validazione del control
+file. Nessuna campagna di laboratorio eseguita.
+
+Il control file locale punta esplicitamente all'NPZ dell'esempio.
+Verificati la validazione CLI e il caricamento applicativo delle 29 onde
+salvate. Il driver annuncia archivio e conteggio prima di avviare o
+riprendere il sequenziale. Nessuna inversione reale rilanciata.
+
+### Esempio DDS S — run-in 002
+
+La B-scan originale `002_runin_S.bscan.tsv` e il segmento meccanico
+con i due trigger reali sostituiscono il precedente estratto nell’esempio
+incluso. La CLI standard ha associato 9.179 onde, salvato 527 onde
+preselezionate e generato le figure di ispezione e preselezione.
+Verificati il caricamento dell’NPZ, i dati nel wheel e 85 test mirati.
+La verifica reale si ferma prima dell’inversione.
+
+Verifica dei commit tematici. Passati 28 test mirati sui grafici e 47
+su preselezione e continuazione. La preselezione preserva gli archivi
+di geometrie diverse e rifiuta un archivio incompatibile sul percorso
+standard. Nella suite completa passano 300 test. I due errori relativi
+alle API JSON e quello sui metadati TSV multicanale sono riprodotti
+anche su 3da5ef5.

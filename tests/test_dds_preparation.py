@@ -32,9 +32,9 @@ def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
         base_directory=".", uw_directory="traces", wave_type=f"_{wave}",
         uw_files=[basename],
     )
-    for name in ("mechanical_selection_inspection",
-                 "wave_difference_diagnostic"):
-        document["diagnostics"][name]["enabled"] = False
+    selection = document["record_selection"]
+    for name in ("inspection", "consecutive_comparison", "preselection"):
+        selection[name]["mode"] = "off"
     document["output"].update(
         results_directory="dds-results", images_directory="dds-images",
         l2norm_plot=False,

@@ -914,6 +914,11 @@ def resolve_mechanical_interval(mechanical, paired, settings, chooser=None):
                 f"{path}"
             )
         interval = _interval(payload["time_interval_s"])
+    elif settings.get("require_saved_interval", False):
+        raise ValueError(
+            f"Saved mechanical interval not found: {path}. "
+            "Set record_selection.mechanical.mode to 'choose' or 'fixed'."
+        )
     else:
         if chooser is None:
             from lab_uw.visualization.interactive import (

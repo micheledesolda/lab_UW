@@ -1,0 +1,45 @@
+{
+  "guglielmi_side1": {
+    "units": "cm,cm/mus",
+    "x": 5,
+    "y": 5,
+    "z": 3.0,
+    "z_pzt2grove": 1.65,
+    "h_grooves": 0.05,
+    "pzt_layer_width": 0.05,
+    "pzt_layer_size": 0.7,
+    "pla_layer_width": 0.0,
+    "velocity_s": 0.32,
+    "velocity_p": 0.5751,
+    "pzt_velocity_s": 0.208,
+    "pzt_velocity_p": 0.425,
+    "pla_velocity_s": 0.159,
+    "pla_velocity_p": 0.27
+  },
+  "guglielmi_side2": {
+    "units": "cm,cm/mus",
+    "x": 5,
+    "y": 5,
+    "z": 3.0,
+    "z_pzt2grove": 1.65,
+    "h_grooves": 0.05,
+    "pzt_layer_width": 0.05,
+    "pzt_layer_size": 0.7,
+    "pla_layer_width": 0.0,
+    "velocity_s": 0.32,
+    "velocity_p": 0.5751,
+    "pzt_velocity_s": 0.208,
+    "pzt_velocity_p": 0.425,
+    "pla_velocity_s": 0.159,
+    "pla_velocity_p": 0.27
+  },
+  "central_block_titanium": {
+    "units": "cm,cm/mus",
+    "x": 5,
+    "y": 8,
+    "z": 3.0,
+    "h_grooves": 0.05,
+    "velocity_s": 0.307,
+    "velocity_p": 0.61
+  }
+}

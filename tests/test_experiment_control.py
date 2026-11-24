@@ -24,7 +24,11 @@ from lab_uw.configuration.experiment import (
 
 @pytest.fixture
 def document():
-    return read_control_file(DEFAULT_CONTROL_FILE)
+    control = read_control_file(DEFAULT_CONTROL_FILE)
+    control["record_selection"]["mechanical"].update(mode="all", interval_s=None)
+    control["record_selection"]["inspection"]["mode"] = "off"
+    control["record_selection"]["preselection"]["mode"] = "off"
+    return control
 
 
 def test_profiles_and_relative_paths(document, tmp_path):
@@ -33,7 +37,7 @@ def test_profiles_and_relative_paths(document, tmp_path):
     default = resolve_experiment(document, control_path=control)
     assert document == original
     assert default["wave_type"] == "_s"
-    assert default["uw_files"] == ["006_reload_ss_1_S"]
+    assert default["uw_files"] == ["002_runin_S"]
     assert (default["params"]["source_receiver_config"]["source_amplitude"]
             == 2.6)
 
@@ -68,7 +72,7 @@ def test_profiles_and_relative_paths(document, tmp_path):
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
-        (("format_version",), 2, "format_version"),
+        (("format_version",), 3, "format_version"),
         (("experiment", "wave_type"), "S", "wave_type"),
         (("experiment", "uw_files"), [], "uw_files"),
         (("profiles", "_s", "velocity_values_cm_us"),
@@ -78,13 +82,13 @@ def test_profiles_and_relative_paths(document, tmp_path):
         (("local_inversion", "local_optimizer", "memory"), True, "memory"),
         (("forward", "receiver_quantity"), "stress", "local adjoint"),
         (("global_search", "teeth_bank_enabled"), True, "original FD"),
-        (("local_inversion", "adaptive_inversion", "plot_reused_records"),
+        (("record_selection", "adaptive_runner", "plot_reused_records"),
          True, "plot_reused_records"),
-        (("diagnostics", "mechanical_selection_inspection", "script_path"),
+        (("record_selection", "inspection", "script_path"),
          None, "unknown keys"),
-        (("diagnostics", "mechanical_selection_inspection",
+        (("record_selection", "inspection",
           "spectral_taper_fraction"), 1.1, "spectral_taper_fraction"),
-        (("diagnostics", "mechanical_selection_inspection",
+        (("record_selection", "inspection",
           "spectral_zero_padding_factor"), 0, "spectral_zero_padding_factor"),
     ],
 )
@@ -136,7 +140,7 @@ def test_effective_configuration_is_fresh_and_never_overwrites(tmp_path):
 
 
 def test_alternatives_can_be_enabled_without_reading_files(document, tmp_path):
-    document["local_inversion"]["adaptive_inversion"]["enabled"] = False
+    document["record_selection"]["adaptive_runner"]["enabled"] = False
     document["local_inversion"]["run_local_inversion"] = False
     document["global_search"].update(
         teeth_bank_enabled=True,
@@ -185,7 +189,7 @@ def test_legacy_can_keep_unused_local_policy(document, workflow):
     policy = _legacy_control(document)
     if workflow == "global":
         document["local_inversion"]["run_local_inversion"] = False
-        document["local_inversion"]["adaptive_inversion"]["enabled"] = False
+        document["record_selection"]["adaptive_runner"]["enabled"] = False
     else:
         document["diagnostics"]["diagnostic_plot_only"] = True
     runtime = resolve_experiment(document, control_path=DEFAULT_CONTROL_FILE)
@@ -196,7 +200,7 @@ def test_legacy_can_keep_unused_local_policy(document, workflow):
 def test_adaptive_output_folder(document, tmp_path, directory):
     from lab_uw.execution.selection import prepare_params
 
-    document["local_inversion"]["adaptive_inversion"].update(
+    document["record_selection"]["adaptive_runner"].update(
         output_subdirectory=directory,
     )
     runtime = resolve_experiment(document, control_path=tmp_path / "dds.json")
@@ -262,7 +266,7 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     elif case == "ordering":
         document["profiles"]["common"]["frequency_cutoff_mhz"] = 0.1
     elif case == "folder":
-        document["local_inversion"]["adaptive_inversion"][
+        document["record_selection"]["adaptive_runner"][
             "output_subdirectory"
         ] = "../escape"
     else:
@@ -305,7 +309,7 @@ def test_independent_worker_policy_reaches_dispatch(
     from lab_uw.execution.local import resolve_worker_count
     from lab_uw.execution import independent
 
-    document["local_inversion"]["adaptive_inversion"]["mode"] = "independent"
+    document["record_selection"]["adaptive_runner"]["mode"] = "independent"
     if workers == "omitted":
         del document["parallelism"]["local_inversion_workers"]
     else:
@@ -364,7 +368,7 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
     from lab_uw.modeling.modeler import UltrasonicModeler
 
     document["local_inversion"]["run_local_inversion"] = False
-    document["local_inversion"]["adaptive_inversion"]["enabled"] = False
+    document["record_selection"]["adaptive_runner"]["enabled"] = False
     options = ({"material_indices": [0]} if backend == "teeth_bank"
                else {"materials": [{"rho": 2., "cs": 1.2, "nu": .25}]})
     if window != "omitted":
@@ -595,3 +599,78 @@ def test_joint_contract_uses_resolved_axes(document, explicit, axis):
         require_global_material(
             row, dict(params, gouge_thickness_points_per_wavelength=8),
         )
+
+
+def test_grouped_mechanical_modes_use_the_saved_interval(document, tmp_path):
+    from lab_uw.execution.selection import resolve_mechanical_interval
+
+    mechanical = document["record_selection"]["mechanical"]
+    mechanical["saved_interval_file"] = "interval.json"
+    mechanical["mode"] = "choose"
+    path = tmp_path / "control.json"
+
+    def resolve(settings):
+        return resolve_mechanical_interval(
+            None, None, settings, chooser=lambda *_: pytest.fail("Opened GUI"),
+        )
+
+    settings = resolve_experiment(document, control_path=path)["params"]
+    assert resolve_mechanical_interval(
+        None, None, settings["mechanical_selection"],
+        chooser=lambda *_: (10., 12.),
+    ) == (10., 12.)
+    mechanical["mode"] = "reuse"
+    settings = resolve_experiment(document, control_path=path)["params"]
+    assert resolve(settings["mechanical_selection"]) == (10., 12.)
+    mechanical["saved_interval_file"] = "missing.json"
+    settings = resolve_experiment(document, control_path=path)["params"]
+    with pytest.raises(ValueError, match="Saved mechanical interval not found"):
+        resolve(settings["mechanical_selection"])
+    mechanical.update(mode="fixed", interval_s=[20., 22.])
+    settings = resolve_experiment(document, control_path=path)["params"]
+    assert resolve(settings["mechanical_selection"]) == (20., 22.)
+
+
+@pytest.mark.parametrize(("mode", "enabled", "export_only"), [
+    ("off", False, False), ("save_only", True, True), ("run", True, False),
+])
+def test_grouped_preselection_modes(document, tmp_path, mode, enabled,
+                                    export_only):
+    group = document["record_selection"]
+    group["preselection"]["mode"] = mode
+    group["inspection"]["mode"] = "off"
+    config = resolve_experiment(document, control_path=tmp_path / "control.json")
+    assert config["params"]["adaptive_noise_preselection"]["enabled"] == enabled
+    assert config["params"]["adaptive_noise_preselection"]["export_only"] == (
+        export_only
+    )
+    assert not config["params"]["mechanical_selection_inspection"]["enabled"]
+
+
+def test_grouped_npz_path_is_explicit_and_relative(document, tmp_path):
+    group = document["record_selection"]
+    group["inspection"]["mode"] = "off"
+    group["preselection"].update(mode="from_npz", input_npz="prepared.npz")
+    path = tmp_path / "control.json"
+    result = resolve_experiment(document, control_path=path)
+    assert result["params"]["adaptive_noise_preselection"]["input_npz"] == (
+        tmp_path / "prepared.npz"
+    )
+    with pytest.raises(ValueError, match="input_npz is required"):
+        group["preselection"]["input_npz"] = None
+        resolve_experiment(document, control_path=path)
+
+
+def test_format_one_still_loads(document, tmp_path):
+    from lab_uw.configuration.experiment import _unpack_record_selection
+
+    # Translate just the fixture to the original serialized layout.
+    path = tmp_path / "control.json"
+    current = resolve_experiment(document, control_path=path)
+    _unpack_record_selection(document)
+    document["format_version"] = 1
+    document["mechanical_selection"].pop("require_saved_interval")
+    old = resolve_experiment(document, control_path=path)
+    for key in ("adaptive_noise_preselection", "adaptive_inversion",
+                "mechanical_selection_inspection", "wave_difference_diagnostic"):
+        assert old["params"][key] == current["params"][key]
