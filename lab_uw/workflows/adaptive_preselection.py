@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from shutil import copyfile
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from zipfile import BadZipFile
@@ -155,9 +156,15 @@ def load_preselection(
     path, params, wave_type, update_assembly, *, configuration=None,
 ):
     """Read prepared inputs and retain original record identities."""
+    return _restore_preselection(
+        *_read_npz(path), params, wave_type, update_assembly, configuration,
+    )
+
+
+def _restore_preselection(m, fields, params, wave_type, update_assembly,
+                          configuration):
     import pandas as pd
 
-    m, fields = _read_npz(path)
     required = {
         "selected_waveforms", "time_us", "source_waveform", "source_time_us",
         "signal_mask", "noise_mask", "original_uw_indices",
@@ -294,6 +301,39 @@ def _publish_npz(path, identity, **arrays):
     raise ValueError(f"Incompatible adaptive export already at {path}")
 
 
+def _record_geometry(base, row, update_assembly):
+    geometry = deepcopy(base)
+    update_assembly(assembly_dict=geometry, mech_data=row)
+    return _plain(geometry)
+
+
+def _remove_old_comparisons(directory):
+    for path in directory.glob("preselection_ref_*_data_change.*"):
+        if path.suffix in {".png", ".json"}:
+            path.unlink()
+
+
+def _plot_selected_comparisons(out, plan, rows, time, data, signal, noise):
+    from lab_uw.data_io.adaptive_results import _gate_stem, record_gate
+
+    directory = out / "initial_comparisons"
+    for i, entry in plan.items():
+        if not entry["selected"] or not entry["decision"]:
+            continue
+        decision = entry["decision"]
+        stem = _gate_stem("preselection", decision)
+        png, report = (directory / f"{stem}.{ext}" for ext in ("png", "json"))
+        if png.is_file() and report.is_file():
+            continue
+        reference = rows[entry["reference_position"]]
+        record_gate(
+            time=time, reference=data[int(reference.uw_idx)],
+            current=data[int(rows[int(i)].uw_idx)],
+            signal_mask=signal, noise_mask=noise, decision=decision,
+            output_directory=directory, prefix="preselection", append_csv=False,
+        )
+
+
 def select_and_export(
     *,
     update_assembly,
@@ -380,6 +420,121 @@ def select_and_export(
             "Adaptive preselection requires unique chronological waveform"
             " rows."
         )
+    # Include every mechanical association, even if it did not match.
+    # Hash the trace bytes only for records used by the preselection.
+    source = np.asarray(stf_handler.waveform_data)
+    source_time = np.asarray(stf_handler.metadata["time_ax_waveform"])
+    inputs = dict(
+        infile=str(infile_path),
+        rows=[row._asdict() for row in rows],
+        assembly=assembly_dict,
+        waveform_metadata=waveform_metadata,
+        source_metadata=stf_handler.metadata,
+        settings=selection.restart_settings(s),
+        minimum_SNR=params.get("minimum_SNR", 0.0),
+        taper=taper,
+        direct_window_padding_us=params.get("direct_window_padding_us"),
+        velocity_initial_list=params.get("velocity_initial_list"),
+    )
+    scientific_contract = _scientific_contract(params, stf_handler)
+    experiment = _experiment_identity(configuration)
+    automatic = s["signal_window_us"] is None
+    local = automatic and s["signal_window_source"] == "local"
+    if local:
+        inputs["local_misfit_duration_us"] = params["local_misfit_duration_us"]
+    elif automatic:
+        inputs["misfit_duration_us"] = params["misfit_duration_us"]
+
+    def fingerprint(signal=None):
+        values = dict(inputs, local_signal_mask=signal) if local else inputs
+        digest = hashlib.sha256(
+            json.dumps(_plain(values), sort_keys=True, allow_nan=False).encode()
+        )
+        for array in (time, source, source_time):
+            selection.update_array_digest(digest, array)
+        for index in ids:
+            selection.update_array_digest(digest, data[index])
+        return digest.hexdigest()
+
+    root = Path(params["outdir_path_l2norm"]) / "adaptive_noise_preselection"
+    stem = Path(infile_path).stem
+    out = root / stem
+    prefix = str(assembly_dict["wave_type"]).lstrip("_").upper()
+    dest = out / f"{prefix}_adaptive_selected.npz"
+    # Recognize previous exports as well as the stable output location.
+    mask_digests = {}
+    for candidate in (dest, *sorted(root.glob(f"{stem}_*/{dest.name}"))):
+        if not candidate.is_file():
+            continue
+        try:
+            previous, arrays = _read_npz(candidate)
+        except ValueError as error:
+            if candidate == dest:
+                raise ValueError(
+                    f"Incompatible adaptive export already at {dest}"
+                ) from error
+            continue
+        if (
+            previous["scientific_contract"] != scientific_contract
+            or previous["experiment"] != experiment
+        ):
+            continue
+        signal = arrays["signal_mask"]
+        key = signal.tobytes() if local else None
+        if key not in mask_digests:
+            mask_digests[key] = fingerprint(signal)
+        if previous["preselection_inputs_digest"] != mask_digests[key]:
+            continue
+        # Legacy input digests did not include the geometry callback result.
+        if any(
+            _record_geometry(assembly_dict, row, update_assembly) != geometry
+            for row, geometry in zip(
+                paired.iloc[arrays["original_paired_positions"]].itertuples(index=False),
+                map(json.loads, arrays["assembly_by_record_json"]),
+                strict=True,
+            )
+        ):
+            continue
+        saved = _restore_preselection(
+            previous, arrays, params, prefix, update_assembly, configuration,
+        )
+        frozen = saved["frozen"]
+        plan = {int(i): entry for i, entry in frozen["plan"].items()}
+        selected_positions = [i for i, entry in plan.items() if entry["selected"]]
+        selected_original = arrays["original_paired_positions"]
+        params["_adaptive_preselection"] = frozen
+        if candidate != dest:
+            out.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(candidate, dest)
+            except FileExistsError:
+                dest, out = candidate, candidate.parent
+            else:
+                for name in ("selected_mechanical_data.csv",
+                             "all_gate_decisions.csv", "selection_summary.json"):
+                    product = candidate.with_name(name)
+                    if product.is_file():
+                        copyfile(product, out / name)
+        if o.get("plot_comparisons", False):
+            _plot_selected_comparisons(
+                out, plan, valid_rows, time, data, signal, arrays["noise_mask"],
+            )
+        print(
+            f"Adaptive noise preselection already computed. Reusing {dest}",
+            flush=True,
+        )
+        return dict(
+            paired=paired.iloc[selected_original].copy(),
+            waveforms=arrays["selected_waveforms"], path=dest, plan=plan,
+            manifest=dict(
+                anchor=selected_positions[0], signal_mask=signal,
+                noise_mask=arrays["noise_mask"],
+                global_seed={"assembly_dict": deepcopy(assembly_dict)},
+            ),
+            selected_positions=selected_positions,
+            selected_original_positions=selected_original,
+        )
+
     # Original global search starts at the first acquisition passing its
     # SNR gate.
     snrs = []
@@ -397,8 +552,6 @@ def select_and_export(
         raise ValueError(
             "No acquisition passes minimum_SNR for the adaptive reference."
         )
-    automatic = s["signal_window_us"] is None
-    local = automatic and s["signal_window_source"] == "local"
     if local:
         # There is no fitted model at this stage. Use the anchor
         # geometry and any supplied velocities, otherwise the median
@@ -442,35 +595,8 @@ def select_and_export(
     plan = selection.plan_records(
         update_assembly, manifest, valid_rows, data, planning_params
     )
-    # Include every mechanical association, even if it did not match.
-    # Hash the trace bytes only for records used by the preselection.
-    source = np.asarray(stf_handler.waveform_data)
-    source_time = np.asarray(stf_handler.metadata["time_ax_waveform"])
-    inputs = dict(
-        infile=str(infile_path),
-        rows=[row._asdict() for row in rows],
-        assembly=assembly_dict,
-        waveform_metadata=waveform_metadata,
-        source_metadata=stf_handler.metadata,
-        settings=selection.restart_settings(s),
-        minimum_SNR=params.get("minimum_SNR", 0.0),
-        taper=taper,
-        direct_window_padding_us=params.get("direct_window_padding_us"),
-        velocity_initial_list=params.get("velocity_initial_list"),
-    )
-    if local:
-        inputs["local_misfit_duration_us"] = params["local_misfit_duration_us"]
-        inputs["local_signal_mask"] = signal
-    elif automatic:
-        inputs["misfit_duration_us"] = params["misfit_duration_us"]
-    digest = hashlib.sha256(
-        json.dumps(_plain(inputs), sort_keys=True, allow_nan=False).encode()
-    )
-    for array in (time, source, source_time):
-        selection.update_array_digest(digest, array)
-    for index in ids:
-        selection.update_array_digest(digest, data[index])
-    inputs_digest = digest.hexdigest()
+    key = signal.tobytes() if local else None
+    inputs_digest = mask_digests.get(key) or fingerprint(signal)
     selected_positions = [i for i, e in plan.items() if e["selected"]]
     selected = valid.iloc[selected_positions].copy()
     selected_uw = np.asarray(selected["uw_idx"], dtype=np.int64)
@@ -496,7 +622,7 @@ def select_and_export(
         schema=2,
         product_type="adaptive_noise_preselection",
         input_file=str(infile_path),
-        experiment=_experiment_identity(configuration),
+        experiment=experiment,
         wave_type=str(assembly_dict["wave_type"]).lstrip("_").upper(),
         original_mechanical_selection_rows=len(paired),
         valid_mechanical_rows=len(valid),
@@ -514,7 +640,7 @@ def select_and_export(
         waveform_metadata=waveform_metadata,
         base_assembly=assembly_dict,
         units=dict(waveform_time="us", source_time="us", acquisition_time="s"),
-        scientific_contract=_scientific_contract(params, stf_handler),
+        scientific_contract=scientific_contract,
         preselection_inputs_digest=inputs_digest,
         processing=dict(
             additional_filter=False,
@@ -565,13 +691,10 @@ def select_and_export(
     _validate_selected_samples(
         selected_waveforms, time, source, source_time, signal, noise,
     )
-    root = (
-        Path(params["outdir_path_l2norm"]) / "adaptive_noise_preselection"
-    )
-    out = root / f"{Path(infile_path).stem}_{export_identity[:12]}"
+    if dest.exists():
+        out = root / f"{stem}_{export_identity[:12]}"
+        dest = out / dest.name
     out.mkdir(parents=True, exist_ok=True)
-    prefix = str(assembly_dict["wave_type"]).lstrip("_").upper()
-    dest = out / f"{prefix}_adaptive_selected.npz"
     arrays = dict(
         selected_waveforms=selected_waveforms,
         time_us=time,
@@ -601,6 +724,7 @@ def select_and_export(
         json.dumps(metadata, allow_nan=False)
     )
     _publish_npz(dest, export_identity, **arrays)
+    _remove_old_comparisons(out / "initial_comparisons")
     selected.to_csv(
         out / "selected_mechanical_data.csv",
         index=False,
@@ -670,19 +794,7 @@ def select_and_export(
                 item["reference_rec_n"] = record
             w.writerow(item)
     if o.get("plot_comparisons", False):
-        from lab_uw.data_io.adaptive_results import record_gate
-
-        for i, entry in plan.items():
-            if entry["decision"]:
-                reference = valid_rows[entry["reference_position"]]
-                record_gate(
-                    time=time, reference=data[int(reference.uw_idx)],
-                    current=data[int(valid_rows[i].uw_idx)],
-                    signal_mask=signal, noise_mask=noise,
-                    decision=entry["decision"],
-                    output_directory=out / "initial_comparisons",
-                    prefix="preselection", append_csv=False,
-                )
+        _plot_selected_comparisons(out, plan, valid_rows, time, data, signal, noise)
     _json(out / "selection_summary.json", metadata)
     params["_adaptive_preselection"] = dict(
         frozen, inputs_digest=inputs_digest, signal_mask=signal,

@@ -125,6 +125,8 @@ def test_sequential_preselection_memory_npz_and_resume(
     path = tmp_path / "input.tsv"
     mem = tmp_path / "memory"
     mem.mkdir()
+    no_second_gate = Mock(side_effect=AssertionError("Preselected wave gated"))
+    monkeypatch.setattr(sequential, "gate_decision", no_second_gate)
     original_global = driver.global_search_homogeneus
 
     def check_preselection_first(**kwargs):
@@ -151,9 +153,15 @@ def test_sequential_preselection_memory_npz_and_resume(
     assert memory_rows[-1]["gouge_thickness_1_cm"] == .062
     plan = memory_rows[0]["adaptive_preselection"]
     assert plan["selected_records"] == [41, 52]
-    assert memory_rows[-1]["adaptive_inversion"]["decision"][
-        "window_source"
-    ] == "sequential_reference"
+    for row in memory_rows[1:]:
+        assert row["forward_evaluated"] is True
+        assert row["adaptive_inversion"]["optimized"]
+        assert row["adaptive_inversion"]["decision"] == {}
+        assert row["adaptive_inversion"]["selection_source"] == (
+            "adaptive_preselection"
+        )
+        assert row["adaptive_state"]["reference_rec_n"] == row["rec_n"]
+    assert memory_rows[0]["idx_wave"] == plan["selected_uw_indices"][0]
     npz, = mem.rglob("*.npz")
     frozen_npz = npz.read_bytes()
     if unused_nan:
@@ -228,6 +236,20 @@ def test_sequential_preselection_memory_npz_and_resume(
         completed = result.read_bytes()
         driver.main()
         assert result.read_bytes() == completed
+    if not calibrated and not unused_nan:
+        legacy_rows = deepcopy(resumed)
+        legacy_rows[1]["forward_evaluated"] = False
+        legacy = b"".join(pickle.dumps(row) for row in legacy_rows)
+        result.write_bytes(legacy)
+        no_rebuild = Mock(side_effect=AssertionError("Rebuilt old stream"))
+        with monkeypatch.context() as patch:
+            patch.setattr(sequential, "rebuild_saved_model", no_rebuild)
+            with pytest.raises(ValueError, match="previously reused"):
+                driver.main()
+        no_rebuild.assert_not_called()
+        assert result.read_bytes() == legacy
+        result.write_bytes(b"".join(pickle.dumps(row) for row in resumed))
+    no_second_gate.assert_not_called()
     damaged = result.read_bytes()[:-2]
     result.write_bytes(damaged)
     no_forward = Mock(side_effect=AssertionError("Forward started"))
@@ -348,9 +370,53 @@ def test_initial_and_successive_images_do_not_change_decisions(
             product["plan"], decisions.read_bytes(),
             (out / "wave_differences/test.csv").read_bytes(),
         ))
-        assert bool(initial.call_count) == images
+        comparisons = [
+            entry for entry in product["plan"].values()
+            if entry["selected"] and entry["decision"]
+        ]
+        assert any(not e["selected"] for e in product["plan"].values())
+        assert comparisons
+        assert initial.call_count == len(comparisons) * images
         assert bool(successive.call_count) == images
     assert results[0] == results[1]
+
+
+def test_preselection_reuses_legacy_and_stable_export(
+    prepared_case, tmp_path, monkeypatch,
+):
+    params, base, paired, time = prepared_case
+    params["outdir_path_l2norm"] = tmp_path
+    stf = _STF()
+    traces = _trace_fixture(params, base, paired, time, stf)
+    kwargs = dict(
+        update_assembly=driver.update_assembly_dict_with_mech_data,
+        evaluate_snr=driver.evaluate_snr,
+        predict_windows=driver.predict_event_windows,
+        compute_travel_time=driver.compute_dds_travel_time,
+        paired=paired, observed_waveform_data=traces.waveform_data,
+        waveform_metadata=traces.metadata, stf_handler=stf, params=params,
+        assembly_dict=base, infile_path=tmp_path / "record.bscan.tsv",
+    )
+    product = adaptive_preselection.select_and_export(**kwargs)
+    path = product["path"]
+    assert path.parent.name == "record.bscan"
+    legacy = path.parent.with_name("record.bscan_0123456789ab")
+    path.parent.rename(legacy)
+    contents = (legacy / path.name).read_bytes()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A matching export must bypass SNR and planning")
+
+    monkeypatch.setattr(selection, "plan_records", unexpected)
+    kwargs["evaluate_snr"] = unexpected
+    for _ in range(2):
+        reused = adaptive_preselection.select_and_export(**kwargs)
+        assert reused["path"] == path
+        assert reused["plan"] == product["plan"]
+        assert path.read_bytes() == contents
+        np.testing.assert_array_equal(reused["waveforms"], product["waveforms"])
+        pd.testing.assert_frame_equal(reused["paired"], product["paired"])
+    assert (legacy / path.name).read_bytes() == contents
 
 
 def test_awaiting_confirmation_without_plot(
@@ -362,6 +428,8 @@ def test_awaiting_confirmation_without_plot(
     params.update(outdir_path_l2norm=tmp_path, outdir_path_image=tmp_path)
     stf = _STF()
     traces = _trace_fixture(params, base, paired, time, stf)
+    paired = paired.iloc[[0, -1]]
+    params["adaptive_noise_preselection"]["enabled"] = False
     monkeypatch.setattr(
         driver, "build_time_paired_waveform_mech_table", lambda **_: paired,
     )

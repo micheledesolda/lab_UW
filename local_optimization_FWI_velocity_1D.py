@@ -992,6 +992,12 @@ def process_uw_file(
             npz, params, wave, update_assembly_dict_with_mech_data,
             configuration=configuration,
         )
+        print(
+            f"Loaded saved adaptive preselection: {npz} "
+            f"({len(saved['paired'])} selected waves). Starting sequential "
+            "inversion or resuming saved results.",
+            flush=True,
+        )
         infile_path = saved["input_file"]
         stf_handler = saved["stf"]
         assembly_dict = saved["assembly"]
@@ -1091,6 +1097,7 @@ def process_uw_file(
     if paired.empty:
         return
 
+    export_only = False
     if saved is None:
         prepared = select_and_export(
             update_assembly=update_assembly_dict_with_mech_data,
@@ -1102,12 +1109,16 @@ def process_uw_file(
             infile_path=infile_path, configuration=configuration,
         )
         if prepared is not None:
-            if params["adaptive_noise_preselection"].get("export_only", True):
-                return
-            paired = prepared["paired"]
+            export_only = params["adaptive_noise_preselection"].get(
+                "export_only", True
+            )
+            if not export_only:
+                paired = prepared["paired"]
 
     # SOURCE_GAIN_SCAN_V2_STAGE
-    if params.get("source_gain_scan", {}).get("enabled", False):
+    if not export_only and params.get("source_gain_scan", {}).get(
+        "enabled", False,
+    ):
         from lab_uw.workflows.calibration import run_source_gain_scan
 
         run_source_gain_scan(
@@ -1125,7 +1136,7 @@ def process_uw_file(
 
     from lab_uw.workflows.inspection import inspect_selected
 
-    if saved is None and inspect_selected(
+    inspection_only = saved is None and inspect_selected(
         paired=paired,
         observed_waveform_data=observed_waveform_data,
         waveform_metadata=waveform_metadata,
@@ -1134,7 +1145,36 @@ def process_uw_file(
         infile_path=infile_path,
         update_assembly=update_assembly_dict_with_mech_data,
         predict_windows=predict_event_windows,
-    ):
+    )
+    if export_only:
+        print(
+            "Configurazione: solo visualizzazione e salvataggio di una "
+            "preselezione.",
+            flush=True,
+        )
+        if configuration and configuration.get("format_version") == 2:
+            print(
+                "Nel blocco record_selection imposta preselection.mode a "
+                "'run' per avviare il calcolo e mechanical.mode a 'reuse' "
+                "per riusare l'intervallo salvato.\n"
+                "Per proseguire dopo le figure usa inspection.mode "
+                "'save' o 'off' e consecutive_comparison.mode "
+                "'report' o 'off'.",
+                flush=True,
+            )
+        else:
+            print(
+                "Per avviare il calcolo, imposta "
+                "diagnostics.adaptive_noise_preselection.export_only a "
+                "false. Per riusare l'intervallo, imposta "
+                "mechanical_selection.reselect a false, lascia "
+                "time_interval_s a null e mantieni lo stesso selection_file. "
+                "Verifica che mechanical_selection_inspection.only e "
+                "wave_difference_diagnostic.only siano false in diagnostics.",
+                flush=True,
+            )
+        return
+    if inspection_only:
         return
     # SUCCESSIVE_WAVES_PREINVERSION_V1
     from lab_uw.workflows.acquisition_differences import compare_selected
@@ -1226,6 +1266,14 @@ def process_uw_file(
                 )
 
                 if not result_global.get("simulation_handler", None):
+                    if (
+                        params.get("_adaptive_preselection") is not None
+                        and not is_independent(params)
+                    ):
+                        raise ValueError(
+                            "The first preselected wave did not yield a "
+                            "global seed."
+                        )
                     continue
 
                 global_row = build_global_result_row(

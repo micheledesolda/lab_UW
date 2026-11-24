@@ -138,6 +138,7 @@ def _write_row(
             )
         ),
         "optimized": action != "reused",
+        "selection_source": state.get("selection_source", "sequential_gate"),
         "geometry_grid_changed": not np.array_equal(
             grid_before, simulation.grid_handler.spatial_axis
         ),
@@ -174,6 +175,7 @@ def run_sequence(
 ):
     validate(params)
     s = settings(params)
+    preselected = params.get("_adaptive_preselection") is not None
     if state is None:
         signal, noise = _masks(
             simulation,
@@ -196,6 +198,8 @@ def run_sequence(
             " settings or use a new output folder."
         )
     _adopt_optimizer_policy(state, params)
+    if preselected:
+        state["selection_source"] = "adaptive_preselection"
     state["effective_configuration"] = {
         "adaptive_inversion": settings(params),
         "local_optimizer": optimizer_settings(params),
@@ -238,7 +242,7 @@ def run_sequence(
         )
         decision = (
             deepcopy(state.get("pending_decision", {}))
-            if continuing
+            if continuing and not preselected
             else {}
         )
         reuse = False
@@ -257,7 +261,7 @@ def run_sequence(
             if continuing
             else state.get("reference_time_s")
         )
-        if not first and not continuing:
+        if not preselected and not first and not continuing:
             reuse, decision = gate_decision(
                 state["reference_observed"],
                 observed,
@@ -351,16 +355,18 @@ def run_sequence(
         if not reuse:
             optimized += 1
             state["gate_confirmation_count"] = 0
-            threshold, calibration = _reference_threshold(
-                observed,
-                position,
-                paired_rows,
-                observed_waveform_data,
-                state["signal_mask"],
-                state["noise_mask"],
-                float(params["local_objective_taper_fraction"]),
-                s,
-            )
+            threshold = calibration = None
+            if not preselected:
+                threshold, calibration = _reference_threshold(
+                    observed,
+                    position,
+                    paired_rows,
+                    observed_waveform_data,
+                    state["signal_mask"],
+                    state["noise_mask"],
+                    float(params["local_objective_taper_fraction"]),
+                    s,
+                )
             state.update(
                 reference_observed=observed.copy(),
                 reference_position=position,
@@ -510,9 +516,18 @@ def resume_sequence(
     fingerprint = check_resume_identity(global_row, identity)
     positions = {int(r.uw_idx): i for i, r in enumerate(paired_rows)}
     anchor = positions[int(global_row["idx_wave"])]
+    preselected = params.get("_adaptive_preselection") is not None
+    if preselected and anchor != 0:
+        raise ValueError("The global seed must use the first preselected wave.")
     local = [r for r in existing_rows if "global_best_misfit" not in r]
     completed = []
     for r in local:
+        if preselected and r.get("forward_evaluated") is False:
+            raise ValueError(
+                "This stream contains preselected waves previously reused "
+                "without inversion. Use a new output directory to invert "
+                "the complete preselection."
+            )
         if "adaptive_state" not in r:
             raise ValueError(
                 "Legacy and adaptive local records cannot be mixed."
@@ -676,6 +691,7 @@ def resume_file(**kwargs):
             if last is not None:
                 rows[-1] = {
                     "idx_wave": last["idx_wave"],
+                    "forward_evaluated": last.get("forward_evaluated"),
                     "adaptive_state": (
                         {} if "adaptive_state" in last else None
                     ),
