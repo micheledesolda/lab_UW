@@ -162,13 +162,13 @@ class UltrasonicModeler:
                 "Choose bank or continuous teeth options, not both"
             )
         if teeth_continuous_options is not None:
-            from lab_uw.teeth_continuous import forward_with_continuous
+            from .interfaces.forward import forward_with_continuous
 
             return forward_with_continuous(self, locals())
         self.teeth_continuous_options = None
         self.teeth_continuous_metadata = None
         if teeth_bank_options is not None:
-            from lab_uw.teeth_bank_search import forward_with_bank
+            from .interfaces.forward import forward_with_bank
 
             return forward_with_bank(self, locals())
         self.teeth_bank_options = None

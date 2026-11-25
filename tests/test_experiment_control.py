@@ -364,11 +364,23 @@ def test_independent_worker_policy_reaches_dispatch(
     )
 
 
+def test_p2_velocity_override_does_not_replace_block_density():
+    from lab_uw.modeling.interfaces.geometry import candidate_assembly
+
+    assembly = {
+        "side1_params": {"h_grooves": .05, "density_g_cm3": 7.85},
+        "central_params": {"h_grooves": .05, "density_g_cm3": 4.6},
+        "side2_params": {"h_grooves": .05, "density_g_cm3": 7.85},
+    }
+    with pytest.raises(ValueError, match="central density differs"):
+        candidate_assembly(assembly, {}, 1, {"use_bank_metal_properties": True})
+
+
 @pytest.mark.parametrize("backend", ["teeth_bank", "teeth_continuous"])
 @pytest.mark.parametrize("window", ["omitted", None, [1, 5]])
 def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
                                    backend, window):
-    from lab_uw import teeth_bank_search as bank, teeth_continuous_search
+    from lab_uw.inversion import teeth_search as search
     from lab_uw.modeling.modeler import UltrasonicModeler
 
     document["local_inversion"]["run_local_inversion"] = False
@@ -408,7 +420,6 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
         )
         raise ReachedCalculation
 
-    search = bank if backend == "teeth_bank" else teeth_continuous_search
     monkeypatch.setattr(search, "evaluate_snr", lambda *a: 10.)
     monkeypatch.setattr(
         search, "predict_event_windows", lambda *a, **kw: {"direct": (0., 1.)},
@@ -421,21 +432,21 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
     args = (time, time_metadata, "fixture", stf, params,
             {"wave_type": "_s", "steel_only_time_wave": 1.})
     if backend == "teeth_bank":
-        monkeypatch.setattr(bank, "P2MatrixBank", lambda *a, **kw:
+        monkeypatch.setattr(search, "P2MatrixBank", lambda *a, **kw:
                             SimpleNamespace(rows=[{"cs": 2.}],
                                             preflight=lambda indices: None))
-        monkeypatch.setattr(bank, "candidate_assembly", lambda *a: {})
+        monkeypatch.setattr(search, "candidate_assembly", lambda *a: {})
         monkeypatch.setattr(UltrasonicModeler, "forward_simulation",
                             lambda self, **kw: capture(kw["misfit_interval"]))
         with pytest.raises(ReachedCalculation):
-            bank.search_bank_global(*args)
+            search.search_bank_global(*args)
     else:
-        monkeypatch.setattr(teeth_continuous_search, "candidate_assembly",
+        monkeypatch.setattr(search, "candidate_assembly",
                             lambda *a: {})
-        monkeypatch.setattr(teeth_continuous_search, "_initialize",
+        monkeypatch.setattr(search, "_initialize",
                             lambda context: capture(context["interval"]))
         with pytest.raises(ReachedCalculation):
-            teeth_continuous_search.search_continuous_global(*args)
+            search.search_continuous_global(*args)
     assert len(windows) == (0 if isinstance(window, list) else 1)
 
 

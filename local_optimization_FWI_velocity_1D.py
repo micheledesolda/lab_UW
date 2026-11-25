@@ -2497,13 +2497,13 @@ def global_search_homogeneus(
 
     validate_global_search(params)
     if params.get("teeth_continuous_enabled", False):
-        from lab_uw.teeth_continuous_search import search_continuous_global
+        from lab_uw.inversion.teeth_search import search_continuous_global
         return search_continuous_global(
             observed_waveform, waveform_metadata, outfile_name,
             stf_handler, params, assembly_dict,
         )
     if params.get("teeth_bank_enabled", False):
-        from lab_uw.teeth_bank_search import search_bank_global
+        from lab_uw.inversion.teeth_search import search_bank_global
         return search_bank_global(observed_waveform, waveform_metadata, outfile_name,
                                   stf_handler, params, assembly_dict)
     # Unpack needed dictionaries entries

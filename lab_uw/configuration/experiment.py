@@ -165,7 +165,7 @@ def validate_global_search(params):
     """Check the DDS material choice and backend restrictions."""
     if (params.get("teeth_bank_enabled")
             or params.get("teeth_continuous_enabled")):
-        from lab_uw.teeth_bank_search import validate_configuration
+        from lab_uw.inversion.teeth_search import validate_configuration
 
         validate_configuration(params)
         return
@@ -288,7 +288,7 @@ def _validate_runtime(params, wave_type):
     validate_adaptive(params)
     validate_global_search(params)
     if params.get("teeth_continuous_enabled"):
-        from lab_uw.teeth_continuous import candidate_materials
+        from lab_uw.modeling.interfaces.continuous import candidate_materials
 
         candidate_materials(params.get(
             "teeth_continuous", {}), int(wave_type == "_s"))

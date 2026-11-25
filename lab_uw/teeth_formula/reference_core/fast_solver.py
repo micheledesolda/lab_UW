@@ -10,24 +10,9 @@ import numpy as np
 from scipy.sparse import coo_matrix, block_diag
 from scipy.sparse.linalg import splu
 
+from ...modeling.interfaces.scattering import modal_waves as waves
 from .teeth_core.teeth_cell import Cell, moduli
 from .teeth_core.teeth_forward import scattering_matrix as reference_scattering, cascade, propagation, mirrored
-
-
-def waves(mat, omega, orders, pitch=1., direction=1, normal=1):
-    q=2*np.pi*np.asarray(orders)/pitch
-    kp,ks=omega/mat['cp'],omega/mat['cs']
-    zp=direction*np.sqrt(np.asarray(kp*kp-q*q,complex))
-    zs=direction*np.sqrt(np.asarray(ks*ks-q*q,complex))
-    u=np.empty((len(q),2,2),complex)
-    u[:,0,0]=q/kp;u[:,1,0]=zp/kp
-    u[:,0,1]=zs/ks;u[:,1,1]=-q/ks
-    lam,g=moduli(mat)
-    z=np.column_stack([zp,zs])
-    t=np.empty_like(u)
-    t[:,0,:]=normal*1j*g*(z*u[:,0,:]+q[:,None]*u[:,1,:])
-    t[:,1,:]=normal*1j*(lam*q[:,None]*u[:,0,:]+(lam+2*g)*z*u[:,1,:])
-    return u,t
 
 
 def stable_dtn(mat,omega,orders,pitch,direction):

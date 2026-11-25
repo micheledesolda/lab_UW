@@ -9,7 +9,7 @@ from functools import lru_cache
 import numpy as np
 from .continuous_teeth import gouge,TabulatedTeeth
 from .build_model import affine_operators
-from ..teeth_bank import METALS,ORDERS
+from ..modeling.interfaces.scattering import METALS, ORDERS
 from .reference_core.fast_solver import reconstruct
 
 class FullTeeth:

@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import numpy as np
 from scipy.linalg import eigh,solve
 ROOT=Path(__file__).resolve().parent
-from .reference_core.fast_solver import fast_boundary,waves,stable_dtn,modal_basis,reconstruct
+from .reference_core.fast_solver import fast_boundary,stable_dtn,modal_basis,reconstruct
 from scipy.linalg import block_diag
-from ..teeth_bank import METALS,ORDERS
+from ..modeling.interfaces.scattering import METALS, ORDERS, modal_waves as waves
 from .port_formula import port
 
 def gouge(rho,cs,nu,check=True):

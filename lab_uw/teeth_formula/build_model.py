@@ -11,7 +11,7 @@ from scipy.sparse.linalg import eigsh,splu
 ROOT=Path(__file__).resolve().parent
 from .reference_core.quadratic_cell import QuadraticCell
 from .reference_core.fast_solver import FastCell,parity_basis
-from ..teeth_bank import METALS,ORDERS
+from ..modeling.interfaces.scattering import METALS, ORDERS
 
 def affine_operators(nx,metal):
     # Only assembly is used for these basis materials, never a wave solve.
