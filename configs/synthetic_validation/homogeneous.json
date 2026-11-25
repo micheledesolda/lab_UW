@@ -22,10 +22,12 @@
       "gouge_velocity_common": [0.4, 0.7],
       "gouge_damping_common": [0.0, 0.001],
       "gouge_density_common": [4.0, 11.0]
-    },
-    "local": {
-      "damping_step_cm2_us": 0.0,
-      "damping_threshold_cm2_us": 0.0
+    }
+  },
+  "acceptance": {
+    "absolute_parameter_tolerances": {
+      "gouge_damping_1": {"unit": "cm^2/us", "tolerance": 0.0},
+      "gouge_damping_2": {"unit": "cm^2/us", "tolerance": 0.0}
     }
   }
 }

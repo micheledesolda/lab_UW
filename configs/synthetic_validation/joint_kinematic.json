@@ -19,6 +19,10 @@
       "gouge_velocity_2": [0.18, 0.27],
       "gouge_thickness_1": [0.02, 0.07],
       "gouge_thickness_2": [0.03, 0.08]
-    }
+    },
+    "material_mode": "kelvin_voigt_fixed_density"
+  },
+  "initial_model": {
+    "gouge_density_g_cm3": [2.4, 2.4]
   }
 }

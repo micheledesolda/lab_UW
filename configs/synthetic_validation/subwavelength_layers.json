@@ -27,7 +27,7 @@
     }
   },
   "acceptance": {
-    "max_waveform_relative_l2": 0.05,
+    "max_waveform_relative_squared_l2": 0.05,
     "max_travel_time_error_us": 0.08,
     "max_active_parameter_relative_error": 0.2,
     "require_active_parameter_recovery": false

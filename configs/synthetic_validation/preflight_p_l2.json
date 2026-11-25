@@ -1,0 +1,53 @@
+{
+  "extends": "base.json",
+  "name": "preflight_p_l2",
+  "description": "Same-grid software-path control with two uniform gouges.",
+  "time": {
+    "dt_us": 0.025,
+    "duration_us": 9.0
+  },
+  "amplitudes": {
+    "mode": "fixed",
+    "gain": 1.7
+  },
+  "numerics": {
+    "truth_points_per_wavelength": 8,
+    "inversion_points_per_wavelength": 8
+  },
+  "truth_model": {
+    "gouge_velocity_cm_us": [0.185, 0.215],
+    "gouge_damping_cm2_us": [0.0003, 0.00045]
+  },
+  "initial_model": {
+    "gouge_density_g_cm3": [2.4, 2.4]
+  },
+  "windows": {
+    "global": {
+      "mode": "explicit",
+      "interval_us": [3.0, 5.5]
+    },
+    "local": {
+      "mode": "explicit",
+      "interval_us": [3.25, 5.25]
+    },
+    "diagnostic": {
+      "mode": "explicit",
+      "interval_us": [2.75, 5.75]
+    }
+  },
+  "inversion": {
+    "material_mode": "kelvin_voigt_fixed_density",
+    "coarse_axes": {
+      "gouge_velocity_common": [0.18, 0.21, 0.24]
+    },
+    "fine_points_per_axis": 1,
+    "local": {
+      "iterations": 2
+    }
+  },
+  "acceptance": {
+    "require_active_parameter_recovery": false,
+    "max_waveform_relative_squared_l2": 1.0,
+    "max_travel_time_error_us": 1.0
+  }
+}

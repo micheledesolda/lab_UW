@@ -1,10 +1,4 @@
-"""Known-model numerical validation of the 1D DDS inversion workflow.
-
-The truth trace is generated on a finer grid than the inversion grid.  A
-coarse/fine Cartesian search uses the production ``UltrasonicModeler`` and its
-current relative waveform objective.  The optional final adjoint inversion is
-the same ``run_local_inversion`` used for laboratory records.
-"""
+"""Known-model checks of the production 1D DDS numerical path."""
 
 from __future__ import annotations
 
@@ -15,15 +9,19 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
-from lab_uw.processing.spectra import compare_spectral_shapes  # noqa: E402
-from lab_uw.visualization.data import plot_spectral_comparison  # noqa: E402
+from lab_uw.inversion.local_setup import prepare_local_material
+from lab_uw.inversion.parameters import material_selection
+from lab_uw.modeling.modeler import UltrasonicModeler
+from lab_uw.processing.spectra import compare_spectral_shapes
+from lab_uw.visualization.data import plot_spectral_comparison
+from lab_uw.visualization.inversion import (
+    _plot_local_misfit_history,
+    InversionPlotter,
+)
+from lab_uw.workflows.dds import run_dds_forward
 from lab_uw.validation.synthetic.models import (
     COMMON_PARAMETERS,
     apply_candidate,
@@ -45,9 +43,11 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return _jsonable(value.tolist())
     if isinstance(value, (np.floating, np.integer, np.bool_)):
-        return value.item()
+        return _jsonable(value.item())
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
     if isinstance(value, Path):
         return str(value)
     return value
@@ -119,96 +119,95 @@ def _material_velocity_limits(assembly: Mapping[str, Any]) -> tuple[float, float
 
 def _forward(
     *,
-    configuration: Mapping[str, Any],
-    assembly: Mapping[str, Any],
-    stf_handler: Any,
-    observed_time: np.ndarray,
-    observed_waveform: np.ndarray,
-    misfit_interval: np.ndarray,
-    points_per_wavelength: int,
-    normalize_waveform: bool,
-    store_wavefield: bool,
-) -> UltrasonicModeler:
+    configuration,
+    assembly,
+    stf_handler,
+    observed_time,
+    observed_waveform,
+    misfit_interval,
+    points_per_wavelength,
+    objective,
+):
     physics = configuration["physics"]
-    cmin, cmax = _material_velocity_limits(assembly)
-    cmin = min(cmin, float(physics.get("minimum_velocity_cm_us", cmin)))
-    cmax = max(cmax, float(physics.get("maximum_velocity_cm_us", cmax)))
-    modeler = UltrasonicModeler()
-    modeler.forward_simulation(
-        geometry_type="dds",
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        stf_handler=stf_handler,
-        frequency_cutoff=float(physics["frequency_cutoff_mhz"]),
-        minimum_velocity=cmin,
-        maximum_velocity=cmax,
-        maximum_damping=max(
-            float(assembly["gouge_damping_1"]),
-            float(assembly["gouge_damping_2"]),
-        ),
-        assembly_dict=deepcopy(dict(assembly)),
-        misfit_interval=misfit_interval,
-        normalization_interval=misfit_interval,
-        embedding_mode="effective_surface",
-        boundary_condition=str(physics.get("boundary_condition", "free")),
-        source_injection=str(physics.get("source_injection", "body_force")),
-        receiver_quantity=str(physics.get("receiver_quantity", "velocity")),
-        points_per_wavelength=int(points_per_wavelength),
-        source_receiver_config=dict(physics.get(
-            "source_receiver_config",
-            {
-                "interpolation_radius_cells": 4,
-                "source_normalization": "integral",
-                "receiver_normalization": "sum",
-                "spatial_boundary_mode": "truncate",
-            },
-        )),
-        normalize_waveform=bool(normalize_waveform),
-        store_wavefield=bool(store_wavefield),
-        enable_plotting=False,
-        make_movie=False,
+    limits = (
+        float(physics["minimum_velocity_cm_us"]),
+        float(physics["maximum_velocity_cm_us"]),
     )
-    return modeler
+    cmin, cmax = _material_velocity_limits(assembly)
+    maximum_damping = float(physics["maximum_damping_cm2_us"])
+    damping = [assembly[f"gouge_damping_{layer}"] for layer in (1, 2)]
+    if not np.all(np.isfinite((*limits, maximum_damping))):
+        raise ValueError("Forward material limits must be finite")
+    if not 0 < limits[0] <= cmin <= cmax <= limits[1]:
+        raise ValueError("The velocity limits must enclose the assembly")
+    if not 0 <= min(damping) <= max(damping) <= maximum_damping:
+        raise ValueError("The damping limit must enclose the assembly")
+    params = {
+        **physics,
+        "frequency_cutoff": float(physics["frequency_cutoff_mhz"]),
+    }
+    return run_dds_forward(
+        deepcopy(assembly), observed_waveform, observed_time, stf_handler,
+        misfit_interval, params, velocity_limits=limits,
+        maximum_damping=maximum_damping,
+        points_per_wavelength=points_per_wavelength,
+        normalize_waveform=False, enable_plotting=False,
+        plot_output_path=None,
+        boundary_impedance=physics.get("boundary_impedance"),
+        fixed_trace_scale=_known_gain(configuration),
+        spectral_gamma=float(objective["spectral_gamma"]),
+        objective_taper_fraction=float(objective["taper_fraction"]),
+    )
 
 
-def _direct_interval(
-    configuration: Mapping[str, Any],
-    truth_simulation: UltrasonicModeler,
-    stf_handler: Any,
-    observed_time: np.ndarray,
-) -> np.ndarray:
-    window = configuration.get("direct_window", {})
-    if "start_us" in window and "end_us" in window:
-        start, end = float(window["start_us"]), float(window["end_us"])
-    else:
-        travel_time = integrated_travel_time_us(
-            truth_simulation.grid_handler.spatial_axis,
-            truth_simulation.velocity_model_handler.velocity_array,
+def _known_gain(configuration):
+    amplitudes = configuration["amplitudes"]
+    if amplitudes["mode"] != "fixed":
+        raise ValueError("Synthetic validation requires a known fixed gain")
+    gain = float(amplitudes["gain"])
+    source = configuration["physics"]["source_receiver_config"]
+    if float(source.get("source_amplitude", 1.0)) != 1.0:
+        raise ValueError("Specify gain only in amplitudes.gain")
+    return gain
+
+
+def _window(configuration, name, truth, stf_handler, time):
+    spec = configuration["windows"][name]
+    if spec["mode"] == "explicit":
+        start, end = map(float, spec["interval_us"])
+        if not time[0] <= start < end <= time[-1]:
+            raise ValueError(f"{name} window must lie on the acquisition axis")
+    elif spec["mode"] == "truth_travel_time":
+        travel = integrated_travel_time_us(
+            truth.grid_handler.spatial_axis,
+            truth.velocity_model_handler.velocity_array,
         )
-        stf_time = np.asarray(stf_handler.metadata["time_ax_waveform"], dtype=float)
-        duration = float(stf_time[-1] - stf_time[0])
-        start = travel_time - float(window.get("pre_padding_us", 0.15))
-        end = travel_time + duration + float(window.get("post_padding_us", 0.35))
-    indices = np.flatnonzero((observed_time >= start) & (observed_time <= end))
+        stf_time = stf_handler.metadata["time_ax_waveform"]
+        start = travel - float(spec["pre_padding_us"])
+        end = travel + float(stf_time[-1] - stf_time[0])
+        end += float(spec["post_padding_us"])
+    else:
+        raise ValueError(f"Unknown {name} window mode: {spec['mode']}")
+    indices = np.flatnonzero((time >= start) & (time <= end))
     if indices.size < 8:
-        raise ValueError("the direct-arrival validation interval is too short")
+        raise ValueError(f"The {name} validation window is too short")
     return indices
 
 
-def generate_observation(
+def _generate_observation(
     configuration: Mapping[str, Any],
     stf_handler: Any,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any], UltrasonicModeler]:
-    """Generate a fine-grid truth trace and the exact inversion window."""
+):
+    """Generate the truth trace and add seeded noise."""
 
     observed_time = _time_axis(configuration)
     truth_assembly = build_dds_assembly(configuration, model_section="truth_model")
     complete_interval = np.arange(observed_time.size, dtype=int)
     truth_ppw = int(configuration["numerics"]["truth_points_per_wavelength"])
     inversion_ppw = int(configuration["numerics"]["inversion_points_per_wavelength"])
-    if truth_ppw <= inversion_ppw:
+    if truth_ppw < inversion_ppw:
         raise ValueError(
-            "truth_points_per_wavelength must exceed inversion_points_per_wavelength"
+            "Truth PPW must be at least inversion PPW"
         )
     truth = _forward(
         configuration=configuration,
@@ -218,24 +217,23 @@ def generate_observation(
         observed_waveform=np.zeros_like(observed_time),
         misfit_interval=complete_interval,
         points_per_wavelength=truth_ppw,
-        normalize_waveform=False,
-        store_wavefield=False,
+        objective=configuration["objective"]["global"],
     )
     clean = np.asarray(truth.synthetic_waveform, dtype=float).copy()
-    direct = _direct_interval(configuration, truth, stf_handler, observed_time)
+    direct = _window(
+        configuration, "global", truth, stf_handler, observed_time,
+    )
 
     noise = configuration.get("noise", {})
     relative_rms = float(noise.get("relative_rms", 0.0))
-    if relative_rms < 0.0:
-        raise ValueError("noise.relative_rms cannot be negative")
-    observed = clean.copy()
+    if not np.isfinite(relative_rms) or relative_rms < 0.0:
+        raise ValueError("noise.relative_rms must be finite and non-negative")
+    noise_waveform = np.zeros_like(clean)
     if relative_rms > 0.0:
         rng = np.random.default_rng(int(noise.get("seed", 0)))
         scale = relative_rms * float(np.sqrt(np.mean(clean[direct] ** 2)))
-        observed += rng.normal(0.0, scale, observed.size)
-    truth.observed_waveform = observed
-    truth.misfit_interval = direct
-    return observed_time, observed, direct, truth_assembly, truth
+        noise_waveform = rng.normal(0.0, scale, clean.size)
+    return observed_time, clean + noise_waveform, noise_waveform, direct, truth
 
 
 def _evaluate_candidate(
@@ -259,13 +257,16 @@ def _evaluate_candidate(
         points_per_wavelength=int(
             configuration["numerics"]["inversion_points_per_wavelength"]
         ),
-        normalize_waveform=True,
-        store_wavefield=False,
+        objective=configuration["objective"]["global"],
     )
     row = {
         **{name: float(value) for name, value in candidate.items()},
         "misfit": float(simulation.misfit),
-        "correlation": float(simulation.objective_components["correlation"]),
+        **{
+            key: float(value)
+            for key, value in simulation.objective_components.items()
+            if np.isscalar(value)
+        },
         "trace_scale": float(simulation.trace_scale),
     }
     return row, simulation
@@ -325,11 +326,14 @@ def _equivalent_model_ranges(
 ) -> dict[str, Any]:
     best = min(float(row["misfit"]) for row in rows)
     threshold = best * (1.0 + float(relative_tolerance)) + float(absolute_tolerance)
-    accepted = [row for row in rows if float(row["misfit"]) <= threshold]
+    accepted = {
+        tuple(row[name] for name in parameter_names): row for row in rows
+        if float(row["misfit"]) <= threshold
+    }
     ranges = {
         name: [
-            float(min(row[name] for row in accepted)),
-            float(max(row[name] for row in accepted)),
+            float(min(row[name] for row in accepted.values())),
+            float(max(row[name] for row in accepted.values())),
         ]
         for name in parameter_names
     }
@@ -341,85 +345,39 @@ def _equivalent_model_ranges(
     }
 
 
-def _run_local_inversion(
-    *,
-    configuration: Mapping[str, Any],
-    recovered_assembly: dict[str, Any],
-    stf_handler: Any,
-    observed_time: np.ndarray,
-    observed_waveform: np.ndarray,
-    misfit_interval: np.ndarray,
-) -> UltrasonicModeler:
-    local = configuration["inversion"].get("local", {})
-    simulation = _forward(
-        configuration=configuration,
-        assembly=recovered_assembly,
-        stf_handler=stf_handler,
-        observed_time=observed_time,
-        observed_waveform=observed_waveform,
-        misfit_interval=misfit_interval,
-        points_per_wavelength=int(
-            configuration["numerics"]["inversion_points_per_wavelength"]
-        ),
-        normalize_waveform=True,
-        store_wavefield=True,
-    )
-    mean_velocity = 0.5 * (
-        float(recovered_assembly["gouge_velocity_1"])
-        + float(recovered_assembly["gouge_velocity_2"])
-    )
-    mean_damping = 0.5 * (
-        float(recovered_assembly["gouge_damping_1"])
-        + float(recovered_assembly["gouge_damping_2"])
-    )
-    dc = float(local.get("velocity_step_cm_us", 0.01 * mean_velocity))
-    da = float(local.get("damping_step_cm2_us", 0.05 * mean_damping))
+def _run_local_inversion(configuration, simulation, misfit_interval):
+    settings = configuration["inversion"]["local"]
+    objective = configuration["objective"]["local"]
+    simulation.misfit_interval = misfit_interval
+    policy = prepare_local_material(simulation, settings)
+    if not policy["enabled"]:
+        raise ValueError("Synthetic local inversion requires material L-BFGS")
+    simulation.optimization_policy = policy
     simulation.run_local_inversion(
-        n_iterations=int(local.get("iterations", 0)),
-        dc_max_start=dc,
-        dc_threshold=float(local.get("velocity_threshold_cm_us", 0.01 * dc)),
-        da_max_start=da,
-        da_threshold=float(local.get("damping_threshold_cm2_us", 0.01 * da)),
-        reduce_factor=float(local.get("reduce_factor", 2.0)),
-        misfit_threshold=float(local.get("misfit_threshold", 1.0e-10)),
+        n_iterations=int(settings["iterations"]),
         normalize_waveform=False,
         amplitude_scale_mode="fixed",
-        fixed_trace_scale=float(simulation.trace_scale),
-        spectral_gamma=float(local.get("spectral_gamma", 1.0)),
-        objective_taper_fraction=float(local.get("taper_fraction", 0.0)),
+        fixed_trace_scale=_known_gain(configuration),
+        spectral_gamma=float(objective["spectral_gamma"]),
+        objective_taper_fraction=float(objective["taper_fraction"]),
+        update_strategy="material_search",
         enable_plotting=False,
         retain_wavefield=False,
     )
+    recovered_assembly = simulation.assembly_dict
     idx = simulation.velocity_model_handler.idx_dict
     for layer in (1, 2):
         gouge = idx[f"gouge_{layer}"]
         recovered_assembly[f"gouge_velocity_{layer}"] = float(np.mean(
             simulation.velocity_model_handler.velocity_array[gouge]
         ))
+        recovered_assembly[f"gouge_density_{layer}"] = float(np.mean(
+            simulation.velocity_model_handler.density_array[gouge]
+        ))
         recovered_assembly[f"gouge_damping_{layer}"] = float(np.mean(
             simulation.velocity_model_handler.damping_array[gouge]
         ))
     return simulation
-
-
-def _plot_waveforms(
-    path: Path,
-    time: np.ndarray,
-    observed: np.ndarray,
-    recovered: np.ndarray,
-    interval: np.ndarray,
-) -> None:
-    fig, axis = plt.subplots(figsize=(10, 5), constrained_layout=True)
-    axis.plot(time, observed, label="Synthetic observation", linewidth=1.3)
-    axis.plot(time, recovered, label="Recovered model", linewidth=1.3)
-    axis.axvspan(time[interval[0]], time[interval[-1]], color="0.85", alpha=0.5)
-    axis.set_xlabel("Time [µs]")
-    axis.set_ylabel("Amplitude")
-    axis.set_title("Known-model waveform validation")
-    axis.grid(alpha=0.25)
-    axis.legend()
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
 
 
 def _plot_profiles(path: Path, truth: UltrasonicModeler, recovered: UltrasonicModeler) -> None:
@@ -470,22 +428,139 @@ def _plot_search(path: Path, coarse: list[dict[str, Any]], fine: list[dict[str, 
     plt.close(fig)
 
 
-def _plot_local_history(path: Path, history: list[dict[str, Any]]) -> None:
-    if not history:
-        return
-    iteration = [item["iteration"] for item in history]
-    best = np.maximum([item["best_misfit"] for item in history], 1.0e-16)
-    trial = np.maximum([item["trial_misfit"] for item in history], 1.0e-16)
-    fig, axis = plt.subplots(figsize=(8, 4.5), constrained_layout=True)
-    axis.semilogy(iteration, trial, "o--", label="Trial")
-    axis.semilogy(iteration, best, "o-", label="Accepted best")
-    axis.set_xlabel("Local iteration")
-    axis.set_ylabel("Objective")
-    axis.set_title("Local inversion convergence")
-    axis.grid(alpha=0.25)
-    axis.legend()
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
+def _model_state(simulation, label, arrays):
+    grid = simulation.grid_handler
+    timing = simulation.sim_time_handler
+    model = simulation.velocity_model_handler
+    source = simulation.source_handler
+    receiver = simulation.receiver_handler
+    arrays.update({
+        f"{label}_x_cm": grid.spatial_axis.copy(),
+        f"{label}_simulation_time_us": timing.simulation_time.copy(),
+        f"{label}_velocity_cm_us": model.velocity_array.copy(),
+        f"{label}_damping_cm2_us": model.damping_array.copy(),
+        f"{label}_density_g_cm3": model.density_array.copy(),
+        f"{label}_source_spatial": source.spatial_function.copy(),
+        f"{label}_source_time": source.time_function.copy(),
+        f"{label}_receiver_spatial": receiver.spatial_function.copy(),
+        f"{label}_waveform": simulation.synthetic_waveform.copy(),
+    })
+    if hasattr(simulation, "material_velocity_bounds_cm_us"):
+        lower, upper = simulation.material_velocity_bounds_cm_us
+        arrays[f"{label}_velocity_lower_cm_us"] = lower
+        arrays[f"{label}_velocity_upper_cm_us"] = upper
+    return {
+        "assembly": deepcopy(simulation.assembly_dict),
+        "dx_cm": grid.dx,
+        "dt_us": timing.dt,
+        "requested_ppw": grid.ppt,
+        "resolved_ppw_at_minimum_velocity": grid.cmin / (grid.fmax * grid.dx),
+        "num_x": grid.total_grid_points,
+        "num_t": timing.num_t,
+        "velocity_limits_cm_us": [grid.cmin, timing.max_velocity],
+        "maximum_damping_for_time_grid_cm2_us": timing.max_alpha,
+        "regions": model.idx_dict,
+        "operators": {
+            "embedding_mode": simulation.embedding_mode,
+            "boundary_condition": simulation.boundary_condition,
+            "boundary_impedance": simulation.boundary_impedance,
+            "source_injection": simulation.source_injection,
+            "receiver_quantity": simulation.receiver_quantity,
+            "source_receiver_config": simulation.source_receiver_config,
+        },
+        "trace_scale": simulation.trace_scale,
+        "objective_components": simulation.objective_components,
+        "objective_taper_fraction": simulation.objective_taper_fraction,
+    }
+
+
+def _global_material(configuration, inversion_assembly):
+    inversion = configuration["inversion"]
+    mode = inversion["material_mode"]
+    axes = inversion["coarse_axes"]
+    active = {
+        target for name in axes
+        for target in COMMON_PARAMETERS.get(name, (name,))
+    }
+    if len(active) != sum(
+        len(COMMON_PARAMETERS.get(name, (name,))) for name in axes
+    ):
+        raise ValueError("Global search axes overlap")
+    if mode not in {
+        "kelvin_voigt_fixed_density", "kelvin_voigt_variable_density",
+    }:
+        raise ValueError(f"Unsupported synthetic global material mode: {mode}")
+    if mode == "kelvin_voigt_fixed_density" and any(
+        name.startswith("gouge_density_") for name in active
+    ):
+        raise ValueError("Density axes conflict with prescribed density")
+    return {
+        "mode": mode,
+        "active_parameters": list(axes),
+        "fixed_parameters": {
+            name: value for name, value in inversion_assembly.items()
+            if name.startswith(("gouge_velocity_", "gouge_damping_",
+                                "gouge_density_", "gouge_thickness_"))
+            and name not in active
+        },
+    }
+
+
+def _check_migration(configuration):
+    if "max_waveform_relative_l2" in configuration.get("acceptance", {}):
+        raise ValueError(
+            "Rename max_waveform_relative_l2 to "
+            "max_waveform_relative_squared_l2; keep the same value"
+        )
+    local = configuration["inversion"].get("local", {})
+    legacy = set(local) & {
+        "velocity_step_cm_us", "velocity_threshold_cm_us",
+        "damping_step_cm2_us", "damping_threshold_cm2_us",
+        "reduce_factor", "misfit_threshold", "spectral_gamma",
+        "taper_fraction",
+    }
+    if legacy or "direct_window" in configuration:
+        raise ValueError(
+            "Migrate legacy synthetic settings to windows, objective, "
+            "amplitudes and inversion.local.local_optimizer "
+            "(see validation_development_plan.md)"
+        )
+
+
+def _parameter_acceptance(errors, active_parameters, tolerance):
+    absolute = tolerance.get("absolute_parameter_tolerances", {})
+    for name, spec in absolute.items():
+        if name not in errors or spec["unit"] != errors[name]["unit"]:
+            raise ValueError(
+                f"Invalid absolute tolerance parameter or unit: {name}"
+            )
+        limit = float(spec["tolerance"])
+        if not np.isfinite(limit) or limit < 0.0:
+            raise ValueError(f"Invalid absolute tolerance value: {name}")
+    relative_limit = float(
+        tolerance.get("max_active_parameter_relative_error", np.inf)
+    )
+    checks = {}
+    for axis in active_parameters:
+        for name in COMMON_PARAMETERS.get(axis, (axis,)):
+            error = errors[name]
+            if error["relative_error"] is not None:
+                criterion, limit = "relative", relative_limit
+                value, unit = error["relative_error"], "dimensionless"
+            else:
+                criterion, unit = "absolute", error["unit"]
+                value = error["absolute_error"]
+                spec = absolute.get(name)
+                limit = float(spec["tolerance"]) if spec is not None else None
+            if limit is None:
+                status = "not_evaluated"
+            else:
+                status = "pass" if value <= limit else "fail"
+            checks[name] = {
+                "criterion": criterion, "unit": unit, "tolerance": limit,
+                "status": status,
+            }
+    return checks
 
 
 def run_validation(
@@ -494,9 +569,11 @@ def run_validation(
     base_directory: Path,
     output_directory: Path | None = None,
     disable_local: bool = False,
+    plot: bool = True,
 ) -> dict[str, Any]:
     """Run one complete known-model validation and write an auditable report."""
 
+    _check_migration(configuration)
     case_name = str(configuration["name"])
     if output_directory is None:
         raw_output = Path(str(configuration.get("output_directory", "synthetic_validation_results")))
@@ -506,15 +583,20 @@ def run_validation(
     output_directory.mkdir(parents=True, exist_ok=True)
 
     stf_handler = load_stf(configuration["stf"], base_directory=base_directory)
-    time, observed, interval, truth_assembly, truth = generate_observation(
+    time, observed, noise, interval, truth = _generate_observation(
         configuration, stf_handler
     )
+    truth_assembly = truth.assembly_dict
     inversion_assembly = build_dds_assembly(
         configuration, model_section="initial_model"
     )
     inversion = configuration["inversion"]
+    global_material = _global_material(configuration, inversion_assembly)
+    windows = {"global": interval}
+    for name in ("local", "diagnostic"):
+        windows[name] = _window(configuration, name, truth, stf_handler, time)
     coarse_axes = inversion["coarse_axes"]
-    coarse_rows, coarse_best, _ = _run_search_stage(
+    coarse_rows, coarse_best, coarse_simulation = _run_search_stage(
         stage="coarse search",
         axes=coarse_axes,
         base_assembly=inversion_assembly,
@@ -542,20 +624,37 @@ def run_validation(
         observed_waveform=observed,
         misfit_interval=interval,
     )
-    fine_parameter_best = {name: fine_best[name] for name in fine_axes}
-    recovered_assembly = apply_candidate(fine_base, fine_parameter_best)
+    seed_stage = "fine"
+    seed_row, seed_simulation = fine_best, fine_simulation
+    if coarse_best["misfit"] < fine_best["misfit"]:
+        seed_stage = "coarse"
+        seed_row, seed_simulation = coarse_best, coarse_simulation
+
+    arrays = {
+        "time_us": time,
+        "observed_waveform": observed,
+        "clean_truth_waveform": truth.synthetic_waveform,
+        "noise_waveform": noise,
+        "direct_interval": interval,
+        "stf_time_us": stf_handler.metadata["time_ax_waveform"],
+        "stf_waveform": stf_handler.waveform_data,
+    }
+    models = {
+        "truth": _model_state(truth, "truth", arrays),
+        "coarse": _model_state(coarse_simulation, "coarse", arrays),
+        "seed": _model_state(seed_simulation, "seed", arrays),
+    }
+    models["truth"].pop("objective_components")
     local_enabled = bool(inversion.get("local", {}).get("enabled", True))
     if local_enabled and not disable_local:
         final_simulation = _run_local_inversion(
-            configuration=configuration,
-            recovered_assembly=recovered_assembly,
-            stf_handler=stf_handler,
-            observed_time=time,
-            observed_waveform=observed,
-            misfit_interval=interval,
+            configuration, seed_simulation, windows["local"],
         )
+        models["local"] = _model_state(final_simulation, "local", arrays)
     else:
-        final_simulation = fine_simulation
+        final_simulation = seed_simulation
+    recovered_assembly = final_simulation.assembly_dict
+    diagnostic_interval = windows["diagnostic"]
 
     physics = configuration["physics"]
     metrics = model_validation_metrics(
@@ -563,38 +662,37 @@ def run_validation(
         recovered_simulation=final_simulation,
         observed_time_us=time,
         observed_waveform=observed,
-        misfit_interval=interval,
+        misfit_interval=diagnostic_interval,
         frequency_min_mhz=float(physics.get("frequency_min_mhz", 0.0)),
         frequency_max_mhz=float(physics["frequency_cutoff_mhz"]),
     )
     errors = parameter_errors(truth_assembly, recovered_assembly)
     active_parameters = list(coarse_axes)
     equivalent = _equivalent_model_ranges(
-        fine_rows,
+        coarse_rows + fine_rows,
         active_parameters,
         relative_tolerance=float(inversion.get("equivalent_relative_tolerance", 0.02)),
         absolute_tolerance=float(inversion.get("equivalent_absolute_tolerance", 1.0e-8)),
     )
 
     tolerance = configuration.get("acceptance", {})
-    active_targets = []
-    for parameter_name in active_parameters:
-        active_targets.extend(
-            COMMON_PARAMETERS.get(parameter_name, (parameter_name,))
-        )
+    parameter_checks = _parameter_acceptance(
+        errors, active_parameters, tolerance,
+    )
     maximum_parameter_error = max(
-        (errors[name]["relative_error"] for name in active_targets),
-        default=0.0,
+        (errors[name]["relative_error"] for name, check
+         in parameter_checks.items() if check["criterion"] == "relative"),
+        default=None,
     )
     checks = {
-        "waveform": metrics["waveform_relative_l2"] <= float(
-            tolerance.get("max_waveform_relative_l2", np.inf)
+        "waveform": metrics["waveform_relative_squared_l2"] <= float(
+            tolerance.get("max_waveform_relative_squared_l2", np.inf)
         ),
         "travel_time": abs(metrics["integrated_travel_time_error_us"]) <= float(
             tolerance.get("max_travel_time_error_us", np.inf)
         ),
-        "active_parameters": maximum_parameter_error <= float(
-            tolerance.get("max_active_parameter_relative_error", np.inf)
+        "active_parameters": all(
+            check["status"] == "pass" for check in parameter_checks.values()
         ),
     }
     require_parameter_recovery = bool(
@@ -604,43 +702,87 @@ def run_validation(
     if require_parameter_recovery:
         required_check_names.append("active_parameters")
 
+    for name, indices in windows.items():
+        arrays[f"{name}_interval"] = indices
     np.savez_compressed(
         output_directory / "synthetic_observation.npz",
-        time_us=time,
-        observed_waveform=observed,
-        clean_truth_waveform=truth.synthetic_waveform,
-        direct_interval=interval,
-        recovered_waveform=final_simulation.synthetic_waveform,
+        **arrays, recovered_waveform=final_simulation.synthetic_waveform,
     )
     _write_search_csv(output_directory / "coarse_search.csv", coarse_rows)
     _write_search_csv(output_directory / "fine_search.csv", fine_rows)
-    _plot_search(output_directory / "global_search_convergence.png", coarse_rows, fine_rows)
-    _plot_waveforms(
-        output_directory / "observed_vs_recovered_waveform.png",
-        time, observed, final_simulation.synthetic_waveform, interval,
-    )
-    _plot_profiles(
-        output_directory / "true_vs_recovered_profiles.png", truth, final_simulation
-    )
-    spectral = compare_spectral_shapes(
-        time[interval], observed[interval],
-        time[interval], final_simulation.synthetic_waveform[interval],
-        frequency_min_mhz=float(physics.get("frequency_min_mhz", 0.0)),
-        frequency_max_mhz=float(physics["frequency_cutoff_mhz"]),
-    )
-    plot_spectral_comparison(
-        spectral,
-        first_label="Synthetic observation",
-        second_label="Recovered model",
-        title="Direct-arrival spectral validation",
-        output_path=output_directory / "spectral_comparison.png",
-        show_distance=True,
-    )
     history = list(getattr(final_simulation, "local_inversion_history", []))
-    _plot_local_history(output_directory / "local_objective_history.png", history)
+    if plot:
+        _plot_search(
+            output_directory / "global_search_convergence.png",
+            coarse_rows, fine_rows,
+        )
+        InversionPlotter().plot_simulation_waveform(
+            time, final_simulation.synthetic_waveform, observed,
+            diagnostic_interval,
+            output_directory / "observed_vs_recovered_waveform.png",
+        )
+        _plot_profiles(
+            output_directory / "true_vs_recovered_profiles.png",
+            truth, final_simulation,
+        )
+        spectral = compare_spectral_shapes(
+            time[diagnostic_interval], observed[diagnostic_interval],
+            time[diagnostic_interval],
+            final_simulation.synthetic_waveform[diagnostic_interval],
+            frequency_min_mhz=float(physics.get("frequency_min_mhz", 0.0)),
+            frequency_max_mhz=float(physics["frequency_cutoff_mhz"]),
+        )
+        plot_spectral_comparison(
+            spectral,
+            first_label="Synthetic observation",
+            second_label="Recovered model",
+            title="Direct-arrival spectral validation",
+            output_path=output_directory / "spectral_comparison.png",
+            show_distance=True,
+        )
+        _plot_local_misfit_history(
+            history, output_directory / "local_objective_history.png",
+            spectral_gamma=final_simulation.spectral_gamma,
+        )
 
+    policy = getattr(final_simulation, "optimization_policy", None)
+    stf_time = arrays["stf_time_us"]
+    resolved = {
+        "input": configuration,
+        "amplitudes": {
+            "mode": "fixed",
+            "gain": _known_gain(configuration),
+            "application": "receiver trace on the acquisition axis",
+        },
+        "stf": {
+            "samples": len(stf_time),
+            "duration_us": stf_time[-1] - stf_time[0],
+            "sampling_interval_us": {
+                "minimum": np.min(np.diff(stf_time)),
+                "maximum": np.max(np.diff(stf_time)),
+            },
+            "metadata": stf_handler.metadata,
+        },
+        "windows": {
+            name: {
+                "mode": configuration["windows"][name]["mode"],
+                "interval_us": [time[indices[0]], time[indices[-1]]],
+                "indices": indices,
+            }
+            for name, indices in windows.items()
+        },
+        "global_material": {**global_material, "fine_axes": fine_axes},
+        "local_material": material_selection(policy) if policy else None,
+        "local_optimizer": policy,
+        "local_stop": getattr(
+            final_simulation, "local_stop_diagnostics", None,
+        ),
+        "local_damping_bounds_cm2_us": [0.0, None] if policy else None,
+        "models": models,
+    }
     summary = {
         "name": case_name,
+        "resolved_configuration": resolved,
         "description": configuration.get("description", ""),
         "passed": bool(all(checks[key] for key in required_check_names)),
         "acceptance_checks": checks,
@@ -657,19 +799,23 @@ def run_validation(
         "recovered_assembly": recovered_assembly,
         "coarse_best": coarse_best,
         "fine_best": fine_best,
+        "global_winner": {"stage": seed_stage, "candidate": seed_row},
         "metrics": metrics,
         "parameter_errors": errors,
+        "parameter_acceptance": parameter_checks,
         "maximum_active_parameter_relative_error": maximum_parameter_error,
         "equivalent_model_analysis": equivalent,
         "local_inversion_history": history,
         "output_directory": output_directory,
     }
     with (output_directory / "validation_summary.json").open("w", encoding="utf-8") as stream:
-        json.dump(_jsonable(summary), stream, indent=2, allow_nan=True)
+        json.dump(_jsonable(summary), stream, indent=2, allow_nan=False)
         stream.write("\n")
     print(
         f"{case_name}: {'PASS' if summary['passed'] else 'FAIL'}; "
-        f"J={metrics['waveform_relative_l2']:.6g}, "
+        f"J_fit={final_simulation.misfit:.6g}, "
+        "L2_rel_quadratica_diag="
+        f"{metrics['waveform_relative_squared_l2']:.6g}, "
         f"Df={metrics['spectral_shape_distance']:.6g}, "
         f"dt={metrics['integrated_travel_time_error_us']:.6g} us"
     )
@@ -698,6 +844,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--no-local", action="store_true",
         help="Run only the coarse/fine global search.",
     )
+    parser.add_argument("--no-plots", action="store_true",
+                        help="Write numerical products only.")
     return parser
 
 
@@ -730,6 +878,7 @@ def main(argv: list[str] | None = None) -> int:
             base_directory=base_directory,
             output_directory=output,
             disable_local=arguments.no_local,
+            plot=not arguments.no_plots,
         )
         completed_results.append(result)
         failed = failed or not bool(result["passed"])
@@ -750,8 +899,9 @@ def main(argv: list[str] | None = None) -> int:
                         "required_acceptance_checks"
                     ],
                     "acceptance_checks": result["acceptance_checks"],
-                    "waveform_relative_l2": result["metrics"][
-                        "waveform_relative_l2"
+                    "parameter_acceptance": result["parameter_acceptance"],
+                    "waveform_relative_squared_l2": result["metrics"][
+                        "waveform_relative_squared_l2"
                     ],
                     "spectral_shape_distance": result["metrics"][
                         "spectral_shape_distance"
@@ -769,7 +919,9 @@ def main(argv: list[str] | None = None) -> int:
         }
         suite_path = suite_output / "suite_summary.json"
         with suite_path.open("w", encoding="utf-8") as stream:
-            json.dump(_jsonable(suite_summary), stream, indent=2, allow_nan=True)
+            json.dump(
+                _jsonable(suite_summary), stream, indent=2, allow_nan=False,
+            )
             stream.write("\n")
         print(f"wrote {suite_path}")
     return 1 if failed else 0

@@ -228,6 +228,7 @@ def _compare_forward_trace(
     normalization_interval,
     spectral_gamma,
     objective_taper_fraction,
+    fixed_trace_scale=None,
 ) -> _ForwardTraceComparison:
     """Compare traces on the misfit window after optional amplitude fit.
 
@@ -240,7 +241,13 @@ def _compare_forward_trace(
     raw_synthetic_waveform = synthetic_waveform.copy()
 
     scale = 1.0
-    if normalize_waveform:
+    if fixed_trace_scale is not None:
+        scale = float(fixed_trace_scale)
+        if normalize_waveform or not np.isfinite(scale) or scale <= 0:
+            raise ValueError("Fixed trace gain requires a positive scale "
+                             "and disabled normalization")
+        synthetic_waveform *= scale
+    elif normalize_waveform:
         scale_interval = (
             misfit_interval
             if normalization_interval is None

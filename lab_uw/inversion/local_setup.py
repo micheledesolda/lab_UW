@@ -15,23 +15,21 @@ from lab_uw.inversion.parameters import settings as optimizer_settings
 from lab_uw.processing.windows import noise_window, sample_interval_mask
 
 
-def configure_local_optimizer(simulation, params):
-    """Called by the orchestration immediately before the original local
-    solver.
-    """
+def prepare_local_material(simulation, params):
+    """Resolve the numerical policy without record orchestration."""
+    from lab_uw.inversion.parameters import parameterization, prepare
+
     simulation.optimization_policy = None
     simulation.optimization_resume_state = None
-    # LOCAL_MATERIAL_COORDINATES_V1
-    from lab_uw.inversion.parameters import parameterization
+    policy = optimizer_settings(params)
+    simulation.local_material_parameterization = parameterization(policy)
+    prepare(simulation, policy)
+    return policy
 
-    coordinate_policy = optimizer_settings(params)
-    simulation.local_material_parameterization = parameterization(
-        coordinate_policy
-    )
-    # LOCAL_DENSITY_INVERSION_V1
-    from lab_uw.inversion.parameters import prepare
 
-    prepare(simulation, coordinate_policy)
+def configure_local_optimizer(simulation, params):
+    """Prepare a DDS record and its optional adaptive stop state."""
+    coordinate_policy = prepare_local_material(simulation, params)
     if not enabled(params):
         simulation.optimization_policy = coordinate_policy
         simulation.optimization_resume_state = deepcopy(

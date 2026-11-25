@@ -1,0 +1,12 @@
+{
+  "extends": "preflight_p_l2.json",
+  "name": "preflight_p_hellinger",
+  "objective": {
+    "global": {
+      "spectral_gamma": 1.0
+    },
+    "local": {
+      "spectral_gamma": 1.0
+    }
+  }
+}

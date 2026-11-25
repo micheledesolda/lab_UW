@@ -14,7 +14,7 @@ from lab_uw.validation.synthetic.models import (
 from lab_uw.validation.synthetic.cli import load_configuration, run_validation
 from lab_uw.validation.synthetic.metrics import (
     normalized_arrival_time,
-    profile_relative_l2,
+    profile_relative_l2_norm,
 )
 
 
@@ -85,7 +85,7 @@ class ValidationMetricTests(unittest.TestCase):
         truth_x = np.linspace(0.0, 1.0, 101)
         recovered_x = np.linspace(0.0, 1.0, 21)
         self.assertAlmostEqual(
-            profile_relative_l2(
+            profile_relative_l2_norm(
                 truth_x, 2.0 * truth_x + 1.0,
                 recovered_x, 2.0 * recovered_x + 1.0,
             ),
@@ -121,6 +121,8 @@ class SyntheticValidationEndToEndTests(unittest.TestCase):
                 0.57,
             )
             self.assertTrue((Path(directory) / "validation_summary.json").is_file())
+            figure = Path(directory) / "observed_vs_recovered_waveform.png"
+            self.assertEqual(figure.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
             stored = json.loads(
                 (Path(directory) / "validation_summary.json").read_text()
             )

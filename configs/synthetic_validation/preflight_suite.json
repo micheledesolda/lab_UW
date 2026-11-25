@@ -1,0 +1,7 @@
+{
+  "configs": [
+    "preflight_p_l2.json",
+    "preflight_p_hellinger.json",
+    "preflight_s_l2.json"
+  ]
+}

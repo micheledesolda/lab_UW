@@ -16,6 +16,10 @@
     },
     "local": {
       "enabled": false
-    }
+    },
+    "material_mode": "kelvin_voigt_fixed_density"
+  },
+  "initial_model": {
+    "gouge_density_g_cm3": [2.4, 2.4]
   }
 }

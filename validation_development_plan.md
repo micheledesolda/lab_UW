@@ -71,7 +71,10 @@ assente per questi modelli.
 
 ## Recuperabilità e risoluzione
 
-Usa `lab_uw/validation/synthetic` e `configs/synthetic_validation` esistenti. Prima allinea il percorso locale del validatore a ottimizzatore, obiettivo e politica di ampiezza che si intende validare; nel codice censito tale allineamento non è attestato. I casi uniformi per gouge e subwavelength_layers non costituiscono già una campagna su shear zone interne.
+Usa `lab_uw/validation/synthetic` e `configs/synthetic_validation`.
+Il preflight documenta il collegamento a ottimizzatore, obiettivo e
+politica di ampiezza del DDS nei controlli rapidi. Le prove sulle
+bande interne richiedono i casi e i criteri definiti nelle fasi V3–V6.
 
 | Fase | Domanda da verificare |
 |---|---|
@@ -91,15 +94,12 @@ Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profil
 
 ## Prima tranche eseguibile
 
-1. **Preflight del validatore.** Estendere `lab_uw/validation/synthetic`
-   e i control file esistenti. Oggi il generatore usa già una griglia
-   più fine, ma il confronto globale profila la scala per candidato.
-   La locale congela la scala del seed e passa passi e soglie del
-   percorso storico. Collegare la stessa configurazione di ricerca
-   materiale e L-BFGS del DDS operativo. Salvare obiettivo, finestra,
-   guadagno, variabili attive e griglia risolti. Nella prima prova usare
-   L2 relativa quadratica, guadagno noto fisso e densità prescritta.
-   Eseguire L2 + Hellinger come confronto sullo stesso caso.
+1. **Preflight del validatore.** Candidato per revisione su `7efc326`.
+   La globale e la locale usano le primitive numeriche DDS, con
+   guadagno noto, finestre esplicite e densità prescritta nel controllo
+   iniziale. Il caso P è eseguito con L2 quadratica relativa e ripetuto
+   con il termine Hellinger. Il controllo S usa L2 con rumore noto.
+   Vedi [implementazione e verifica](#preflight-del-validatore-sintetico).
 2. **V0, separare errore di griglia da effetto fisico.** Confrontare la
    propagazione elastica 1D con un riferimento stratificato indipendente
    per trasmissione in ampiezza e fase. Usare poi almeno tre risoluzioni
@@ -292,3 +292,172 @@ misurare il recupero dei parametri usare sintetici a verità nota.
   Hellinger quadratica e la loro somma, con figure DDS di traccia e
   spettro dei vincitori. Quantificare quanto è ampio l’intervallo
   compatibile col rumore e se il guadagno comune è identificabile.
+
+## Preflight del validatore sintetico
+
+Candidato per revisione su `validation/dds-numerical`, base `7efc326`.
+Verifica il collegamento fra i componenti software e l'identità numerica
+degli ingressi equivalenti. I controlli V0, il recupero a griglie
+indipendenti, la risoluzione e l'identificabilità restano da studiare.
+
+### Implementazione e migrazione
+
+- Il generatore, la griglia globale e il seed usano `run_dds_forward`.
+  Gli assi fisici usano il validatore DDS e il modello di materiali è
+  quello del forward operativo. La ricerca conserva gli assi comuni
+  e quelli distinti per gouge. Il seed è il minimo del punteggio
+  dichiarato sull'insieme dei candidati delle due griglie.
+- `amplitudes.mode=fixed` e `amplitudes.gain` sostituiscono la scala
+  profilata per candidato e poi congelata al seed. Il guadagno agisce
+  sulla traccia del ricevitore sull'asse di acquisizione. Ogni forward
+  e ogni trial parte dalla propria traccia non scalata. Con una
+  sorgente calibrata il guadagno è già nella STF e il fattore sulla
+  traccia deve valere 1. La STF HDF5 ordinaria conserva segno e asse
+  temporale e usa la troncatura del DDS.
+- `windows.global`, `windows.local` e `windows.diagnostic` sostituiscono
+  `direct_window`. Usare `mode=explicit` con `interval_us` per replicare
+  gli indici, inclusi gli estremi campionati. Le configurazioni
+  sintetiche precedenti usano `truth_travel_time`, una scelta del
+  benchmark ricavata dal modello vero. I controlli rapidi usano
+  finestre esplicite e una STF analitica a picco unitario dichiarato.
+  La durata e il campionamento della STF sono indipendenti dalle
+  finestre.
+- `objective.global` e `objective.local` dichiarano `spectral_gamma` e
+  `taper_fraction`. Gamma zero usa la L2 relativa quadratica. Gamma
+  uno somma la Hellinger quadratica alla L2. Il gradiente resta quello
+  di mezzo obiettivo. Gli spettri delle figure sono diagnostici.
+- `inversion.local.local_material_mode` e
+  `inversion.local.local_optimizer` sostituiscono passi, soglie e
+  riduzioni del solver storico. La preparazione numerica condivisa
+  attiva `material_search` con L-BFGS proiettato. Nel controllo
+  rapido la densità è fissata al profilo del seed, velocità e
+  smorzamento possono variare nei gouge e nelle rampe, e le coordinate
+  dell'ottimizzatore sono modulo e viscosità. I nodi e i limiti di
+  velocità sono quelli della locale DDS. Il limite massimo di damping
+  dichiarato nel forward dimensiona il passo temporale. La proiezione
+  locale impone damping non negativo secondo la policy operativa.
+- `validation_summary.json` riporta configurazione risolta, indici,
+  operatori, PPW, dx, dt, obiettivi, policy e cronologia. I CSV
+  riportano candidati e componenti del punteggio. L'NPZ conserva
+  traccia pulita, rumore, dato usato nel fit, STF, limiti nodali e gli
+  stati di verità, vincitore globale e locale. Le metriche conservano
+  i confronti preesistenti e aggiungono errori per gouge su velocità,
+  smorzamento, densità e impedenza. I profili sono interpolati sulle
+  coordinate fisiche della verità, entro il dominio campionato comune.
+  Con verità nulla si riporta l'errore assoluto e il relativo è
+  assente (`null`).
+
+### Verifica rapida
+
+```bash
+MPLBACKEND=Agg NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.synthetic \
+  --suite configs/synthetic_validation/preflight_suite.json \
+  --no-plots --output-root /tmp/lab-uw-dds-preflight
+```
+
+```bash
+MPLBACKEND=Agg NUMBA_THREADING_LAYER=workqueue poetry run pytest -q \
+  tests/test_synthetic_preflight.py tests/test_synthetic_validation.py
+```
+
+I controlli includono P con gamma 0 e 1 sullo stesso caso e S con
+gamma 0. La generazione e l'inversione usano la stessa griglia
+(8 PPW richiesti), densità dei gouge 2,4 g/cm³ e guadagno 1,7. La prova
+permanente costruisce separatamente materiali, STF, finestre e
+candidati per l'ingresso operativo. Confronta punteggi, seed, griglia,
+tracce, profili e cronologia con gli archivi del validatore, e verifica
+che densità, regioni fissate e scala restino invariate. Un controllo
+separato verifica il contratto di scala unitaria per la sorgente
+calibrata. La finestra automatica e la calibrazione sperimentale
+restano fuori dal confronto di identità.
+
+| Controllo | Passi L-BFGS accettati | Obiettivo finale nella finestra locale |
+|---|---:|---:|
+| P, L2 | 2 su 2 | 0,00318434 |
+| P, L2 + Hellinger | 2 su 2 | 0,00331506 |
+| S, L2 | 2 su 2 | 0,00373534 |
+
+La suite completa ha dato 313 passaggi e tre fallimenti riprodotti
+separatamente su `7efc326`. Due test si aspettano le API JSON rimosse
+(`save_waveform_json` e `serialize_value`). Il terzo si aspetta il
+campo `empty_line_indices` nei metadati TSV multicanale.
+
+Il prossimo intervento scientifico previsto è V0, con il riferimento
+stratificato indipendente e i controlli di discretizzazione.
+
+### Correzioni dalla revisione del preflight
+
+- L'accettazione dei parametri della ricerca globale verifica ciascun
+  gouge attivo. Per una verità esattamente nulla, dichiarare la
+  tolleranza in `acceptance.absolute_parameter_tolerances`. Ogni
+  voce usa il nome del parametro fisico, ad esempio
+  `"gouge_damping_1": {"unit": "cm^2/us", "tolerance": 0.001}`.
+  Il criterio è inclusivo. Se manca una tolleranza assoluta,
+  `parameter_acceptance` indica `not_evaluated`. Quando il recupero
+  dei parametri è richiesto, questo esito impedisce il PASS globale.
+  Il caso `homogeneous.json` prescrive tolleranza assoluta zero
+  per entrambi i damping. Per una verità non nulla resta in vigore
+  `max_active_parameter_relative_error`. Il massimo riassuntivo
+  aggrega solo gli errori relativi definiti.
+- `waveform_relative_squared_l2` indica l'errore di forma d'onda
+  nella finestra diagnostica, pari al quadrato della norma del
+  residuo diviso il quadrato della norma del dato. Nei control file
+  sostituire `max_waveform_relative_l2` con
+  `max_waveform_relative_squared_l2` mantenendo il valore.
+  Le voci `*_profile_relative_l2_norm` e `relative_l2_norm` per gouge
+  indicano la norma L2 del residuo divisa per la norma della verità
+  sulle coordinate fisiche comuni. L'obiettivo di fit `J_gamma`
+  usa la propria finestra, il taper e il contributo spettrale
+  dichiarati. I valori numerici delle metriche sono conservati.
+- Il modeler crea il plotter predefinito al primo accesso. Con
+  `--no-plots` il preflight numerico conserva le impostazioni
+  Matplotlib. I plotter personalizzati continuano a usare lo stesso
+  attributo, anche nelle istanze deserializzate.
+
+Verifica delle correzioni su `7efc326` con le modifiche già
+revisionate. Passati 59 test mirati, inclusi il damping recuperato
+sopra, sotto e sul limite assoluto, la tolleranza mancante, il
+criterio relativo, la sentinella sul costruttore e sulle impostazioni
+Matplotlib, il rendering PNG effettivo, il dispatch dei plotter
+personalizzati e il salvataggio e la ricostruzione DDS. La suite
+rapida P-L2, P-spettrale e S-L2 ha ancora accettato due passi per
+caso. Le prove di revisione sulle differenze finite direzionali
+e sul guadagno 1,7 restano applicabili, poiché il calcolo numerico
+è lo stesso. Candidato per verifica conclusiva delle correzioni.
+
+### Chiusura del preflight sintetico
+
+Preflight integrato su `validation/dds-numerical` dopo la revisione
+conclusiva del candidato su base `7efc326`. Il validatore usa
+`run_dds_forward` e la locale DDS `material_search` con L-BFGS
+proiettato. Il guadagno noto è fisso e si applica una sola volta
+alla traccia del ricevitore. I due ingressi numerici indipendenti
+hanno prodotto risultati equivalenti nei casi P con L2, P con
+L2 più Hellinger e S con L2.
+
+**Verifiche rieseguite nella revisione conclusiva.** Passati 59 test
+mirati. La suite CLI senza figure ha completato i tre casi con due
+passi L-BFGS accettati ciascuno, senza costruire plotter, creare
+figure o modificare le impostazioni Matplotlib. Verificati anche
+dispatch dei plotter personalizzati, ricostruzione DDS e rendering
+PNG effettivo. Per verità esattamente nulle si usa una tolleranza
+assoluta per parametro, con unità dichiarata e limite inclusivo.
+La tolleranza mancante produce `not_evaluated`. Quando il recupero è
+richiesto, questo esito fa fallire il caso e la suite con codice CLI
+1. Per verità non nulle resta il criterio relativo. Report e
+riepilogo distinguono la L2 relativa quadratica della forma d'onda,
+la norma L2 relativa del profilo e l'obiettivo `J_gamma`.
+
+**Evidenze consultate nella revisione conclusiva.** I precedenti
+confronti direzionali con differenze finite sui trial effettivi,
+a guadagno 1,7 e gamma 0 e 1, confermano il gradiente di
+`0.5*J_gamma`. Sono state riusate anche le verifiche del guadagno
+fisso e dell'equivalenza dei due ingressi DDS. La suite completa
+precedente aveva registrato 313 passaggi e tre fallimenti già
+riprodotti sulla base. Le selezioni dei test restano distinte.
+Sorgenti e test coincidono con il candidato approvato.
+
+Il preflight verifica il collegamento software e l'identità numerica
+nei casi coperti. Convergenza, risoluzione e identificabilità restano
+da valutare nelle fasi V0–V6. V0 resta il prossimo intervento.

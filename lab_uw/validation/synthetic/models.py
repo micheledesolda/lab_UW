@@ -16,6 +16,8 @@ from typing import Any, Iterable, Mapping
 
 import numpy as np
 
+from lab_uw.inversion.candidates import validate_material_axis
+
 
 @dataclass
 class ArraySTF:
@@ -41,6 +43,8 @@ def analytic_stf(specification: Mapping[str, Any]) -> ArraySTF:
     peak = float(np.max(np.abs(waveform)))
     if peak == 0.0:
         raise ValueError("the analytic STF is identically zero")
+    if specification.get("normalization", "unit_peak") != "unit_peak":
+        raise ValueError("Analytic STF normalization must be unit_peak")
     waveform /= peak
     return ArraySTF(
         waveform_data=waveform,
@@ -49,43 +53,45 @@ def analytic_stf(specification: Mapping[str, Any]) -> ArraySTF:
             "number_of_samples": int(time.size),
             "number_of_waveforms": 1,
             "product_type": "synthetic_validation_stf",
+            "normalization": "unit_peak",
         },
     )
 
 
 def load_stf(specification: Mapping[str, Any], *, base_directory: Path) -> Any:
-    """Load either the analytic validation STF or an experimental HDF5 STF."""
+    """Load an analytic, ordinary HDF5 or calibrated STF."""
 
     kind = str(specification.get("kind", "analytic")).lower()
     if kind == "analytic":
         return analytic_stf(specification)
-    if kind != "hdf5":
-        raise ValueError("stf.kind must be either 'analytic' or 'hdf5'")
-
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
+    if kind not in {"hdf5", "calibrated"}:
+        raise ValueError("stf.kind must be analytic, hdf5 or calibrated")
 
     raw_path = Path(str(specification["path"])).expanduser()
     path = raw_path if raw_path.is_absolute() else base_directory / raw_path
+    if kind == "calibrated":
+        from lab_uw.data_io.calibrated_source import load_source
+
+        if specification.get("truncate_us") is not None:
+            raise ValueError("A calibrated source cannot be truncated")
+        return load_source(path)
+
+    from lab_uw.data_io.data_io import UltrasonicDataHandler
+
     handler = UltrasonicDataHandler.read_stf_hdf5(
         path,
         name=str(specification["name"]),
         cycle_index=int(specification.get("cycle_index", 0)),
     )
+    handler.truncate_time(specification.get("truncate_us"))
     waveform = np.asarray(handler.waveform_data, dtype=float).squeeze()
-    time = np.asarray(handler.metadata["time_ax_waveform"], dtype=float).squeeze()
+    time = np.asarray(handler.metadata["time_ax_waveform"], dtype=float)
     if waveform.ndim != 1 or time.ndim != 1 or waveform.size != time.size:
-        raise ValueError("the selected HDF5 STF must resolve to one 1D waveform")
-    truncate_us = specification.get("truncate_us")
-    if truncate_us is not None:
-        keep = time <= time[0] + float(truncate_us)
-        waveform = waveform[keep]
-        time = time[keep]
+        raise ValueError("The HDF5 STF must resolve to one 1D waveform")
     if waveform.size < 2:
-        raise ValueError("the selected STF is too short")
+        raise ValueError("The selected STF is too short")
     handler.waveform_data = waveform
-    handler.metadata = dict(handler.metadata)
-    handler.metadata["time_ax_waveform"] = time - time[0]
-    handler.metadata["number_of_samples"] = int(time.size)
+    handler.metadata["time_ax_waveform"] = time.copy()
     return handler
 
 
@@ -169,10 +175,6 @@ def build_dds_assembly(
         "gouge_density_1": gouge_density[0],
         "gouge_density_2": gouge_density[1],
         "embedding_mode": "effective_surface",
-        "rec_n": 0,
-        "idx_wave": 0,
-        "normal_stress": float("nan"),
-        "shear_stress": float("nan"),
     }
     return assembly
 
@@ -236,9 +238,9 @@ def cartesian_candidates(axes: Mapping[str, Iterable[float]]) -> list[dict[str, 
     for name in names:
         if name not in COMMON_PARAMETERS and name not in DIRECT_PARAMETERS:
             raise ValueError(f"unsupported validation search axis: {name}")
-        axis = np.unique(np.asarray(list(axes[name]), dtype=float).reshape(-1))
-        if axis.size == 0 or np.any(~np.isfinite(axis)):
-            raise ValueError(f"search axis {name!r} must be finite and non-empty")
+        axis = validate_material_axis(
+            axes[name], name, strictly_positive="damping" not in name,
+        )
         values.append(axis)
     return [
         {name: float(value) for name, value in zip(names, combination)}

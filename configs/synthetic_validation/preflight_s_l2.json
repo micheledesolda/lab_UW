@@ -1,0 +1,24 @@
+{
+  "extends": "preflight_p_l2.json",
+  "name": "preflight_s_l2",
+  "wave_type": "_s",
+  "noise": {"relative_rms": 0.001},
+  "geometry": {
+    "block_velocity_cm_us": {
+      "side1": 0.34,
+      "central": 0.34,
+      "side2": 0.34
+    }
+  },
+  "windows": {
+    "global": {
+      "interval_us": [5.0, 7.75]
+    },
+    "local": {
+      "interval_us": [5.25, 7.5]
+    },
+    "diagnostic": {
+      "interval_us": [4.75, 8.0]
+    }
+  }
+}

@@ -73,7 +73,19 @@ class UltrasonicModeler:
         Args:
             plotter (Plotter, optional): For plotting results.
         """
-        self.plotter = plotter or Plotter()
+        if plotter is not None:
+            self.plotter = plotter
+
+    @property
+    def plotter(self) -> "Plotter":
+        # Keep the historical attribute key for pickled modelers.
+        if "plotter" not in self.__dict__:
+            self.plotter = Plotter()
+        return self.__dict__["plotter"]
+
+    @plotter.setter
+    def plotter(self, value: "Plotter") -> None:
+        self.__dict__["plotter"] = value
 
     def forward_simulation(
         self,
@@ -108,6 +120,7 @@ class UltrasonicModeler:
         objective_taper_fraction: float = 0.0,
         teeth_bank_options: Optional[Dict[str, Any]] = None,
         teeth_continuous_options: Optional[Dict[str, Any]] = None,
+        fixed_trace_scale: Optional[float] = None,
     ) -> Tuple[
         np.ndarray,  # synthetic_waveform
         Optional[np.ndarray],  # wavefield_forward; None in receiver-only mode
@@ -135,10 +148,16 @@ class UltrasonicModeler:
         Receiver-only mode samples during propagation and omits the
         full ``(num_t, num_x)`` field. Movies and local operations that
         require the field must use ``store_wavefield=True``.
+
+        ``fixed_trace_scale`` scales the FD trace on the observed axis
+        and requires ``normalize_waveform=False``. A calibrated source
+        permits only unit gain.
         """
 
         self.source_calibration = deepcopy(validate_handler(stf_handler))
         if self.source_calibration is not None:
+            if fixed_trace_scale not in (None, 1.0):
+                raise ValueError("A calibrated source requires unit gain")
             operators.validate_calibrated_operator(
                 self.source_calibration, embedding_mode=embedding_mode,
                 polarization=assembly_dict["wave_type"],
@@ -161,6 +180,11 @@ class UltrasonicModeler:
             raise ValueError(
                 "Choose bank or continuous teeth options, not both"
             )
+        if fixed_trace_scale is not None and (
+            teeth_bank_options is not None
+            or teeth_continuous_options is not None
+        ):
+            raise ValueError("Fixed trace gain requires the FD forward")
         if teeth_continuous_options is not None:
             from .interfaces.forward import forward_with_continuous
 
@@ -280,6 +304,7 @@ class UltrasonicModeler:
             normalization_interval=normalization_interval,
             spectral_gamma=spectral_gamma,
             objective_taper_fraction=objective_taper_fraction,
+            fixed_trace_scale=fixed_trace_scale,
         )
         self.synthetic_waveform = compared.synthetic_waveform
         self.raw_synthetic_waveform = compared.raw_synthetic_waveform
