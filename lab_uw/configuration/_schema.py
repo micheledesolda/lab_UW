@@ -83,10 +83,6 @@ SECTIONS = {
                 "receiver_quantity"
             ),
             integer="points_per_wavelength",
-            number="""
-                steel_density_g_cm3 side1_density_g_cm3 central_density_g_cm3
-                side2_density_g_cm3
-            """,
         ),
         "source_receiver_config": _SOURCE_RECEIVER,
     },

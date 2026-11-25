@@ -347,6 +347,7 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         gouge_density: Tuple[float, float] = (1.0, 1.0),
         pzt_density: float = 1.0,
         pla_density: float = 1.0,
+        h_groove_side2: Optional[float] = None,
     ):
         super().__init__(
             x=x,
@@ -362,12 +363,16 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
             self.block_velocity_side1 = float(block_velocity["side1"])
             self.block_velocity_central = float(block_velocity["central"])
             self.block_velocity_side2 = float(block_velocity["side2"])
-            self.h_groove_side = h_groove_side
-            self.h_groove_central = h_groove_central
         else:
             self.block_velocity_side1 = float(block_velocity)
             self.block_velocity_central = float(block_velocity)
             self.block_velocity_side2 = float(block_velocity)
+
+        self.h_groove_side = h_groove_side
+        self.h_groove_side2 = (
+            h_groove_side if h_groove_side2 is None else h_groove_side2
+        )
+        self.h_groove_central = h_groove_central
 
         if isinstance(block_density, dict):
             self.block_density_side1 = float(block_density["side1"])
@@ -453,7 +458,7 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
         # Subtract the groove heights from each block portion
         side_block_1 = side_block_1_total - self.h_groove_side
-        side_block_2 = side_block_2_total - self.h_groove_side
+        side_block_2 = side_block_2_total - self.h_groove_side2
         central_block = central_block_total - 2.0 * self.h_groove_central
 
         mechanical_names = [
@@ -475,7 +480,7 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
             central_block,
             self.h_groove_central,
             gouge_2_length,
-            self.h_groove_side,
+            self.h_groove_side2,
             side_block_2,
         ]
 
@@ -875,6 +880,19 @@ class _MaterialModel(NamedTuple):
     gouge_damping: tuple[float, float]
 
 
+def block_density_from_metadata(metadata, region):
+    """Read the required physical density of a DDS block in g/cm³."""
+    density = metadata.get("density_g_cm3")
+    if (
+        isinstance(density, (bool, np.bool_))
+        or not isinstance(density, (int, float, np.integer, np.floating))
+        or not np.isfinite(density)
+        or density <= 0.0
+    ):
+        raise ValueError(f"{region}: block metadata requires positive density_g_cm3")
+    return float(density)
+
+
 def build_material_model(
     *,
     geometry_type: str,
@@ -922,9 +940,9 @@ def build_material_model(
             "density_model_enabled", False))
         if density_enabled:
             block_density = {
-                "side1": float(assembly_dict["side1_density"]),
-                "central": float(assembly_dict["central_density"]),
-                "side2": float(assembly_dict["side2_density"]),
+                "side1": block_density_from_metadata(side1_params, "side1"),
+                "central": block_density_from_metadata(central_params, "central"),
+                "side2": block_density_from_metadata(side2_params, "side2"),
             }
             gouge_density = (
                 float(assembly_dict["gouge_density_1"]),
@@ -953,6 +971,7 @@ def build_material_model(
             pzt_layer_width=pzt_layer_width,
             pla_layer_width=pla_layer_width,
             h_groove_side=h_groove_side,
+            h_groove_side2=side2_params["h_grooves"],
             h_groove_central=h_groove_central,
             block_velocity=block_velocity,
             gouge_velocity=(gouge_velocity_1, gouge_velocity_2),
@@ -1427,7 +1446,8 @@ def with_common_gouge_density(
     rho_g = float(gouge_density)
     if not np.isfinite(rho_g) or rho_g <= 0.0:
         raise ValueError("gouge density must be finite and positive")
-    rho_steel = float(params.get("steel_density_g_cm3", 7.8))
+    for region in ("side1", "central", "side2"):
+        block_density_from_metadata(assembly_dict.get(f"{region}_params", {}), region)
     candidate = deepcopy(assembly_dict)
     candidate.update(
         {
@@ -1437,15 +1457,6 @@ def with_common_gouge_density(
                 candidate.get("embedding_mode", "legacy_stack"),
             ),
             "density_model_enabled": True,
-            "side1_density": float(
-                params.get("side1_density_g_cm3", rho_steel)
-            ),
-            "central_density": float(
-                params.get("central_density_g_cm3", rho_steel)
-            ),
-            "side2_density": float(
-                params.get("side2_density_g_cm3", rho_steel)
-            ),
             "gouge_density_1": rho_g,
             "gouge_density_2": rho_g,
         }

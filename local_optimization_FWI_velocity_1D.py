@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
 from lab_uw.modeling.geometry import (  # noqa: E402
-    compute_dds_travel_time, extended_dds_velocity_limits,
+    block_density_from_metadata, compute_dds_travel_time, extended_dds_velocity_limits,
     legacy_dds_velocity_limits, predict_event_windows,
     with_common_gouge_density, with_dds_gouge_thicknesses,
 )
@@ -2050,14 +2050,11 @@ def density_search_run(args):
     c1 = float(assembly_candidate["gouge_velocity_1"])
     c2 = float(assembly_candidate["gouge_velocity_2"])
     wave_type = assembly_candidate["wave_type"]
-    z_side1 = float(assembly_candidate["side1_density"]) * float(
-        assembly_candidate["side1_params"]["velocity" + wave_type]
-    )
-    z_central = float(assembly_candidate["central_density"]) * float(
-        assembly_candidate["central_params"]["velocity" + wave_type]
-    )
-    z_side2 = float(assembly_candidate["side2_density"]) * float(
-        assembly_candidate["side2_params"]["velocity" + wave_type]
+    blocks = [assembly_candidate[f"{region}_params"]
+              for region in ("side1", "central", "side2")]
+    z_side1, z_central, z_side2 = (
+        block_density_from_metadata(block, region) * float(block["velocity" + wave_type])
+        for region, block in zip(("side1", "central", "side2"), blocks, strict=True)
     )
     z_gouge_1 = float(gouge_density) * c1
     z_gouge_2 = float(gouge_density) * c2

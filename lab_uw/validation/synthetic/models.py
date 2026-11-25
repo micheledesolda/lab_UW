@@ -137,16 +137,19 @@ def build_dds_assembly(
     side1 = {
         "h_grooves": side_groove,
         velocity_key: float(velocities["side1"]),
+        "density_g_cm3": float(densities["side1"]),
         "pzt_layer_width": 0.0,
         "pla_layer_width": 0.0,
     }
     central = {
         "h_grooves": central_groove,
         velocity_key: float(velocities["central"]),
+        "density_g_cm3": float(densities["central"]),
     }
     side2 = {
         "h_grooves": side_groove,
         velocity_key: float(velocities["side2"]),
+        "density_g_cm3": float(densities["side2"]),
         "pzt_layer_width": 0.0,
         "pla_layer_width": 0.0,
     }
@@ -163,9 +166,6 @@ def build_dds_assembly(
         "gouge_damping_1": gouge_damping[0],
         "gouge_damping_2": gouge_damping[1],
         "density_model_enabled": True,
-        "side1_density": float(densities["side1"]),
-        "central_density": float(densities["central"]),
-        "side2_density": float(densities["side2"]),
         "gouge_density_1": gouge_density[0],
         "gouge_density_2": gouge_density[1],
         "embedding_mode": "effective_surface",

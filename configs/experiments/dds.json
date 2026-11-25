@@ -223,11 +223,7 @@
       "source_normalization": "integral",
       "receiver_normalization": "sum",
       "spatial_boundary_mode": "truncate"
-    },
-    "steel_density_g_cm3": 7.85,
-    "side1_density_g_cm3": 7.85,
-    "central_density_g_cm3": 4.5,
-    "side2_density_g_cm3": 7.85
+    }
   },
   "global_search": {
     "direct_window_padding_us": 0.1,

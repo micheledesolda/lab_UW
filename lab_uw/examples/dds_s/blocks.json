@@ -1,10 +1,11 @@
 {
   "guglielmi_side1": {
     "units": "cm,cm/mus",
+    "density_g_cm3": 7.85,
     "x": 5,
     "y": 5,
     "z": 3.0,
-    "z_pzt2grove": 1.65,
+    "z_pzt2grove": 1.615,
     "h_grooves": 0.05,
     "pzt_layer_width": 0.05,
     "pzt_layer_size": 0.7,
@@ -18,10 +19,11 @@
   },
   "guglielmi_side2": {
     "units": "cm,cm/mus",
+    "density_g_cm3": 7.85,
     "x": 5,
     "y": 5,
     "z": 3.0,
-    "z_pzt2grove": 1.65,
+    "z_pzt2grove": 1.615,
     "h_grooves": 0.05,
     "pzt_layer_width": 0.05,
     "pzt_layer_size": 0.7,
@@ -35,6 +37,7 @@
   },
   "central_block_titanium": {
     "units": "cm,cm/mus",
+    "density_g_cm3": 4.5,
     "x": 5,
     "y": 8,
     "z": 3.0,

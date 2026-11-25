@@ -245,8 +245,6 @@ def material_search_contract(params, *, mode=None):
                 "misfit_duration_us", "direct_window_padding_us",
                 "min_velocity2simulate", "max_velocity2simulate",
                 "global_spectral_gamma", "global_objective_taper_fraction",
-                "steel_density_g_cm3", "side1_density_g_cm3",
-                "central_density_g_cm3", "side2_density_g_cm3",
             ) if key in params
         },
         "optional_stages": stages,

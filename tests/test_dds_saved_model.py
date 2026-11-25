@@ -384,3 +384,18 @@ assert "local_optimization_FWI_velocity_1D" not in sys.modules
             os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1",
         ),
     )
+
+
+def test_block_densities_require_metadata():
+    base = {
+        "side1_params": {"density_g_cm3": 7.85},
+        "central_params": {"density_g_cm3": 4.5},
+        "side2_params": {},
+        "side2_density": 7.8,
+    }
+    with pytest.raises(ValueError, match="side2.*density_g_cm3"):
+        with_common_gouge_density(base, {}, 2.2)
+    base["side2_params"]["density_g_cm3"] = 7.8
+    model = with_common_gouge_density(base, {}, 2.2)
+    assert model["side2_params"]["density_g_cm3"] == 7.8
+    assert model["gouge_density_1"] == model["gouge_density_2"] == 2.2

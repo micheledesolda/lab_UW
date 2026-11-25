@@ -59,9 +59,9 @@ def gain_case(tmp_path):
     )])
     assembly = dict(
         wave_type="_p", embedding_mode="effective_surface",
-        side1_params=dict(z_pzt2grove=.5, h_grooves=.05, velocity_p=.56),
-        side2_params=dict(z_pzt2grove=.5, h_grooves=.05, velocity_p=.55),
-        central_params=dict(z=.8, h_grooves=.05, velocity_p=.57),
+        side1_params=dict(z_pzt2grove=.5, h_grooves=.05, velocity_p=.56, density_g_cm3=7.85),
+        side2_params=dict(z_pzt2grove=.5, h_grooves=.05, velocity_p=.55, density_g_cm3=7.85),
+        central_params=dict(z=.8, h_grooves=.05, velocity_p=.57, density_g_cm3=4.5),
     )
     driver.update_assembly_dict_with_mech_data(
         assembly, next(records.itertuples(index=False)),

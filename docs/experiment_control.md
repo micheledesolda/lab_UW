@@ -71,6 +71,10 @@ controllano separatamente le figure. `adaptive_runner` conserva le
 impostazioni scientifiche e di esecuzione del runner adattivo.
 
 ### Regole comuni
+
+- Con densità attiva, ogni blocco deve dichiarare `density_g_cm3`
+  nel file `experiment.blocks_metadata`. Il forward legge le densità
+  dei blocchi da lì e usa la densità del candidato per il gouge.
 - `experiment.wave_type` sceglie `_p` o `_s`. I valori espliciti di quel
   profilo prevalgono su `profiles.common`, campo per campo anche dentro
   `source`. Le griglie vengono sostituite interamente. Un campo assente

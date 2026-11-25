@@ -23,9 +23,9 @@ class _STF:
 
 
 def _assembly(gouge_velocity):
-    side1 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.57}
-    side2 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.55}
-    central = {"z": 0.8, "h_grooves": 0.05, "velocity_p": 0.56}
+    side1 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.57, "density_g_cm3": 7.8}
+    side2 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.55, "density_g_cm3": 7.8}
+    central = {"z": 0.8, "h_grooves": 0.05, "velocity_p": 0.56, "density_g_cm3": 7.8}
     return {
         "side1_params": side1,
         "side2_params": side2,
@@ -308,9 +308,6 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         observed_time = np.arange(0.0, 7.0, 0.02)
         density_parameters = {
             "density_model_enabled": True,
-            "side1_density": 7.8,
-            "central_density": 7.8,
-            "side2_density": 7.8,
             "gouge_density_1": 1.9,
             "gouge_density_2": 1.9,
         }
