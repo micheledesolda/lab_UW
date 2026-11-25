@@ -133,8 +133,8 @@ def build_dds_assembly(
 
     side_groove = float(geometry["groove_side_cm"])
     central_groove = float(geometry["groove_central_cm"])
-    if side_groove <= 0.0 or central_groove <= 0.0:
-        raise ValueError("groove thicknesses must be positive")
+    if side_groove < 0.0 or central_groove < 0.0:
+        raise ValueError("groove thicknesses must be non-negative")
     if side_groove >= min(dimensions[0], dimensions[4]):
         raise ValueError("side grooves are thicker than their steel blocks")
     if 2.0 * central_groove >= dimensions[2]:

@@ -1,0 +1,46 @@
+{
+  "time_dt_us": 0.01,
+  "time_duration_us": 14.0,
+  "points_per_wavelength": 24,
+  "gain": 1.7,
+  "source": {
+    "dt_us": 0.002,
+    "duration_us": 2.0,
+    "frequency_mhz": 1.25
+  },
+  "physics": {
+    "frequency_cutoff": 2.0,
+    "embedding_mode": "effective_surface",
+    "boundary_condition": "free",
+    "absorbing": false,
+    "source_injection": "body_force",
+    "receiver_quantity": "velocity",
+    "source_receiver_config": {
+      "source_amplitude": 1.0,
+      "source_normalization": "integral",
+      "receiver_normalization": "sum",
+      "spatial_boundary_mode": "truncate",
+      "interpolation_radius_cells": 2,
+      "source_extension_cm": 0.0,
+      "receiver_extension_cm": 0.0
+    }
+  },
+  "interfaces": "sharp",
+  "thicknesses_cm": [0.5, 0.125, 0.75, 0.125, 0.5],
+  "densities_g_cm3": [7.8, 2.5, 7.8, 2.7, 7.8],
+  "spectral_diagnostic": {
+    "band_mhz": [0.5, 1.75],
+    "relative_amplitude_floor": 0.05,
+    "tukey_fraction": 0.1
+  },
+  "cases": {
+    "p": {
+      "velocities_cm_us": [0.56, 0.24, 0.60, 0.27, 0.56],
+      "window_us": [2.5, 11.0]
+    },
+    "s": {
+      "velocities_cm_us": [0.34, 0.15, 0.36, 0.17, 0.34],
+      "window_us": [5.0, 13.5]
+    }
+  }
+}

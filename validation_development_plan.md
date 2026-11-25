@@ -461,3 +461,188 @@ Sorgenti e test coincidono con il candidato approvato.
 Il preflight verifica il collegamento software e l'identità numerica
 nei casi coperti. Convergenza, risoluzione e identificabilità restano
 da valutare nelle fasi V0–V6. V0 resta il prossimo intervento.
+
+## Prima parte di V0 — Riferimento elastico stratificato
+
+Candidato per revisione su `validation/dds-numerical`, base
+`f337d4f2361fcb6f7b2df7d3fe101a647bec501c`. Il riferimento è una
+soluzione continua esatta in ciascuno strato, composta per continuità
+di velocità e trazione. Usa lo stato (velocità, sforzo) senza
+dipendere dal kernel FD o dall'aggiunto. I problemi scalari P e S
+a incidenza normale rappresentano rispettivamente spostamento
+longitudinale e tangenziale lungo la polarizzazione prescritta,
+con sforzo normale o tangenziale corrispondente.
+
+### Problema confrontato e convenzioni
+
+Il controllo dichiara cinque strati piani e netti di spessori
+0,50 / 0,125 / 0,75 / 0,125 / 0,50 cm e densità
+7,8 / 2,5 / 7,8 / 2,7 / 7,8 g/cm³. Le velocità in cm/µs sono
+0,56 / 0,24 / 0,60 / 0,27 / 0,56 per P e
+0,34 / 0,15 / 0,36 / 0,17 / 0,34 per S. Il damping è zero.
+Il forward DDS effettivo usa scanalature di larghezza zero
+in questo controllo, per escludere le rampe. La modifica al
+costruttore sintetico ammette questo valore. Le configurazioni
+operative mantengono i propri spessori.
+
+La sorgente meccanica a sinusoide finestrata è centrata a
+1,25 MHz, dura 2 µs ed è campionata a 0,002 µs. Si acquisiscono
+14 µs a passo 0,01 µs. Il cutoff di 2 MHz serve alla griglia
+FD con 24 punti richiesti per la lunghezza d'onda minima.
+La banda valutata è 0,50–1,75 MHz. Le finestre sono 2,5–11 µs
+(P) e 5–13,5 µs (S). Entrambi i modelli includono le
+riflessioni alle facce libere e alle interfacce interne.
+
+L'origine temporale è il primo campione della sorgente.
+Il DDS interpola la STF sulla griglia di simulazione. La sorgente
+è un'accelerazione distribuita con pesi a normalizzazione integrale
+e supporto troncato alla faccia sinistra. Si registra la velocità
+alla faccia destra, usando i pesi del ricevitore DDS con somma
+unitaria. Il segno positivo segue la polarizzazione. La STF
+ha unità cm²/µs², il peso di sorgente ha unità 1/cm e il loro
+prodotto ha unità di accelerazione. Integrando il bilancio della
+quantità di moto nel volume di controllo si ottiene, per ogni
+punto sorgente, la forza per area come densità per larghezza
+del volume per accelerazione. La larghezza è dx nei nodi interni
+e dx/2 ai bordi. Il salto dello sforzo a trazione positiva è
+l'opposto di questa forza. Il riferimento applica la derivata
+temporale del ricevitore con la stessa associazione dello stato
+post-aggiornamento u[n+1] all'istante t[n], poi interpola
+sull'asse acquisito. Il guadagno noto 1,7 si applica alla traccia.
+
+La trasformata usa exp(-s t), con parte reale positiva per
+rendere trascurabili le repliche FFT del sistema libero.
+Il raddoppio del periodo a smorzamento esponenziale invariato
+cambia la norma della traccia di meno di 8e-11 in entrambi i casi.
+Il controllo omogeneo confronta anche le ampiezze e i ritardi
+degli echi con la serie analitica. Lo smorzamento esponenziale
+serve all'inversione della trasformata e viene rimosso dalla
+traccia conservata.
+
+### Controlli e risultati
+
+Le regressioni verificano mezzo omogeneo, singola interfaccia,
+lastra finita e sequenza con due gouge contro formule o ricorsioni
+analitiche indipendenti. Nei test con semispazi aperti il bilancio
+di potenza è |r|² + (Z_destra/Z_sinistra)|t|² = 1 per coefficienti
+di velocità. La riflessione di sforzo ha segno opposto e la
+trasmissione di sforzo include Z_destra/Z_sinistra. Per questi
+controlli si usa un margine di cento epsilon di macchina per
+prodotti di piccole matrici a contrasto finito. Il controllo
+temporale omogeneo tiene conto delle repliche esponenzialmente
+attenuate e dell'arrotondamento FFT.
+
+Il confronto principale è con la geometria netta prescritta.
+Un secondo riferimento sposta solo le interfacce a metà fra
+nodi di materiali diversi. Una terza diagnostica sostituisce
+la fascia di larghezza dx attorno a ciascuna interfaccia
+campionata con uno strato che usa la rigidezza media aritmetica
+della faccia FD e la densità media delle due mezze celle.
+Quest'ultima prova misura l'effetto di un modello continuo
+modificato e resta distinta dal confronto a interfacce nette.
+
+| Caso | Primo transito [µs] | Norma L2 relativa netta | Netta, L2 quadratica relativa | FD/riferimento RMS | Ritardo da fase [µs] | Norma con rigidezza di faccia |
+|---|---:|---:|---:|---:|---:|---:|
+| P | 4,01951 | 0,331991 | 0,110218 | 1,02981 | -0,02467 | 0,02837 |
+| S | 6,59314 | 0,247349 | 0,061181 | 1,02815 | -0,00612 | 0,04222 |
+
+Il solo spostamento delle interfacce lascia norme del residuo
+di 0,326 e 0,240. Il riferimento a rigidezza media di faccia
+spiega gran parte dello scarto alla risoluzione scelta. I
+massimi scarti di ampiezza e fase nella banda utile del
+confronto netto sono 2,03 dB e 0,639 rad (P), 1,49 dB e
+0,405 rad (S). Le stime spettrali usano una finestra Tukey del
+10% ed escludono i bin sotto il 5% del massimo di ciascuna
+traccia nella banda. Il ritardo è la pendenza con segno opposto
+della fase differenziale svolta sul tratto continuo più lungo
+di bin validi. Serve come diagnostica e le tracce esportate
+conservano tempo e guadagno prescritti.
+
+La prova uniforme FD usa dx pari a 0,005 cm come nel caso P e
+verifica l'ampiezza e il ritardo senza il contributo delle
+interfacce. La tolleranza del 5% sulla norma lascia margine
+alla dispersione del secondo ordine in spazio e tempo.
+I casi stratificati verificano, a griglia fissata, che il residuo
+con il riferimento a rigidezza di faccia sia inferiore a un
+quarto di quello con interfacce nette o spostate. Non si usa
+questo criterio come soglia di accuratezza per le interfacce
+nette. Il kernel operativo è rimasto invariato.
+
+Il caso P ha 401 nodi con dx 0,005 cm e il caso S 641 nodi
+con dx 0,003125 cm. Entrambi hanno 4.201 passi temporali con
+dt 0,003333 µs. Nell'esecuzione registrata il forward ha
+richiesto 0,62 s (P, prima chiamata) e 0,19 s (S). Tutti i
+riferimenti e i controlli di padding hanno richiesto circa
+0,35 s (P) e 0,37 s (S). I tempi dipendono dal riscaldamento
+del kernel e dalla macchina.
+
+### Riproduzione
+
+```bash
+MPLBACKEND=Agg NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic \
+  --config configs/synthetic_validation/v0_elastic_layers.json \
+  --output-root /tmp/lab-uw-v0-elastic
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render /tmp/lab-uw-v0-elastic/p
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render /tmp/lab-uw-v0-elastic/s
+```
+
+Ogni caso salva `report.json` e `traces.npz` con riferimento,
+traccia FD, residuo, assi, operatori, spettri e diagnostiche.
+Il renderer usa solo questi prodotti. Passati 40 test mirati
+del riferimento, del preflight sintetico e del forward DDS.
+
+```bash
+MPLBACKEND=Agg NUMBA_THREADING_LAYER=workqueue poetry run pytest -q \
+  tests/test_elastic_layer_reference.py tests/test_synthetic_preflight.py \
+  tests/test_synthetic_validation.py tests/test_dds_numerical_preparation.py \
+  tests/test_effective_surface_modeler.py
+```
+
+La seconda parte di V0
+resta il confronto DDS a più risoluzioni su asse di acquisizione
+comune, per misurare la convergenza e il pavimento numerico.
+
+### Chiusura della prima parte di V0
+
+Integrato su `validation/dds-numerical` il riferimento elastico
+stratificato indipendente dal kernel FD e dall'aggiunto. I
+controlli analitici coprono mezzo omogeneo, singola interfaccia,
+strato finito e due gouge, con bilancio energetico pesato per
+impedenza e convenzioni distinte per velocità e sforzo. La
+revisione ha verificato facce libere, segno e tempi di
+propagazione, conversione della sorgente con i mezzi volumi di
+bordo, campionamento temporale del ricevitore e guadagno fisso 1,7.
+
+**Discrepanza rispetto al riferimento fisico.** La norma L2
+relativa a interfacce nette resta 33,20% per P e 24,73% per S.
+Il controllo P omogeneo allo stesso dx di 0,005 cm dà 0,97%.
+
+**Diagnostica della rigidezza di faccia.** La norma L2 relativa
+scende a 2,84% per P e 4,22% per S rispetto a questo secondo
+modello. Ogni fascia larga dx fra nodi di materiali diversi
+usa il modulo elastico medio aritmetico della faccia FD e la
+densità media delle due mezze celle. La costruzione è
+deterministica e usa i coefficienti discreti, senza adattare
+guadagno o ritardo. La concordanza circoscrive l'effetto del
+trattamento discreto delle interfacce nei casi provati. La
+discrepanza con la geometria fisica resta aperta.
+
+**Verifiche rieseguite in revisione.** Sette test sui casi
+analitici e sul kernel, confronti CLI P/S e rigenerazione
+delle figure. Dagli archivi sono state ricalcolate norme,
+rapporti RMS e differenze spettrali. Il ritardo diagnostico
+deriva dalla pendenza della fase nei bin validi. Raddoppiare
+il periodo FFT a smorzamento esponenziale invariato cambia
+le tracce di meno di 8e-11 in norma relativa.
+
+**Evidenze consultate.** I 40 test mirati della consegna
+precedente sono stati consultati senza rieseguirli o sommarli
+alla selezione della revisione. Il kernel operativo è invariato.
+
+Si chiude la prima parte di V0. V0 resta aperto: le prove a
+griglia fissata lasciano da valutare convergenza e pavimento
+numerico. La campagna a più risoluzioni resta da avviare.
