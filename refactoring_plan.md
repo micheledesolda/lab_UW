@@ -245,88 +245,18 @@ Per ciascun nuovo intervento conserva una sola scheda breve: identificativo/stat
 | Profili → analisi | Coordinate e spessori, proprietà e densità effettivamente stimate, record/tempo, meccanica, fit e flag di valutazione. |
 | Analisi → previsione | Definizioni, ipotesi, ingressi e criterio di confronto con eventi osservati. |
 
-## 16. Validazione DDS: recuperabilità e risoluzione
+## 16. Chiusura del refactoring DDS
 
-Usa validation/synthetic e configs/synthetic_validation esistenti. Prima allinea il percorso locale del validatore a ottimizzatore, obiettivo e politica di ampiezza che si intende validare; nel codice censito tale allineamento non è attestato. I casi uniformi per gouge e subwavelength_layers non costituiscono già una campagna su shear zone interne.
+Il refactoring del percorso DDS è chiuso a `7efc326`, integrato
+in `main` locale. I 35 moduli originari censiti sono stati migrati
+fuori dalla radice di `lab_uw`. La verifica consolidata e le prove
+sui dentini sono registrate nella sezione 32. I problemi operativi
+già censiti restano in questo registro per eventuali interventi.
 
-| Fase | Domanda da verificare |
-|---|---|
-| V0 | Generatore convergente con operatori e discretizzazione dichiarati. |
-| V1 | Recupero della velocità comune di due gouge uniformi distinti dai blocchi. |
-| V2 | Recupero separato delle due velocità e famiglie di modelli equivalenti. |
-| V3 | Assenza di shear zone spurie quando la verità è uniforme e l’inversione ammette profili. |
-| V4 | Rilevabilità, posizione, larghezza e contrasto di una banda interna. |
-| V5 | Banda su una/più celle o più sottile della parametrizzazione inversa; posizioni non allineate. |
-| V6 | Robustezza a rumore, banda, inizializzazione, damping, densità e incertezze ammesse. |
-
-Tieni distinti passo del generatore, passo del forward inverso, spaziatura dei parametri e larghezza fisica della banda. Un nodo inverso o una frazione universale della lunghezza d’onda non definiscono la risoluzione. Genera bande sottili su una rappresentazione convergente e confronta i due gouge separatamente.
-
-Il tempo T_g=h1/c1+h2/c2 vincola una combinazione dei parametri: verifica l’informazione ulteriore delle forme d’onda. Usa valori/posizioni non coincidenti con la griglia, repliche di rumore e inizializzazioni differenti. Confronta modelli uniformi ed eterogenei con stessa sorgente, finestra e scala; calibra i falsi positivi sul caso senza banda.
-
-Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profili veri e ricostruiti su coordinate fisiche; errori per gouge; mappe di rilevabilità/localizzazione/risoluzione; dispersione e soluzioni equivalenti. Distingui banda non rilevata, eterogeneità rilevata ma parametri irrisolti, e parametri recuperabili secondo criteri dichiarati. I test software e un basso misfit non sostituiscono questa verifica.
-
-### Passaggio dal refactoring alla validazione
-
-Il refactoring del percorso DDS canonico ha raggiunto una base utile per
-la validazione. Restano interventi circoscritti e un debito separato sui
-backend dentini. Prima di fissare la base Git, isolare e verificare le
-modifiche ancora locali allo scan di guadagno e alle sue diagnostiche.
-Tenere distinte le scelte locali dell’esempio e la rimozione preesistente
-di `analyze_pkl.py`. Registrare i test falliti già riprodotti sulla base
-e individuare il commit da cui aprire `validation/dds-numerical`.
-Nel checkout attuale passano 39 test mirati e 300 test della suite
-completa. Restano i tre fallimenti già riprodotti su `3da5ef5`.
-Il ramo di refactoring è avanti rispetto a `main` e l’integrazione su
-`main` va valutata separatamente dall’apertura del ramo di validazione.
-
-Il forward FD a strati e il tempo teorico ora leggono separatamente
-gli spessori dei due dentini laterali (R038). V0–V1 possono partire
-con dentini simmetrici. Il banco e il continuo P2 mantengono il
-contratto della loro geometria da 0,5 mm, distinta da quella FD.
-
-### Prima tranche eseguibile
-
-1. **Preflight del validatore.** Estendere `lab_uw/validation/synthetic`
-   e i control file esistenti. Oggi il generatore usa già una griglia
-   più fine, ma il confronto globale profila la scala per candidato.
-   La locale congela la scala del seed e passa passi e soglie del
-   percorso storico. Collegare la stessa configurazione di ricerca
-   materiale e L-BFGS del DDS operativo. Salvare obiettivo, finestra,
-   guadagno, variabili attive e griglia risolti. Nella prima prova usare
-   L2 relativa quadratica, guadagno noto fisso e densità prescritta.
-   Eseguire L2 + Hellinger come confronto sullo stesso caso.
-2. **V0, separare errore di griglia da effetto fisico.** Confrontare la
-   propagazione elastica 1D con un riferimento stratificato indipendente
-   per trasmissione in ampiezza e fase. Usare poi almeno tre risoluzioni
-   del generatore DDS sullo stesso asse di acquisizione. Misurare
-   errore relativo della traccia, allineamento e spettro. Stimare il
-   pavimento numerico prima di valutare contrasti o bande. Verificare
-   la compatibilità di sorgente e ricevitore quando si cambia passo.
-3. **V1, recuperare un modello noto.** Fare un controllo sulla stessa
-   griglia con verità inclusa tra i candidati, poi un recupero con
-   verità a griglia più fine e fuori dai nodi della ricerca. Partire
-   da due gouge con materiale comune. Misurare recupero dei parametri,
-   fit temporale e spettrale, sensibilità al seed e distanza tra i
-   candidati equivalenti. Confrontare la globale e il risultato dopo
-   la locale. Usare questo caso per provare l’identità fra il percorso
-   di validazione e quello operativo.
-4. **Confronto omogeneo–stratificato prima di V2–V6.** Aggiungere una
-   verità interna a strati con spessore e tempo di transito equivalenti
-   all’omogeneo. Il primo controllo analitico usa 0,60 mm a 1.500 m/s
-   contro due strati da 0,30 mm a 1.200 e 2.000 m/s, con densità uguale.
-   Nel DDS usare un profilo interno con materiale ai bordi controllato,
-   per lasciare comuni i dentini. Generare i due sintetici a guadagno
-   fisso e confrontare residui per lobo, rapporti di ampiezza, ritardo,
-   forma spettrale e fase. Come diagnostica aggiuntiva, misurare il
-   residuo dopo il solo guadagno e dopo guadagno più ritardo, sulla
-   stessa finestra. Confrontare questi residui con il pavimento V0
-   prima di tentare di recuperare il profilo.
-5. **Estendere a V2–V6.** Usare il caso uniforme per misurare i falsi
-   positivi. Aggiungere poi la posizione, la larghezza e il contrasto
-   della banda, variando risoluzione, rumore, seed e parametri attivi.
-   Distinguere il miglior fit dalla recuperabilità dei parametri.
-   Conservare una suite rapida per regressione e configurazioni
-   riproducibili per le campagne più costose.
+Le scelte locali di `configs/experiments/dds.json` e la rimozione
+locale di `analyze_pkl.py` sono state conservate nello stash dedicato.
+Lo sviluppo della validazione DDS prosegue su `validation/dds-numerical`
+con il [piano di validazione numerica](validation_development_plan.md).
 
 ## 17. R020 — Plotter e chiamanti diretti
 
