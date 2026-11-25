@@ -138,11 +138,12 @@ con la verifica dei metadati al caricamento. Troncamento STF, misfit
 globale e finestra locale restano indipendenti. Per la finestra locale
 `"stf"` usa la durata effettiva della STF, come prima.
 `diagnostics.source_gain_scan` abilita una diagnostica DDS separata che
-richiede la sorgente di riferimento calibrata, il backend FD e
-`source_amplitude: 1`. La sorgente esportata dal riferimento include il
-guadagno stimato sull’arrivo diretto in acciaio. Nei percorsi DDS ordinari
-il sintetico mantiene scala 1. Le risposte di sorgente e ricevitore sono
-identificabili qui come risposta effettiva complessiva.
+usa il backend FD con `source_amplitude: 1`. Con una STF HDF5
+ordinaria, il guadagno dello scan è espresso rispetto alla sua
+ampiezza nominale. Con una sorgente calibrata, è un moltiplicatore
+rispetto al guadagno già incorporato dal riferimento in acciaio.
+Le risposte di sorgente e ricevitore sono identificabili qui come
+risposta effettiva complessiva.
 
 ### Ingressi di calibrazione
 
@@ -169,6 +170,18 @@ di impedenza. Le griglie esplicite `velocity_values_cm_us`,
 `points_per_wavelength` prevale sulla risoluzione della ricerca di
 impedenza. `export_only` salva gli ingressi senza propagare.
 `plot_maps: false` conserva NPZ e tabelle e disattiva i grafici.
+Con più record, la cartella `common_gain_*` contiene
+`ranked_minima.csv`, ordinato per misfit medio a guadagno comune. Per
+ogni onda riporta velocità, damping e densità del vincitore e i flag
+di bordo. La colonna `all_interior_rank` classifica i guadagni che
+danno un vincitore interno su ogni onda. Con le mappe attive,
+`common_gain_minima.png` mostra misfit e materiali vincitori.
+Nella stessa cartella, `best_fits.csv` e i PNG per record confrontano
+i vincitori indipendenti di L2, Hellinger quadratica e della loro somma.
+Per Hellinger, il grafico temporale uguaglia gli RMS nella finestra.
+L’esempio run-in si riproduce con `--config configs/experiments/dds_runin_gain_scan.json` oppure con
+`configs/experiments/dds_runin_gain_scan_spectral.json` per `gamma = 1`.
+Un rilancio riusa i forward salvati quando gli ingressi coincidono.
 Le destinazioni di input e risultato includono un prefisso dell’identità
 registrata nell’NPZ. Per il risultato contano gli argomenti effettivi dei
 trial, inclusi materiali e limiti di velocità usati per spazio e tempo.

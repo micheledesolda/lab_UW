@@ -596,8 +596,6 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
     ):
         raise ValueError(
             "Calibrated source requires unit gain and effective surface")
-    if params.get("source_gain_scan", {}).get("enabled") and not calibrated:
-        raise ValueError("Source gain scan requires a calibrated source path")
     _validate_runtime(params, wave_type)
     stf = polarization.get("stf_h5_path")
     if (

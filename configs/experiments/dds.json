@@ -28,7 +28,7 @@
       // Cartella mechanical_selection_inspection: "save" genera le figure e prosegue.
       // "off" salta le figure; "save_only" si ferma dopo l’ispezione.
       "mode": "save",
-      "window_us": null,
+      "window_us": [20.6, 24.96],
       "spectrum_max_mhz": 8.0,
       "spectral_remove_mean": true,
       "spectral_taper_fraction": 0.1,

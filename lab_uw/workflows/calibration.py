@@ -206,10 +206,13 @@ def _export_input_case(
             schema=1,
             assembly=assembly,
             params={k: params[k] for k in keys if k in params},
-            source_calibration=source.metadata['source_calibration'],
+            source_calibration=source.metadata.get('source_calibration'),
         )
     )
-    identity = _export_identity(meta, time, observed, mask)
+    inputs = (time, observed, mask)
+    if meta['source_calibration'] is None:
+        inputs += (source.metadata['time_ax_waveform'], source.waveform_data)
+    identity = _export_identity(meta, *inputs)
     meta['export_identity'] = identity
     path = root / f'{stem}_{identity[:12]}_input.npz'
     if not os.path.lexists(path):
@@ -305,6 +308,156 @@ def _gain_minima(c, nu, rho, gains, J, density_profile):
     return table
 
 
+def _plot_gain_scan_best_fits(outputs, stage):
+    """Compare per-record winners of L2, spectral shape and their sum."""
+    from lab_uw.processing.spectra import SpectralComparison
+    from lab_uw.visualization.data import plot_spectral_comparison
+    from lab_uw.visualization.inversion import InversionPlotter
+
+    plotter = InversionPlotter()
+    rows = []
+    for path in outputs:
+        with np.load(path, allow_pickle=False) as scan:
+            meta = json.loads(scan['metadata_json'].item())
+            time, data, mask = (scan[key] for key in (
+                'time_us', 'observed_waveform', 'misfit_mask',
+            ))
+            gains = scan['source_gain']
+            shape = scan['spectral_shape_misfit']
+            l2 = scan['misfit'] - meta['spectral_gamma'] * shape
+            unit = int(np.argmin(np.abs(gains - 1.0)))
+            traces = {
+                tuple(index): trace for index, trace in zip(
+                    scan['baseline_material_indices'], scan['baseline_traces'],
+                    strict=True,
+                )
+            }
+            weights = taper_weights(int(mask.sum()), meta['objective_taper_fraction'])
+            observed = data[mask] * weights
+            start, stop = time[mask][[0, -1]]
+            view = (time >= start - 0.5) & (time <= stop + 0.5)
+            frequency = np.fft.rfftfreq(
+                observed.size, d=float(np.median(np.diff(time[mask]))),
+            )
+            recorded_spectrum = np.abs(np.fft.rfft(observed))
+            for label, objective in (
+                ('l2', l2), ('hellinger', shape[..., unit]), ('l2_hellinger', l2 + shape),
+            ):
+                index = np.unravel_index(np.argmin(objective), objective.shape)
+                material = index[:3]
+                raw = traces[material]
+                gain = float(gains[index[-1]]) if len(index) == 4 else None
+                display_gain = gain
+                if display_gain is None:
+                    # Hellinger leaves gain free. Match the RMS for the plot
+                    # so the time-domain alignment remains visible.
+                    display_gain = np.linalg.norm(observed) / max(
+                        np.linalg.norm(raw[mask] * weights), 1e-15,
+                    )
+                synthetic = display_gain * raw
+                scores = relative_waveform_objective(
+                    data, synthetic, mask, spectral_gamma=1,
+                    taper_fraction=meta['objective_taper_fraction'],
+                )
+                spectral_score = float(shape[(*material, unit)])
+                rec = meta['rec_n']
+                stem = stage / f'rec_{rec}_{label}'
+                plotter.plot_simulation_waveform(
+                    time[view], synthetic[view], data[view], mask[view],
+                    str(stem) + '_waveform.png',
+                )
+                simulated_spectrum = np.abs(np.fft.rfft(raw[mask] * weights))
+                comparison = SpectralComparison(
+                    frequency, recorded_spectrum, simulated_spectrum,
+                    recorded_spectrum / np.linalg.norm(recorded_spectrum),
+                    simulated_spectrum / max(np.linalg.norm(simulated_spectrum), 1e-15),
+                    float(np.sqrt(max(spectral_score, 0.0))),
+                )
+                plot_spectral_comparison(
+                    comparison, first_label='Observed', second_label='Simulated',
+                    title=f'Record {rec} · {label} · Hellinger² = {spectral_score:.4f}',
+                    output_path=Path(str(stem) + '_spectrum.png'), show_distance=False,
+                )
+                rows.append(dict(
+                    rec_n=rec, objective=label, minimum=float(objective[index]),
+                    scanned_gain=gain, waveform_plot_gain=display_gain,
+                    relative_l2=float(scores['relative_l2']),
+                    hellinger_squared=spectral_score,
+                    velocity_m_s=1e4 * float(scan['velocity_cm_us'][material[0]]),
+                    damping_m2_s=100 * float(scan['damping_cm2_us'][material[1]]),
+                    density_g_cm3=float(scan['density_g_cm3'][material[2]]),
+                ))
+    with (stage / 'best_fits.csv').open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _summarize_gain_scans(output_root, outputs, gains, plot_maps):
+    """Rank common gains by mean profiled misfit across these records."""
+    records = []
+    identities = []
+    for path in outputs:
+        meta = json.loads((path.parent / _SUMMARY_JSON).read_text())
+        with (path.parent / _MINIMA_CSV).open(newline='') as stream:
+            minima = list(csv.DictReader(stream))
+        if not np.array_equal([float(row['source_gain']) for row in minima], gains):
+            raise ValueError(f'Gain summary has an incompatible gain axis: {path}')
+        records.append((meta['rec_n'], minima))
+        identities.append(meta['export_identity'])
+
+    axes = ('velocity', 'damping', 'density')
+    misfits = np.array([
+        [float(row['misfit']) for row in minima] for _, minima in records
+    ])
+    interior = np.array([
+        [all(row[f'{axis}_on_boundary'] == 'False' for axis in axes)
+         for row in minima] for _, minima in records
+    ])
+    mean = misfits.mean(axis=0)
+    counts = interior.sum(axis=0)
+    order = np.argsort(mean, kind='stable')
+    record_ranks = np.argsort(
+        np.argsort(misfits, axis=1, kind='stable'), axis=1,
+    ) + 1
+    interior_order = order[counts[order] == len(records)]
+    interior_rank = {index: rank for rank, index in enumerate(interior_order, 1)}
+    identity = _export_identity(identities)
+    out = output_root / f'common_gain_{identity[:12]}'
+    out.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=output_root) as temporary:
+        stage = Path(temporary)
+        with (stage / 'ranked_minima.csv').open('w', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow([
+                'mean_misfit_rank', 'all_interior_rank', 'record_misfit_rank',
+                'source_gain',
+                'mean_misfit', 'interior_count', 'record_count', 'rec_n',
+                'misfit', 'velocity_m_s', 'damping_m2_s', 'density_g_cm3',
+                'velocity_on_boundary', 'damping_on_boundary', 'density_on_boundary',
+            ])
+            for rank, index in enumerate(order, 1):
+                for (rec_n, minima), ranks in zip(records, record_ranks, strict=True):
+                    row = minima[index]
+                    writer.writerow([
+                        rank, interior_rank.get(index, ''), ranks[index], gains[index],
+                        mean[index], counts[index], len(records), rec_n,
+                        row['misfit'], 1e4 * float(row['velocity_cm_us']),
+                        100 * float(row['damping_cm2_us']), row['density_g_cm3'],
+                        *(row[f'{axis}_on_boundary'] for axis in axes),
+                    ])
+        if plot_maps:
+            from lab_uw.visualization.material_maps import plot_common_gain_minima
+
+            plot_common_gain_minima(
+                gains, records, mean, counts, stage / 'common_gain_minima.png',
+            )
+            _plot_gain_scan_best_fits(outputs, stage)
+        for product_path in stage.iterdir():
+            product_path.replace(out / product_path.name)
+    print(f'Common-gain diagnostics saved: {out}', flush=True)
+
+
 def run_source_gain_scan(
     *,
     paired,
@@ -323,12 +476,12 @@ def run_source_gain_scan(
     """Run the fixed-gain DDS diagnostic on selected records."""
     o = params['source_gain_scan']
     source_meta = validate_handler(stf_handler)
-    if source_meta is None:
-        raise ValueError(
-            'source_gain_scan requires '
-            'calibrated_source_path for this polarization: '
-            'load the steel-reference *.source.npz before running the scan.'
+    source_id = (
+        source_meta['id'] if source_meta is not None else _export_identity(
+            {'source_mode': 'ordinary_stf'},
+            stf_handler.metadata['time_ax_waveform'], stf_handler.waveform_data,
         )
+    )
     if params.get('teeth_bank_enabled') or params.get(
         'teeth_continuous_enabled'
     ):
@@ -492,7 +645,7 @@ def run_source_gain_scan(
             args.append(((ic, inu, ir), forward, gains, gamma, taper))
         plot_maps = o.get('plot_maps', True)
         identity = _scan_identity(
-            args, assembly, source_meta['id'], params['frequency_min'],
+            args, assembly, source_id, params['frequency_min'],
             plot_maps, time, observed, mask, gains,
         )
         out = output_root / f'{stem}_{identity[:12]}'
@@ -555,8 +708,10 @@ def run_source_gain_scan(
             wave_type=str(assembly['wave_type']).strip('_').upper(),
             rec_n=int(assembly['rec_n']),
             acquisition_time_s=float(assembly['acquisition_time']),
-            source_calibration_id=source_meta['id'],
-            reference_gain=float(source_meta['reference_gain']),
+            source_calibration_id=source_meta['id'] if source_meta else None,
+            reference_gain=(
+                float(source_meta['reference_gain']) if source_meta else None
+            ),
             DDS_trace_scale=1.0,
             amplitude_profiled=False,
             gain_applied=(
@@ -659,6 +814,8 @@ def run_source_gain_scan(
                 (stage / dest.name).rename(dest)
         outputs.append(dest)
         print(f'Source-gain scan saved: {dest}', flush=True)
+    if len(outputs) > 1 and not o.get('export_only', False):
+        _summarize_gain_scans(output_root, outputs, gains, plot_maps)
     return outputs
 
 

@@ -265,6 +265,69 @@ Il tempo T_g=h1/c1+h2/c2 vincola una combinazione dei parametri: verifica l’in
 
 Prodotti richiesti: configurazioni riproducibili; dato pulito/rumore/fit; profili veri e ricostruiti su coordinate fisiche; errori per gouge; mappe di rilevabilità/localizzazione/risoluzione; dispersione e soluzioni equivalenti. Distingui banda non rilevata, eterogeneità rilevata ma parametri irrisolti, e parametri recuperabili secondo criteri dichiarati. I test software e un basso misfit non sostituiscono questa verifica.
 
+### Passaggio dal refactoring alla validazione
+
+Il refactoring del percorso DDS canonico ha raggiunto una base utile per
+la validazione. Restano interventi circoscritti e un debito separato sui
+backend dentini. Prima di fissare la base Git, isolare e verificare le
+modifiche ancora locali allo scan di guadagno e alle sue diagnostiche.
+Tenere distinte le scelte locali dell’esempio e la rimozione preesistente
+di `analyze_pkl.py`. Registrare i test falliti già riprodotti sulla base
+e individuare il commit da cui aprire `validation/dds-numerical`.
+Nel checkout attuale passano 39 test mirati e 300 test della suite
+completa. Restano i tre fallimenti già riprodotti su `3da5ef5`.
+Il ramo di refactoring è avanti rispetto a `main` e l’integrazione su
+`main` va valutata separatamente dall’apertura del ramo di validazione.
+
+Il forward FD a strati e il tempo teorico ora leggono separatamente
+gli spessori dei due dentini laterali (R038). V0–V1 possono partire
+con dentini simmetrici. Il banco e il continuo P2 mantengono il
+contratto della loro geometria da 0,5 mm, distinta da quella FD.
+
+### Prima tranche eseguibile
+
+1. **Preflight del validatore.** Estendere `lab_uw/validation/synthetic`
+   e i control file esistenti. Oggi il generatore usa già una griglia
+   più fine, ma il confronto globale profila la scala per candidato.
+   La locale congela la scala del seed e passa passi e soglie del
+   percorso storico. Collegare la stessa configurazione di ricerca
+   materiale e L-BFGS del DDS operativo. Salvare obiettivo, finestra,
+   guadagno, variabili attive e griglia risolti. Nella prima prova usare
+   L2 relativa quadratica, guadagno noto fisso e densità prescritta.
+   Eseguire L2 + Hellinger come confronto sullo stesso caso.
+2. **V0, separare errore di griglia da effetto fisico.** Confrontare la
+   propagazione elastica 1D con un riferimento stratificato indipendente
+   per trasmissione in ampiezza e fase. Usare poi almeno tre risoluzioni
+   del generatore DDS sullo stesso asse di acquisizione. Misurare
+   errore relativo della traccia, allineamento e spettro. Stimare il
+   pavimento numerico prima di valutare contrasti o bande. Verificare
+   la compatibilità di sorgente e ricevitore quando si cambia passo.
+3. **V1, recuperare un modello noto.** Fare un controllo sulla stessa
+   griglia con verità inclusa tra i candidati, poi un recupero con
+   verità a griglia più fine e fuori dai nodi della ricerca. Partire
+   da due gouge con materiale comune. Misurare recupero dei parametri,
+   fit temporale e spettrale, sensibilità al seed e distanza tra i
+   candidati equivalenti. Confrontare la globale e il risultato dopo
+   la locale. Usare questo caso per provare l’identità fra il percorso
+   di validazione e quello operativo.
+4. **Confronto omogeneo–stratificato prima di V2–V6.** Aggiungere una
+   verità interna a strati con spessore e tempo di transito equivalenti
+   all’omogeneo. Il primo controllo analitico usa 0,60 mm a 1.500 m/s
+   contro due strati da 0,30 mm a 1.200 e 2.000 m/s, con densità uguale.
+   Nel DDS usare un profilo interno con materiale ai bordi controllato,
+   per lasciare comuni i dentini. Generare i due sintetici a guadagno
+   fisso e confrontare residui per lobo, rapporti di ampiezza, ritardo,
+   forma spettrale e fase. Come diagnostica aggiuntiva, misurare il
+   residuo dopo il solo guadagno e dopo guadagno più ritardo, sulla
+   stessa finestra. Confrontare questi residui con il pavimento V0
+   prima di tentare di recuperare il profilo.
+5. **Estendere a V2–V6.** Usare il caso uniforme per misurare i falsi
+   positivi. Aggiungere poi la posizione, la larghezza e il contrasto
+   della banda, variando risoluzione, rumore, seed e parametri attivi.
+   Distinguere il miglior fit dalla recuperabilità dei parametri.
+   Conservare una suite rapida per regressione e configurazioni
+   riproducibili per le campagne più costose.
+
 ## 17. R020 — Plotter e chiamanti diretti
 
 **Stato:** R020 chiuso dopo il superamento della revisione conclusiva.
@@ -644,3 +707,118 @@ di geometrie diverse e rifiuta un archivio incompatibile sul percorso
 standard. Nella suite completa passano 300 test. I due errori relativi
 alle API JSON e quello sui metadati TSV multicanale sono riprodotti
 anche su 3da5ef5.
+
+Nel run-in la finestra dell’ispezione è stata anticipata da 21,12 a
+20,60 µs, con termine a 24,96 µs. La CLI DDS ha rigenerato le figure
+di ispezione sulle 9.179 onde sincronizzate dell’intervallo salvato.
+
+Scan DDS della scala sul run-in. Cinque record (10938, 12438, 15438,
+18281, 20116), finestra 20,60–24,96 µs, sola griglia di impedenza
+velocità–damping–densità e STF HDF5 a scala nominale unitaria.
+La griglia iniziale non dà un intervallo comune di vincitori interni.
+Con la griglia estesa del control file `dds_runin_gain_scan.json`,
+l’intervallo comune è circa 1,601–2,151. Il minimo del L2 medio vincolato
+è circa 1,602, in prossimità del limite inferiore dell’intervallo.
+Il criterio di interiorità non identifica una scala univoca.
+Verificati 77 test di configurazione e scansione di guadagno.
+
+Lo scan multirecord esporta anche la graduatoria dei guadagni comuni
+e i materiali vincitori in una cartella `common_gain_*`, anche quando
+riusa gli archivi per record. Verificate le 210 righe della graduatoria
+del run-in e la generazione della figura. Passati 33 test mirati.
+
+Riesecuzione con `z_pzt2grove = 1,615 cm` su entrambi i blocchi
+laterali. Ispezione rigenerata su 9.179 onde e 513 preselezionate,
+con finestra automatica della preselezione 20,92–24,96 µs.
+Gli scan delle cinque onde nella finestra 20,60–24,96 µs producono
+`common_gain_dce362cd56a1` (griglia iniziale) e
+`common_gain_a26b18dfad81` (griglia estesa). Sulla griglia estesa
+il minimo campionato del L2 medio è 0,55946 a guadagno 2,10423
+con 3 vincitori interni. Il migliore guadagno campionato con
+5 vincitori interni è 3,57433 e dà L2 medio 0,60027. La griglia
+iniziale non ha guadagni con 5 vincitori interni.
+
+Scan con `global_spectral_gamma = 1` e Hellinger quadratica sulle
+stesse cinque onde e sulla griglia estesa aggiornata. Il minimo medio
+campionato è 0,63745 a guadagno 2,10423 (3 vincitori interni).
+Il migliore con 5 vincitori interni è 3,57433, con media 0,70202.
+Control file `dds_runin_gain_scan_spectral.json`.
+
+La diagnostica multirecord dello scan confronta anche i vincitori
+per singola onda di L2, Hellinger quadratica e somma. Riusa i sintetici
+unitari dell’NPZ e i plotter DDS. Per il vincitore Hellinger, la scala
+del grafico temporale è scelta per uguagliare gli RMS nella finestra.
+
+
+## 31. R038 — Spessori dei dentini laterali nel forward FD
+
+Il materiale DDS usa `side1_params.h_grooves` e
+`side2_params.h_grooves` nelle rispettive rampe. La nuova regressione
+controlla i nove strati del dominio con laterali di 0,5 e 0,8 mm e
+lunghezza totale conservata. Il costruttore consente ancora lo
+spessore comune per chiamanti con geometria simmetrica.
+
+## 32. R039 — Provider, forward e ricerca multimodale P2
+
+Candidato su `cf32cde`. Spostati scattering e propagazione bulk in
+`modeling/interfaces/scattering.py`. I provider campionato e continuo
+condividono la composizione della risposta in `provider.py`.
+`forward.py` ricostruisce la traccia e pubblica lo stato del modeler.
+`inversion/teeth_search.py` condivide finestra, setup del candidato e
+pubblicazione dei risultati tra le due ricerche. Conservati i percorsi
+P2, le matrici originali e i coefficienti del continuo nella loro sede.
+
+Rimossi cinque moduli originari di radice dopo la migrazione dei
+chiamanti. Ne restano zero dei 35 censiti. Verificati la regressione
+sugli spessori, i due control file dello scan di scala, le figure e
+l’equivalenza numerica nei replay P e SV con il banco originale e
+il continuo ridotto. Eseguito un controllo di risposta P e SV anche
+sul continuo full. Le prove P2 coprono casi selezionati e non la
+campagna di validazione.
+
+Verifica finale sul candidato: 301 test superati, con i tre errori
+preesistenti JSON/TSV. Coincidono esattamente 40 prodotti di risposta,
+traccia e metadati, e 20 prodotti di ricerca globale P/SV con tracce
+di riferimento a scala positiva. I due scan di scala riusano gli
+archivi e rigenerano ciascuno graduatoria, tabella dei 15 fit e 31 PNG.
+
+Le densità dei blocchi DDS sono ora nei metadati, con
+`density_g_cm3`. I control file dell’esempio e degli scan prendono
+7,85 g/cm³ per i laterali d’acciaio e 4,50 per il centrale di titanio.
+Aggiornato anche il catalogo di laboratorio. Rimosse le chiavi di
+override dai control file e la sovrascrittura tramite l’opzione P2
+delle velocità. Il forward a densità attiva richiede il campo nei
+metadati dei blocchi. Rimossi il valore storico di ripiego e la
+duplicazione dei valori nell’assembly. Su un record reale il profilo
+nodale e il sintetico coincidono dopo la migrazione.
+
+Prova globale sul run-in con banco P2 originale, 36 candidati elastici
+per ciascuno dei record 10938, 15438 e 20116. Finestra 20,60–24,96 µs,
+L2 relativa e guadagno positivo profilato per candidato. I minimi
+sono 0,93065, 0,99422 e 0,93232, tutti a densità 3,0 g/cm³, bordo
+della sottogriglia. Configurazioni, matrici estratte e prodotti standard
+in `example_output/dds_s/runin/p2_bank_global/`.
+
+Sul primo record S del run-in (10938), ricerca globale con il modello
+continuo dei dentini e 36 candidati. A 1.350 m/s e 1,8 g/cm³, lo
+smorzamento del gouge di 0,023 m²/s riduce la L2 relativa da 0,81632
+a 0,31295, minimo della griglia. Il miglior candidato elastico dà
+0,80874. Il minimo viscoelastico cade al limite inferiore di densità
+e richiede un guadagno profilato di 6,43, quindi la prova lascia
+aperte densità e calibrazione. Controllo e figure DDS in
+`example_output/dds_s/runin/continuous_teeth_first_wave/`.
+
+
+La diffrazione dei dentini può ridurre l’ampiezza che raggiunge il
+ricevitore ad angolo zero. Nei benchmark distinguere questa perdita
+apparente, dovuta alla redistribuzione tra direzioni e riflessioni, dalla
+dissipazione del gouge. Il caso a smorzamento zero dà il riferimento
+elastico. Per il confronto con la rampa usare la stessa geometria
+macroscopica, sorgente, ricevitore e velocità dei blocchi. Il modello
+continuo mantiene le velocità dei metalli previste dalle matrici e
+introduce lo smorzamento nei tratti di gouge tra le interfacce.
+
+Verifica del checkout consolidato: 307 test passati. Restano i due
+fallimenti preesistenti sulle API JSON rimosse e il test dei metadati
+TSV multicanale. Il catalogo originale dei blocchi è un file locale
+esterno al repository.

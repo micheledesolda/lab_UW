@@ -1218,3 +1218,52 @@ def plot_gain_scan(
     axes[1].grid(alpha=0.2)
     fig.suptitle(context)
     _save_gain_figure(fig, summary_path)
+
+
+def plot_common_gain_minima(gains, records, mean, counts, output):
+    """Plot the objective and material winners for every fixed common gain."""
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7), layout='constrained')
+    ax_misfit, *material_axes = axes.flat
+    ax_misfit.plot(gains, mean, color='black', lw=2, label='Mean')
+    all_interior = counts == len(records)
+    if all_interior.any():
+        ax_misfit.scatter(
+            gains[all_interior], mean[all_interior], facecolors='none',
+            edgecolors='black', s=75, label='All winners interior',
+        )
+    best = int(np.argmin(mean))
+    ax_misfit.scatter(gains[best], mean[best], marker='*', s=120,
+                      color='black', zorder=4, label='Lowest mean')
+    if all_interior.any():
+        best_interior = int(np.argmin(np.where(all_interior, mean, np.inf)))
+        ax_misfit.scatter(
+            gains[best_interior], mean[best_interior], marker='D', s=36,
+            color='black', zorder=4, label='Lowest mean, all interior',
+        )
+    material = (
+        ('velocity_cm_us', 1e4, 'Velocity [m/s]'),
+        ('damping_cm2_us', 100, r'Kinematic damping [m$^2$/s]'),
+        ('density_g_cm3', 1, r'Density [g/cm$^3$]'),
+    )
+    for rec_n, minima in records:
+        trace, = ax_misfit.plot(
+            gains, [float(row['misfit']) for row in minima], lw=1,
+            label=str(rec_n),
+        )
+        for ax, (key, scale, label) in zip(material_axes, material, strict=True):
+            ax.plot(
+                gains, [scale * float(row[key]) for row in minima],
+                'o-', ms=2.5, lw=1, color=trace.get_color(),
+            )
+            ax.set_ylabel(label)
+    for ax in axes.flat:
+        ax.set(xscale='log', xlabel='Fixed source gain')
+        ax.grid(alpha=0.2)
+    for ax in material_axes:
+        ax.axvline(gains[best], color='0.45', lw=1, linestyle=':')
+        if all_interior.any():
+            ax.axvline(gains[best_interior], color='0.45', lw=1, linestyle='--')
+    ax_misfit.set_ylabel('Minimum misfit')
+    ax_misfit.legend(fontsize='small', ncols=2)
+    fig.suptitle('Common source gain and per-record material minima')
+    _save_gain_figure(fig, output)
