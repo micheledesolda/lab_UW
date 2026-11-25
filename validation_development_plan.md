@@ -646,3 +646,200 @@ alla selezione della revisione. Il kernel operativo è invariato.
 Si chiude la prima parte di V0. V0 resta aperto: le prove a
 griglia fissata lasciano da valutare convergenza e pavimento
 numerico. La campagna a più risoluzioni resta da avviare.
+
+## Seconda parte di V0 — Raffinamento elastico e controllo KV
+
+Candidato per revisione su `validation/dds-numerical`, base
+`b48d0ebc7596597a4de6d86c2669a37bd10fe828`. La campagna riusa
+il riferimento stratificato e il forward operativo. Il kernel,
+l'aggiunto e i percorsi di inversione sono invariati.
+
+### Problema e confronti
+
+La serie elastica stratificata mantiene geometria, materiali,
+facce libere, sorgente, ricevitore, STF, asse d'acquisizione,
+banda, finestre e guadagno 1,7 della prima parte. I quattro
+livelli hanno 24, 48, 96 e 144 PPW richiesti. Per ogni livello
+sono salvati materiali ai nodi, posizioni prescritte e
+posizioni a metà fra nodi con proprietà diverse. I controlli
+omogenei P/S usano il materiale del blocco esterno e gli stessi
+dx e dt dei casi stratificati corrispondenti.
+
+La sorgente e il ricevitore rappresentano punti alle facce
+esterne, con estensione fisica nulla. Il raggio in celle
+del sinc troncato cambia il supporto numerico. Gli altri
+nodi hanno peso nullo in aritmetica esatta. La campagna
+verifica che i pesi fuori bordo siano al livello
+dell'arrotondamento, che dx per la somma dei pesi della
+sorgente valga 1, che la somma dei pesi del ricevitore valga 1
+e che il coefficiente di forza alla faccia valga densità/2.
+Queste verifiche non coprono operatori ad apertura finita.
+
+- **A, riferimento fisico fisso.** Velocità istantanea da
+  interfacce nette e due operatori puntuali, campionata sul
+  comune asse osservato. È calcolata con passo di
+  ricostruzione 0,001 µs, comune fra livelli di ciascun
+  problema, e confrontata con 0,002 µs. Le norme relative
+  delle differenze dovute a questo dimezzamento sono
+  3,53e-5 (P stratificato) e 2,68e-5 (S stratificato). Il
+  raddoppio del periodo FFT cambia il riferimento di meno
+  di 1,2e-10 nei casi provati. Sono misure di sensibilità del
+  riferimento, senza un limite rigoroso sull'errore residuo.
+- **Riferimento con operatori campionati.** Conserva le
+  interfacce nette. Ripete i pesi, la STF interpolata,
+  l'associazione temporale u[n+1] ↔ t[n] e la derivata del
+  ricevitore del singolo livello, come nella prima parte.
+  Aiuta a separare gli effetti di campionamento dal confronto A.
+- **B, diagnostica della rigidezza di faccia.** Usa le
+  fasce della prima parte, ricalcolate ad ogni dx. Il
+  riferimento usa gli operatori campionati del livello.
+- **C, FD più fine.** È un confronto aggiuntivo interno alla
+  stessa famiglia. A, B e C hanno residui, metriche e spettri
+  separati. Tempo e guadagno restano quelli prescritti.
+
+Il controllo di dt aumenta il limite superiore di velocità
+passato al pianificatore DDS di 1, 2 e 4 volte. Il limite
+inferiore e quindi dx restano fissi. Le velocità dei materiali
+rimangono invariate. Le verifiche confrontano esattamente i
+nodi, materiali, pesi degli operatori, asse osservato e
+finestre. I tre livelli temporali sono 1,667, 0,833 e
+0,417 ns a 48 PPW, per entrambe le polarizzazioni. Il CSV
+riporta gli indicatori quadrati di stabilità del pianificatore
+e dei materiali, c_max² dt²/dx² + 2 nu_max dt/dx², con
+c_max e nu_max secondo il rispettivo contratto. Sono
+indicatori del passo, senza una stima modale della
+stabilità per la geometria stratificata.
+
+La sensibilità alle interfacce è un esperimento separato a
+48 PPW. Il pacco interno è traslato di -0,4, 0 e +0,4 dx
+variando solo i due spessori esterni, con lunghezza totale e
+dx/dt invariati. Ogni traslazione usa il proprio riferimento
+fisico. L'errore A passa per 17,37%, 17,69%, 17,09% per P
+e 13,95%, 14,27%, 13,84% per S. Questa prova non copre tutte
+le frazioni di cella.
+
+### Risultati e limiti
+
+| PPW | dx P / S [µm] | dt [ns] | A P / S [%] | B P / S [%] | C P / S [%] | A omogeneo P / S [%] |
+|---:|---:|---:|---:|---:|---:|---:|
+| 24 | 50,00 / 31,25 | 3,333 | 35,29 / 27,04 | 2,837 / 4,222 | 29,49 / 22,16 | 1,994 / 1,496 |
+| 48 | 25,00 / 15,63 | 1,667 | 17,69 / 14,27 | 0,700 / 1,122 | 11,77 / 9,33 | 1,193 / 1,039 |
+| 96 | 12,50 / 7,81 | 0,833 | 8,85 / 7,32 | 0,174 / 0,288 | 2,94 / 2,39 | 0,649 / 0,606 |
+| 144 | 8,33 / 5,21 | 0,556 | 5,90 / 4,92 | 0,077 / 0,129 | 0 / 0 | 0,445 / 0,424 |
+
+Le percentuali sono norme L2 relative. Lo scarto rispetto ad A
+decresce nei quattro livelli stratificati, con ordini
+adiacenti descrittivi vicini a 1 per P e 0,92–0,98 per S.
+La geometria ha una fase rispetto alla griglia favorevole a
+questo studio controllato. La traslazione separata mostra
+che i coefficienti dell'errore dipendono dalla fase delle
+interfacce. Le pendenze misurate non stabiliscono un regime
+asintotico generale.
+
+A dx fissato il residuo verso il riferimento campionato come
+il DDS si appiattisce da 16,61% a 16,57% per P e da 13,09% a
+13,01% per S. Il residuo verso il riferimento fisico fisso
+passa da 17,69% a 16,84% e da 14,27% a 13,30%. Il risultato è
+coerente con una componente spaziale dominante e una
+componente temporale che include la convenzione di campionamento.
+Il plateau è osservato a quel dx, separatamente dalla
+convergenza spaziale e senza dedurne un pavimento generale.
+Nei controlli omogenei il confronto con gli operatori
+campionati scende dal 0,968% al 0,027% (P) e dal 1,698%
+al 0,047% (S), isolando la scala dell'errore senza contrasti.
+
+I livelli a 144 PPW sono i più accurati della serie. Hanno
+2.401 nodi P, 3.841 nodi S e 25.201 passi, con forward
+nell'ordine di 1–2 s per caso nella prova riportata. A
+questo livello il rapporto RMS verso A vale 1,0061 (P) e
+1,0056 (S), e la pendenza di fase dà -3,50 e -2,14 ns.
+I massimi scarti sui bin validi sono 0,354 e 0,222 dB e
+0,105 e 0,075 rad. Il ritardo è un indicatore di fase,
+senza traslazione applicata alle tracce.
+
+Non è dimostrata l'adeguatezza di alcun livello a distinguere
+sui due canali effetti di pochi punti percentuali nei casi
+stratificati. V0 resta aperto. Una decisione di accuratezza
+per i confronti successivi richiede una tolleranza motivata
+dalla differenza fisica da misurare e, se necessario,
+risoluzioni più fini o un riesame della discretizzazione.
+
+**Controllo KV.** Il caso S con densità prescritte usa
+nu = 8e-5 e 1e-4 cm²/µs nei due gouge. A 24, 48 e 72 PPW
+le differenze rispetto al più fine sono 15,76%, 4,12% e 0%.
+Lo zero è la comparazione del livello con sé stesso. I
+risultati KV misurano autoconsistenza fra griglie. Un
+riferimento indipendente del modello dissipativo resta aperto.
+
+### Riproduzione e prodotti
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic --campaign \
+  configs/synthetic_validation/v0_convergence.json \
+  --output-root /tmp/lab-uw-v0-convergence
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render-campaign /tmp/lab-uw-v0-convergence
+```
+
+Per la regressione rapida, usare `v0_convergence_quick.json` e
+una cartella di uscita separata. Il calcolo salva `summary.json`,
+`metrics.csv`, report e NPZ per livello senza grafica. Le
+figure si rigenerano dagli archivi con scarti in funzione
+di dx e dt, sensibilità alle interfacce, tracce, residui,
+ampiezza e fase. Gli archivi contengono anche i campioni
+della STF e i riferimenti a due passi temporali.
+
+Verificati 32 test mirati sul raffinamento, sul riferimento
+elastico già approvato, sulla preparazione DDS e sul
+preflight sintetico. Coperti invarianti fisici e temporali,
+supporto puntuale, geometria campionata, metriche e
+classificazione, separazione KV e rigenerazione PNG.
+
+```bash
+OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg NUMBA_THREADING_LAYER=workqueue \
+  poetry run pytest -q tests/test_dds_elastic_convergence.py \
+  tests/test_elastic_layer_reference.py tests/test_dds_numerical_preparation.py \
+  tests/test_synthetic_preflight.py
+```
+
+### Chiusura dell'implementazione della campagna di convergenza V0
+
+L'implementazione della campagna è completata su
+`validation/dds-numerical`. Il confronto elastico P/S usa quattro
+risoluzioni a problema fisico fisso e controlli omogenei con gli
+stessi dx e dt. Il controllo temporale varia dt a dx fisso.
+Le traslazioni delle interfacce costituiscono un esperimento
+separato, con un riferimento fisico per ciascuna geometria.
+
+A 144 PPW, la norma L2 relativa al riferimento fisico misura
+5,90% per P e 4,92% per S. Con la diagnostica dei coefficienti
+di faccia misura 0,077% e 0,129%. La diagnostica usa i coefficienti
+della griglia corrispondente a guadagno e tempo prescritti.
+Dimezzare il passo del riferimento da 0,002 a 0,001 µs cambia
+le tracce stratificate in norma relativa di 3,53e-5 per P e
+2,68e-5 per S. La massima variazione relativa osservata al
+raddoppio del periodo FFT è 1,13e-10.
+
+Il caso KV S misura l'autoconsistenza fra griglie. Le differenze
+a 24 e 48 PPW rispetto al livello a 72 PPW sono 15,76% e 4,12%.
+Una verifica indipendente KV equivalente a quella elastica
+resta da eseguire.
+
+**Verifiche rieseguite in revisione.** Otto regressioni, CLI
+rapida e controlli mirati sul riferimento e sui valori effettivi
+consumati dal propagatore. Dai dati esportati sono state
+ricalcolate norme, rapporti RMS, scarti spettrali e ordini
+descrittivi usando i dx effettivi.
+
+**Evidenze consultate.** I 32 test precedenti e la riproduzione
+della campagna completa. I 31 archivi, report, riepilogo e CSV
+delle due esecuzioni disponibili coincidono salvo i campi di
+durata. Le selezioni sovrapposte restano distinte. All'integrazione
+sono stati verificati gli otto percorsi senza ripetere le prove.
+
+V0 resta scientificamente aperto. Il pavimento numerico resta
+indeterminato e la rilevabilità di differenze inferiori agli
+errori misurati resta da verificare. Il kernel operativo è
+invariato. V1–V6 restano da avviare.

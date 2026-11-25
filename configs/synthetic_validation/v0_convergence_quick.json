@@ -1,0 +1,14 @@
+{
+  "benchmark": "v0_elastic_layers.json",
+  "spatial_ppw": [12, 18, 24],
+  "temporal_ppw": 12,
+  "temporal_upper_bound_factors": [1, 2, 4],
+  "interface_ppw": 12,
+  "interface_translations_cells": [-0.4, 0.0, 0.4],
+  "reference_dt_us": 0.004,
+  "kv": {
+    "polarization": "s",
+    "spatial_ppw": [12, 18, 24],
+    "damping_cm2_us": [0.00008, 0.00010]
+  }
+}

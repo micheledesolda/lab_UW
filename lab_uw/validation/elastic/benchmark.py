@@ -27,7 +27,7 @@ def _source(spec):
     return ArraySTF(waveform, {"time_ax_waveform": time})
 
 
-def _assembly(layers, polarization):
+def _assembly(layers, polarization, damping):
     blocks = (("side1", 0), ("central", 2), ("side2", 4))
     return build_dds_assembly({
         "wave_type": "_" + polarization,
@@ -51,7 +51,7 @@ def _assembly(layers, polarization):
             "gouge_density_g_cm3": [
                 layers[index].density_g_cm3 for index in (1, 3)
             ],
-            "gouge_damping_cm2_us": [0., 0.],
+            "gouge_damping_cm2_us": damping,
         },
     }, model_section="truth")
 
@@ -61,8 +61,10 @@ def _sampled_interfaces(simulation):
     model = simulation.velocity_model_handler
     x = simulation.grid_handler.spatial_axis
     speed, density = model.velocity_array, model.density_array
+    damping = model.damping_array
     starts = np.flatnonzero(
         (np.diff(speed) != 0.) | (np.diff(density) != 0.)
+        | (np.diff(damping) != 0.)
     ) + 1
     boundaries = np.r_[x[0], .5*(x[starts-1] + x[starts]), x[-1]]
     return [
@@ -209,7 +211,7 @@ def _diagnostics(time, predicted, truth, interval, spectral):
     }
 
 
-def run_case(config, polarization):
+def run_case(config, polarization, *, time_bound_factor=1.):
     """Return a resolved report and separate raw/diagnostic arrays."""
     if polarization not in {"p", "s"} or config["interfaces"] != "sharp":
         raise ValueError("This benchmark uses sharp interfaces and P or S")
@@ -232,6 +234,18 @@ def run_case(config, polarization):
     if len(layers) != 5:
         raise ValueError("DDS requires five layers")
     velocities = case["velocities_cm_us"]
+    lower, upper = case.get("grid_velocity_limits_cm_us",
+                            (min(velocities), max(velocities)))
+    damping = case.get("damping_cm2_us", [0., 0.])
+    if len(damping) != 2 or not all(
+        np.isfinite(value) and value >= 0 for value in damping
+    ):
+        raise ValueError("Expected two nonnegative finite gouge dampings")
+    if not (
+        0 < lower <= min(velocities) <= max(velocities) <= upper < np.inf
+        and 1 <= time_bound_factor < np.inf
+    ):
+        raise ValueError("Grid bounds must enclose the material velocities")
     gain = config["gain"]
     dt = config["time_dt_us"]
     if not 0 < dt < config["time_duration_us"]:
@@ -242,41 +256,61 @@ def run_case(config, polarization):
     if len(interval) < 8 or not time[0] <= start < stop <= time[-1]:
         raise ValueError("Comparison window must lie on the acquisition axis")
     source = _source(config["source"])
-    assembly = _assembly(layers, polarization)
+    assembly = _assembly(layers, polarization, damping)
     began = perf_counter()
     sim = run_dds_forward(
         assembly, np.zeros_like(time), time, source, interval, physics,
-        velocity_limits=(min(velocities), max(velocities)),
-        maximum_damping=0.,
+        velocity_limits=(lower, upper * time_bound_factor),
+        maximum_damping=max(damping),
         points_per_wavelength=config["points_per_wavelength"],
         normalize_waveform=False, enable_plotting=False, plot_output_path=None,
         fixed_trace_scale=gain, spectral_gamma=0.,
     )
     fd_seconds = perf_counter() - began
-    began = perf_counter()
-    reference, instantaneous, fft = _reference_traces(layers, sim, gain)
     sampled_layers = _sampled_interfaces(sim)
-    sampled, _, sampled_fft = _reference_traces(sampled_layers, sim, gain)
-    face_layers = _face_modulus_layers(sampled_layers, sim.grid_handler.dx)
-    face, _, face_fft = _reference_traces(face_layers, sim, gain)
-    ref_seconds = perf_counter() - began
+    grid, timing = sim.grid_handler, sim.sim_time_handler
+    dx, step = grid.dx, timing.dt
+    source_weights = sim.source_handler.spatial_function
+    receiver_weights = sim.receiver_handler.spatial_function
     fd = sim.synthetic_waveform
-    values, spectra = _diagnostics(
-        time, fd, reference, interval, config["spectral_diagnostic"],
-    )
     report = {
         "polarization": polarization,
         "configuration": config,
         "assembly": assembly,
         "layers": [asdict(layer) for layer in layers],
         "node_midpoint_layers": [asdict(layer) for layer in sampled_layers],
-        "face_modulus_diagnostic_layers": [
-            asdict(layer) for layer in face_layers
-        ],
-        "damping_cm2_us": 0.,
-        "reference_first_travel_time_us": sum(
-            layer.travel_time_us for layer in layers
+        "prescribed_layer_boundaries_cm": np.cumsum(
+            [layer.thickness_cm for layer in layers][:-1]
+        ).tolist(),
+        "sampled_material_interfaces_cm": np.cumsum(
+            [layer.thickness_cm for layer in sampled_layers][:-1]
+        ).tolist(),
+        "damping_cm2_us": 0. if not max(damping) else damping,
+        "requested_ppw": config["points_per_wavelength"],
+        "grid_velocity_limits_cm_us": [lower, upper * time_bound_factor],
+        "time_bound_factor": time_bound_factor,
+        "scheduler_cfl_factor": timing.cfl_factor,
+        "scheduler_cfl_squared_indicator": (
+            (timing.max_velocity * step / dx)**2
+            + 2 * max(damping) * step / dx**2
         ),
+        "material_cfl_squared_indicator": (
+            (max(velocities) * step / dx)**2 + 2 * max(damping) * step / dx**2
+        ),
+        "operator_weights": {
+            "source_integral": float(dx * source_weights.sum()),
+            "source_off_endpoint_l1_fraction": float(
+                np.abs(source_weights[1:]).sum() / np.abs(source_weights).sum()
+            ),
+            "receiver_sum": float(receiver_weights.sum()),
+            "receiver_off_endpoint_l1_fraction": float(
+                np.abs(receiver_weights[:-1]).sum()
+                / np.abs(receiver_weights).sum()
+            ),
+            "source_endpoint_force_coefficient": float(
+                layers[0].density_g_cm3 * dx/2 * source_weights[0]
+            ),
+        },
         "dx_cm": sim.grid_handler.dx,
         "dt_us": sim.sim_time_handler.dt,
         "nodes": sim.grid_handler.total_grid_points,
@@ -291,6 +325,42 @@ def run_case(config, polarization):
         "sign": "positive particle velocity along scalar polarization",
         "time_origin": "first STF sample; FD tags u[n+1] at t[n]",
         "force_conversion": "rho * nodal volume width * acceleration weight",
+        "fd_seconds": fd_seconds,
+    }
+    arrays = {
+        "time_us": time,
+        "window_indices": interval,
+        "fd_velocity": fd,
+        "stf_time_us": source.metadata["time_ax_waveform"],
+        "stf": source.waveform_data,
+        "fd_source_samples": sim.source_handler.time_function,
+        "fd_simulation_time_us": sim.sim_time_handler.simulation_time,
+        "fd_x_cm": sim.grid_handler.spatial_axis,
+        "fd_model_velocity_cm_us": sim.velocity_model_handler.velocity_array,
+        "fd_model_density_g_cm3": sim.velocity_model_handler.density_array,
+        "fd_model_damping_cm2_us": sim.velocity_model_handler.damping_array,
+        "fd_source_spatial_weights": source_weights,
+        "fd_receiver_spatial_weights": receiver_weights,
+    }
+    if max(damping):
+        return report, arrays
+
+    began = perf_counter()
+    reference, instantaneous, fft = _reference_traces(layers, sim, gain)
+    sampled, _, sampled_fft = _reference_traces(sampled_layers, sim, gain)
+    face_layers = _face_modulus_layers(sampled_layers, dx)
+    face, _, face_fft = _reference_traces(face_layers, sim, gain)
+    ref_seconds = perf_counter() - began
+    values, spectra = _diagnostics(
+        time, fd, reference, interval, config["spectral_diagnostic"],
+    )
+    report.update({
+        "face_modulus_diagnostic_layers": [
+            asdict(layer) for layer in face_layers
+        ],
+        "reference_first_travel_time_us": sum(
+            layer.travel_time_us for layer in layers
+        ),
         "reference_fft": fft,
         "padding_relative_l2_norm_by_reference": {
             label: details["padding_relative_l2_norm"]
@@ -312,25 +382,14 @@ def run_case(config, polarization):
             np.linalg.norm((reference-instantaneous)[interval])
             / np.linalg.norm(reference[interval])
         ),
-        "fd_seconds": fd_seconds,
         "reference_seconds_including_padding_checks": ref_seconds,
-    }
-    arrays = {
-        "time_us": time,
-        "window_indices": interval,
+    })
+    arrays.update({
         "reference_velocity": reference,
         "reference_node_midpoint_velocity": sampled,
         "reference_instantaneous_velocity": instantaneous,
         "reference_face_modulus_diagnostic_velocity": face,
-        "fd_velocity": fd,
         "residual_velocity": fd-reference,
-        "stf_time_us": source.metadata["time_ax_waveform"],
-        "stf": source.waveform_data,
-        "fd_source_samples": sim.source_handler.time_function,
-        "fd_simulation_time_us": sim.sim_time_handler.simulation_time,
-        "fd_x_cm": sim.grid_handler.spatial_axis,
-        "fd_model_velocity_cm_us": sim.velocity_model_handler.velocity_array,
-        "fd_model_density_g_cm3": sim.velocity_model_handler.density_array,
         **spectra,
-    }
+    })
     return report, arrays

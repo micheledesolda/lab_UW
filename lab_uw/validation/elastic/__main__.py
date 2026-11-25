@@ -13,6 +13,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", type=Path)
+    mode.add_argument("--campaign", type=Path)
+    mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
@@ -21,8 +23,21 @@ def main():
 
         render_case(args.render)
         return
+    if args.render_campaign is not None:
+        from lab_uw.validation.elastic.render import render_campaign
+
+        render_campaign(args.render_campaign)
+        return
     if args.output_root is None:
-        parser.error("--config requires --output-root")
+        parser.error("--config and --campaign require --output-root")
+    if args.campaign is not None:
+        from lab_uw.validation.elastic.convergence import run_campaign
+
+        summary = run_campaign(args.campaign, args.output_root)
+        for group in summary["groups"]:
+            print(f"{group['name']}: {len(group['levels'])} levels, "
+                  f"{group['kind']}")
+        return
     config = json.loads(args.config.read_text())
     for polarization in config["cases"]:
         report, arrays = run_case(config, polarization)

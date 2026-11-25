@@ -6,31 +6,44 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 
-def render_case(directory):
+def render_case(directory, comparison=None):
     """Render traces, residual and spectra from saved arrays."""
     report = json.loads((directory / "report.json").read_text())
+    prefix = f"{comparison}_" if comparison else ""
+    reference = prefix + "velocity" if comparison else "reference_velocity"
+    label = {
+        "physical_reference": "Independent physical reference",
+        "finest_fd": "Finest DDS FD",
+        None: "Independent",
+    }[comparison]
     with np.load(directory / "traces.npz") as data:
         fig, axes = plt.subplots(2, 2, figsize=(11, 7), layout="constrained")
         trace, residual, amplitude, phase = axes.ravel()
         try:
             time = data["time_us"]
             indices = data["window_indices"]
-            trace.plot(time, data["reference_velocity"], label="Independent")
+            trace.plot(time, data[reference], label=label)
             trace.plot(time, data["fd_velocity"], "--", label="DDS FD")
             trace.set_ylabel("Particle velocity [cm/µs]")
             trace.legend()
-            residual.plot(time, data["residual_velocity"], label="Sharp")
-            residual.plot(
-                time, data["fd_velocity"]
-                - data["reference_face_modulus_diagnostic_velocity"],
-                "--", label="Face-modulus diagnostic",
-            )
+            residual.plot(time, data["fd_velocity"] - data[reference],
+                          label=label)
+            if comparison != "finest_fd":
+                residual.plot(
+                    time, data["fd_velocity"]
+                    - data["reference_face_modulus_diagnostic_velocity"],
+                    "--", label="Face-modulus diagnostic",
+                )
             residual.set_ylabel("FD minus reference [cm/µs]")
             residual.legend()
-            frequency = data["frequency_mhz"]
-            amplitude.plot(frequency, data["amplitude_error_db"], ".-")
+            frequency = data[prefix + "frequency_mhz"]
+            amplitude.plot(
+                frequency, data[prefix + "amplitude_error_db"], ".-",
+            )
             amplitude.set_ylabel("FD/reference amplitude [dB]")
-            phase.plot(frequency, data["wrapped_phase_error_rad"], ".-")
+            phase.plot(
+                frequency, data[prefix + "wrapped_phase_error_rad"], ".-",
+            )
             phase.set_ylabel("FD minus reference phase [rad]")
             for axis in (trace, residual):
                 axis.axvspan(time[indices[0]], time[indices[-1]], alpha=.09)
@@ -40,7 +53,86 @@ def render_case(directory):
                 axis.set_xlim(band)
                 axis.set_xlabel("Frequency [MHz]")
                 axis.axhline(0, color=".55", linewidth=.8)
-            fig.suptitle(f"{report['polarization'].upper()} · Elastic DDS")
+            material = (
+                "KV self-consistency" if comparison == "finest_fd"
+                else "Elastic DDS"
+            )
+            fig.suptitle(f"{report['polarization'].upper()} · {material}")
             fig.savefig(directory / "comparison.png", dpi=180)
         finally:
             plt.close(fig)
+
+
+def _plot_errors(axis, group, labels):
+    levels = group["levels"]
+    x = [row[group["axis"]] for row in levels]
+    for key, label in labels:
+        y = np.asarray([
+            row["comparisons"][key]["waveform_relative_l2_norm"]
+            for row in levels
+        ])
+        axis.loglog(x, np.where(y > 0., y, np.nan), "o-", label=label)
+    axis.set_ylabel("Relative L2 norm")
+    axis.set_xlabel({"dx_cm": "dx [cm]", "dt_us": "dt [µs]"}[group["axis"]])
+    axis.invert_xaxis()
+    axis.grid(alpha=.25, which="both")
+    axis.legend(fontsize=8)
+
+
+def render_campaign(root):
+    """Regenerate the refinement, interface and trace diagnostics."""
+    summary = json.loads((root / "summary.json").read_text())
+    groups = {group["name"]: group for group in summary["groups"]}
+    labels = (
+        ("physical_reference", "Layered vs fixed physical reference"),
+        ("operator_matched_sharp", "Layered vs operator-matched reference"),
+        ("face_diagnostic", "Layered vs face diagnostic"),
+        ("finest_fd", "Layered vs finest FD"),
+    )
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7), layout="constrained")
+    for column, wave in enumerate(("p", "s")):
+        axis = axes[0, column]
+        _plot_errors(axis, groups[f"{wave}-layered"], labels)
+        uniform = groups[f"{wave}-homogeneous"]
+        axis.loglog(
+            [r["dx_cm"] for r in uniform["levels"]],
+            [r["comparisons"]["physical_reference"][
+                "waveform_relative_l2_norm"
+            ] for r in uniform["levels"]],
+            "s--", label="Homogeneous vs physical reference",
+        )
+        axis.legend(fontsize=8)
+        axis.set_title(f"{wave.upper()} · Spatial refinement")
+        _plot_errors(axes[1, column], groups[f"{wave}-temporal"], labels)
+        axes[1, column].set_title(f"{wave.upper()} · Temporal control")
+        finest = len(groups[f"{wave}-layered"]["levels"])
+        render_case(root / f"{wave}-layered" / f"level-{finest}",
+                    "physical_reference")
+    fig.savefig(root / "elastic_refinement.png", dpi=160)
+    plt.close(fig)
+
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    for axis, wave in zip(axes, ("p", "s")):
+        levels = groups[f"{wave}-interfaces"]["levels"]
+        for key, label in labels[:3]:
+            axis.plot(
+                [r["interface_translation_cm"] for r in levels],
+                [r["comparisons"][key]["waveform_relative_l2_norm"]
+                 for r in levels],
+                "o-", label=label,
+            )
+        axis.set_title(wave.upper())
+        axis.set_xlabel("Physical translation [cm]")
+        axis.set_ylabel("Relative L2 norm")
+        axis.legend(fontsize=8)
+    fig.savefig(root / "interface_sensitivity.png", dpi=160)
+    plt.close(fig)
+
+    kv = next(g for g in groups.values()
+              if g["kind"] == "kv_grid_self_consistency")
+    fig, axis = plt.subplots(figsize=(6, 4), layout="constrained")
+    _plot_errors(axis, kv, [("finest_fd", "KV vs finest FD")])
+    axis.set_title("KV grid self-consistency")
+    fig.savefig(root / "kv_refinement.png", dpi=160)
+    plt.close(fig)
+    render_case(root / kv["name"] / "level-1", "finest_fd")
