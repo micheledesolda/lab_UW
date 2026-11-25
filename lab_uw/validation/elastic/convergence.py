@@ -12,30 +12,40 @@ from lab_uw.validation.elastic.benchmark import _diagnostics, run_case
 from lab_uw.validation.elastic.reference import Layer, free_response
 
 
+def _point_reference(layers, arrays, step, gain, *, padding_factor=8,
+                     laplace_shift_per_us=None):
+    observed = arrays["time_us"]
+    t = np.arange(int(np.ceil(observed[-1]/step)) + 1)*step
+    source = np.interp(t, arrays["stf_time_us"], arrays["stf"],
+                       left=0., right=0.)
+    args = (
+        layers, step, source, [0.], [layers[0].density_g_cm3/2],
+        [sum(layer.thickness_cm for layer in layers)], [1.],
+    )
+    _, velocity, fft = free_response(
+        *args, padding_factor=padding_factor,
+        laplace_shift_per_us=laplace_shift_per_us,
+    )
+    return gain * np.interp(observed, t, velocity), fft
+
+
 def _fixed_reference(report, arrays, step):
     """Resolve the same continuous point-force trace for all levels."""
     if not np.isfinite(step) or step <= 0:
         raise ValueError("Reference time step must be positive and finite")
     start = perf_counter()
     layers = [Layer(**layer) for layer in report["layers"]]
-    observed = arrays["time_us"]
     interval = arrays["window_indices"]
-    length = sum(layer.thickness_cm for layer in layers)
-    density = layers[0].density_g_cm3
 
     def solve(dt):
-        t = np.arange(int(np.ceil(observed[-1]/dt)) + 1)*dt
-        source = np.interp(t, arrays["stf_time_us"], arrays["stf"],
-                           left=0., right=0.)
-        args = layers, dt, source, [0.], [density/2], [length], [1.]
-        _, short, fft = free_response(*args)
-        _, long, long_fft = free_response(
-            *args, padding_factor=8,
+        short, fft = _point_reference(
+            layers, arrays, dt, report["gain"], padding_factor=4,
+        )
+        long, long_fft = _point_reference(
+            layers, arrays, dt, report["gain"],
             laplace_shift_per_us=fft["laplace_shift_per_us"],
         )
-        values = report["gain"] * np.interp(observed, t, long)
-        padded = report["gain"] * np.interp(observed, t, short)
-        return values, padded, [fft, long_fft]
+        return long, short, [fft, long_fft]
 
     coarse, coarse_short, coarse_fft = solve(step)
     fine, fine_short, fine_fft = solve(step/2)
@@ -47,7 +57,7 @@ def _fixed_reference(report, arrays, step):
     return fine, coarse, {
         "dt_us": step/2,
         "comparison_dt_us": step,
-        "point_force_coefficient": density/2,
+        "point_force_coefficient": layers[0].density_g_cm3/2,
         "relative_l2_sampling_sensitivity": float(sampling),
         "relative_l2_padding_sensitivity": float(padding),
         "coarse_fft": coarse_fft,
@@ -139,7 +149,8 @@ def _compare(report, arrays, name, reference):
     arrays.update({f"{name}_{key}": value for key, value in spectra.items()})
 
 
-def _group(root, name, levels, *, axis, reference_dt, offsets=None):
+def _group(root, name, levels, *, axis, reference_dt, offsets=None,
+           physical_reference=None, kind=None):
     if len(levels) < 3:
         raise ValueError(f"{name} requires at least three levels")
     # Each output family owns the products it adds to the cached cases.
@@ -147,6 +158,7 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None):
     anchor = levels[-1]
     elastic = all(r["damping_cm2_us"] == 0. for r, _ in levels)
     fixed = offsets is None
+    benchmark_sharp = "reference_velocity" in anchor[1]
     for report, arrays in levels:
         _operator_contract(report)
         _same_acquisition((report, arrays), anchor)
@@ -154,7 +166,10 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None):
             report[key] != anchor[0][key] for key in ("dx_cm", "dt_us")
         ):
             raise ValueError("The interface translation changed the FD grid")
-        if fixed and report["layers"] != anchor[0]["layers"]:
+        if fixed and (
+            report["layers"] != anchor[0]["layers"]
+            or report["assembly"] != anchor[0]["assembly"]
+        ):
             raise ValueError("The physical model changed across resolutions")
         if report["damping_cm2_us"] != anchor[0]["damping_cm2_us"]:
             raise ValueError("The damping changed across resolutions")
@@ -167,18 +182,19 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None):
     scales = [r[axis] for r, _ in levels] if axis else None
     if scales and np.any(np.diff(scales) >= 0.):
         raise ValueError(f"{name} must have distinct decreasing {axis}")
-    reference = (
-        _fixed_reference(*anchor, reference_dt) if elastic and fixed else None
-    )
+    reference = physical_reference
+    if reference is None and elastic and fixed:
+        reference = _fixed_reference(*anchor, reference_dt)
     for index, (report, arrays) in enumerate(levels):
         report["comparisons"] = {}
-        if elastic:
+        if elastic or reference is not None:
             physical, coarse, uncertainty = reference or _fixed_reference(
                 report, arrays, reference_dt,
             )
             report["fixed_physical_reference"] = uncertainty
             arrays["physical_reference_coarse_velocity"] = coarse
             _compare(report, arrays, "physical_reference", physical)
+        if benchmark_sharp:
             _compare(report, arrays, "operator_matched_sharp",
                      arrays["reference_velocity"])
             _compare(report, arrays, "face_diagnostic",
@@ -193,7 +209,7 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None):
         _write_json(directory / "report.json", report)
 
     trend = None
-    if elastic and fixed:
+    if reference is not None and fixed:
         uncertainty = reference[2]
         errors = [
             r["comparisons"]["physical_reference"]["waveform_relative_l2_norm"]
@@ -201,14 +217,23 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None):
         ]
         trend = _trend(
             scales, errors, uncertainty["relative_l2_sampling_sensitivity"]
-            + uncertainty["relative_l2_padding_sensitivity"],
-            estimate_order=axis == "dx_cm",
+            + uncertainty["relative_l2_padding_sensitivity"]
+            + uncertainty.get("relative_l2_spatial_sensitivity", 0.),
+            estimate_order=(
+                axis == "dx_cm"
+                and uncertainty.get("reference_sensitivity_target_met", True)
+            ),
         )
+    if kind is None:
+        if not fixed:
+            kind = "interface_sensitivity"
+        elif elastic:
+            kind = "elastic_reference_comparison"
+        else:
+            kind = "kv_grid_self_consistency"
     return {
         "name": name,
-        "kind": ("interface_sensitivity" if not fixed else
-                 "elastic_reference_comparison" if elastic
-                 else "kv_grid_self_consistency"),
+        "kind": kind,
         "axis": axis,
         "trend_against_physical_reference": trend,
         "levels": [r for r, _ in levels],
@@ -313,7 +338,8 @@ def _write_table(path, groups):
                     **{
                         key: level.get("fixed_physical_reference", {}).get(key)
                         for key in ("relative_l2_sampling_sensitivity",
-                                    "relative_l2_padding_sensitivity")
+                                    "relative_l2_padding_sensitivity",
+                                    "relative_l2_spatial_sensitivity")
                     },
                     **metrics,
                 })

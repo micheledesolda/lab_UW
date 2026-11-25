@@ -843,3 +843,217 @@ V0 resta scientificamente aperto. Il pavimento numerico resta
 indeterminato e la rilevabilità di differenze inferiori agli
 errori misurati resta da verificare. Il kernel operativo è
 invariato. V1–V6 restano da avviare.
+
+## Estensione di V0 — Rampe DDS e riferimento Kelvin–Voigt
+
+Candidato per revisione su `validation/dds-numerical`, base
+`aee5fd4d3b6985a25cc602ec3a5b04acfa6bc8c9`. La prova usa
+P e S scalari a incidenza normale e il caso dissipativo S.
+Il kernel operativo, l'aggiunto e l'inversione sono invariati.
+
+### Profilo fisico e campionamento DDS
+
+Gli spessori macroscopici da sinistra sono 0,50 / 0,125 /
+0,75 / 0,125 / 0,50 cm. Ciascuna delle quattro rampe è larga
+0,05 cm ed è sottratta al blocco adiacente. Le parti uniformi
+dei tre blocchi misurano quindi 0,45 / 0,65 / 0,45 cm.
+I gouge uniformi conservano 0,125 cm ciascuno. I blocchi
+hanno densità 7,8 g/cm³ e i gouge densità 2,5 g/cm³ in tutti
+i casi. Le velocità esterne, centrali e dei gouge sono
+0,56 / 0,60 / 0,24 cm/µs per P e 0,34 / 0,36 / 0,15 cm/µs
+per S. Il caso KV assegna a entrambi i gouge nu = 1e-4
+cm²/µs. I blocchi hanno damping nullo.
+
+Il costruttore DDS usa una frazione lineare fra il primo e
+l'ultimo **nodo** della rampa. Interpola c², rho e il damping
+cinematico nu. La velocità è la radice della c² interpolata.
+Il modulo elastico M = rho c² e la viscosità dinamica
+eta = rho nu risultano dal prodotto delle quantità
+interpolate. In generale quei prodotti non sono lineari.
+Il riferimento applica le stesse leggi alla frazione di
+**distanza fisica** nella rampa. Il modulo e la viscosità
+hanno i valori delle rispettive parti uniformi ai raccordi
+e il profilo continuo è unico per tutti i livelli FD.
+
+Il modello nodale assegna le regioni per intervalli fisici
+e interpola coi ranghi dei nodi selezionati. Con un solo
+nodo, velocità e damping prendono il valore del gouge,
+mentre la densità prende il valore iniziale della rampa.
+Gli archivi riportano il numero di nodi e il supporto
+effettivo per rampa, separati dalle estensioni fisiche.
+Il riferimento non usa questi array per costruire il profilo.
+
+Sorgente meccanica puntuale sulla faccia sinistra, ricevitore
+di velocità sulla faccia destra, guadagno noto 1,7,
+facce libere, STF, asse osservato, banda e finestre
+sono quelli del controllo elastico precedente. La verifica
+degli operatori controlla l'integrale discreto della
+sorgente, il mezzo volume al bordo e la somma unitaria
+del ricevitore. Il confronto principale usa la velocità
+continua sul comune asse acquisito. La traccia FD conserva
+la convenzione di campionamento operativa senza fit di
+ampiezza, traslazione o correzione di fase.
+
+### Riferimento elastico e dissipativo
+
+La rampa prescritta si divide in strati sottili omogenei
+valutati al punto medio. Il propagatore continuo in ogni
+strato usa la trasformata exp(-s t), con s = sigma + i omega
+e sigma positivo. Nel caso KV la legge di sforzo è
+q = rho c² u_x + eta u_xt, quindi M(s) = rho (c² + s nu).
+La velocità complessa è la radice principale di c² + s nu,
+l'esponente spaziale è kappa = s / sqrt(c² + s nu) e
+l'impedenza è Z = rho sqrt(c² + s nu). Per s = i omega,
+omega positivo, il modo destrogiro exp(-kappa x) attenua
+con Re(kappa) positiva e ritarda la fase con Im(kappa)
+positiva. La radice è positiva su s reale positivo e
+continua verso il limite elastico. Si compongono gli stati
+di velocità e sforzo imponendone la continuità, con facce
+a sforzo nullo e salto di sforzo pari alla forza puntuale
+con il segno già verificato in V0. La parte reale di s
+serve al recupero temporale e non aggiunge damping fisico.
+La riscalatura esponenziale delle matrici evita overflow
+alle frequenze molto attenuate e conserva la trasmissione
+complessa.
+
+Prima del forward si raddoppiano le suddivisioni fisiche
+delle quattro rampe da 8 a 256 a passo temporale fissato.
+Si confrontano poi 0,002 e 0,001 µs e si raddoppia il
+periodo FFT con shift causale fisso. Il target esplicito
+di 2e-4 sulla somma delle sensibilità tiene l'errore
+osservato del riferimento ben al di sotto degli scarti FD
+di interesse. È un criterio per il riferimento, senza
+limite rigoroso e senza soglia di accettazione per il FD.
+La diagnostica di rigidezza di faccia è esclusa dal
+riferimento fisico delle rampe.
+
+### Riproduzione
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic --ramps configs/synthetic_validation/v0_ramps.json \
+  --output-root /tmp/lab-uw-v0-ramp-check
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render-campaign /tmp/lab-uw-v0-ramp-check
+```
+
+Il calcolo salva `summary.json`, `metrics.csv`, JSON e
+NPZ di ogni livello e gli archivi del raffinamento
+indipendente. Le figure di raffinamento, traccia,
+residuo, ampiezza e fase si rigenerano da questi dati.
+
+### Risultati misurati
+
+| Caso | Sensibilità alle suddivisioni 128→256 | Sensibilità temporale | Sensibilità al periodo FFT | Somma |
+|---|---:|---:|---:|---:|
+| P elastico | 1,19e-4 | 3,28e-5 | 9,70e-11 | 1,52e-4 |
+| S elastico | 1,01e-4 | 4,27e-5 | 8,94e-11 | 1,44e-4 |
+| S Kelvin–Voigt | 8,90e-5 | 1,95e-5 | 2,88e-11 | 1,09e-4 |
+
+Le differenze fra gli ultimi raddoppi delle suddivisioni
+scendono circa di un fattore quattro. Tutti i riferimenti
+soddisfano il criterio di sensibilità dichiarato. Il
+calcolo dei riferimenti e dei controlli ha richiesto
+circa 31, 32 e 40 s rispettivamente in questa esecuzione
+con un thread BLAS.
+
+| Caso | PPW | Nodi | Passi | Norma L2 relativa al riferimento | Norma L2 relativa al FD più fine |
+|---|---:|---:|---:|---:|---:|
+| P elastico | 4 | 68 | 1.401 | 104,29% | 103,54% |
+| P elastico | 24 | 401 | 4.201 | 24,27% | 19,29% |
+| P elastico | 96 | 1.601 | 16.801 | 6,87% | 1,77% |
+| P elastico | 144 | 2.401 | 25.201 | 5,37% | 0,00% |
+| S elastico | 4 | 108 | 1.401 | 132,66% | 132,87% |
+| S elastico | 24 | 641 | 4.201 | 19,08% | 16,81% |
+| S elastico | 96 | 2.561 | 16.801 | 4,57% | 2,16% |
+| S elastico | 144 | 3.841 | 25.201 | 2,69% | 0,00% |
+| S Kelvin–Voigt | 4 | 108 | 1.401 | 116,38% | 116,36% |
+| S Kelvin–Voigt | 24 | 641 | 5.601 | 15,04% | 10,90% |
+| S Kelvin–Voigt | 72 | 1.921 | 23.801 | 4,67% | 0,00% |
+
+Il livello a 4 PPW corrisponde alla risoluzione richiesta
+nel control file DDS operativo di esempio. Qui le rampe
+contengono da uno a due nodi P e da due a tre nodi S. Il
+rapporto RMS FD/riferimento è circa 0,525 (P), 0,586 (S)
+e 0,515 (KV), con differenze di forma e fase. I forward
+più fini hanno richiesto circa 0,9 s (P), 1,7 s (S) e
+0,85 s (KV). Riportano rapporti RMS 0,9977, 0,9963 e 0,9891.
+Nei bin validi fra 0,5 e 1,75 MHz gli scarti massimi
+restano 2,26 dB e 0,094 rad (P), 0,69 dB e 0,175 rad (S),
+1,23 dB e 0,100 rad (KV). Il CSV include le differenze
+spettrali e il ritardo ricavato dalla pendenza della fase.
+Il ritardo è diagnostico e i bin deboli sono esclusi.
+
+Il precedente controllo a interfacce nette dava, a 144
+PPW, 5,90% (P) e 4,92% (S). Il confronto con 5,37% e 2,69%
+in questa prova riguarda problemi fisici diversi, incluse
+le rampe e la scelta di due gouge identici. La riduzione
+dello scarto non determina una risoluzione sufficiente
+per verificare differenze dell'ordine di pochi punti
+percentuali. Analogamente, il precedente caso KV netto
+verificava l'autoconsistenza fra griglie. In questa prova
+il valore 4,67% riguarda un confronto indipendente KV
+per questo profilo e questi operatori. La differenza dal
+FD più fine resta una misura separata di autoconsistenza.
+
+### Verifiche e lavoro residuo
+
+Passati 27 test mirati del caso rampato, del riferimento
+elastico, della campagna di convergenza precedente e della
+preparazione DDS. Le nuove regressioni controllano legge
+continua e nodale, limite a damping zero, attenuazione
+e fase del mezzo KV omogeneo inclusa la risposta fra due
+facce libere, raffinamento del riferimento, forward
+effettivo, invarianti, separazione degli archivi e PNG.
+
+V0 resta aperto. Gli scarti misurati e la sensibilità del
+riferimento valgono per i modelli e le finestre provati,
+senza certificare un pavimento numerico o la rilevabilità
+in inversione. Come verifica separata si propone un
+confronto a geometria fissa tra campionamento per rango
+dei nodi e campionamento in coordinata fisica della rampa.
+Una modifica applicativa richiederebbe di verificare
+l'effetto sulla risposta del forward e la coerenza delle
+derivate di velocità, densità e damping lungo la catena
+del modello nell'aggiunto. Questo intervento non cambia
+la discretizzazione operativa.
+
+### Chiusura dell'estensione V0 per rampe e Kelvin–Voigt
+
+L'estensione software è completata su `validation/dds-numerical`.
+Il riferimento indipendente rappresenta le rampe elastiche e la
+propagazione Kelvin–Voigt con modulo complesso. Interpola c²,
+densità e damping cinematico lungo la distanza fisica. Il DDS
+usa la posizione ordinale dei nodi nella regione. Gli errori di
+rappresentazione del materiale sono misurati agli stessi punti
+fisici e restano distinti dal residuo della traccia, che include
+anche propagazione e campionamento temporale.
+
+Ai livelli più fini, le norme L2 relative al riferimento sono
+5,37% per P e 2,69% per S a 144 PPW e 4,67% per S-KV a 72 PPW.
+La sensibilità del riferimento a suddivisioni, passo temporale
+e periodo FFT è un indicatore empirico, senza garanzia di
+limite superiore dell'errore.
+
+A 4 PPW il benchmark sintetico S usa dx circa 186,9 µm e
+2–3 nodi per rampa. La griglia prevista dalla ricerca materiale
+per il record S 10938 usa dx circa 33,3 µm e 15 nodi per rampa.
+Gli errori del benchmark sintetico a 4 PPW non quantificano
+quelli del record operativo. Il control file standard in modalità
+`save_only` si ferma alla preselezione.
+
+**Verifiche rieseguite in revisione.** Tredici regressioni,
+rigenerazione delle figure e controlli indipendenti della legge
+di rampa, della risposta e della sensibilità KV e delle metriche
+dagli archivi. È stata verificata anche la risoluzione degli
+ingressi operativi senza eseguire inversioni.
+
+**Evidenze consultate.** I 27 test e la campagna completa della
+consegna precedente sono stati consultati senza rieseguirli. Le
+selezioni sovrapposte restano distinte. All'integrazione sono
+stati confrontati i nove percorsi con il candidato approvato.
+
+V0 resta scientificamente aperto e l'accuratezza del caso
+operativo resta da misurare. Il campionamento operativo è
+invariato. V1–V6 restano da avviare.

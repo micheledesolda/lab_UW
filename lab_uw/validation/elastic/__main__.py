@@ -14,6 +14,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", type=Path)
     mode.add_argument("--campaign", type=Path)
+    mode.add_argument("--ramps", type=Path)
     mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
     parser.add_argument("--output-root", type=Path)
@@ -29,7 +30,14 @@ def main():
         render_campaign(args.render_campaign)
         return
     if args.output_root is None:
-        parser.error("--config and --campaign require --output-root")
+        parser.error("Numerical runs require --output-root")
+    if args.ramps is not None:
+        from lab_uw.validation.elastic.ramps import run_ramps
+
+        summary = run_ramps(args.ramps, args.output_root)
+        for group in summary["groups"]:
+            print(f"{group['name']}: {len(group['levels'])} levels")
+        return
     if args.campaign is not None:
         from lab_uw.validation.elastic.convergence import run_campaign
 
@@ -39,6 +47,8 @@ def main():
                   f"{group['kind']}")
         return
     config = json.loads(args.config.read_text())
+    if config["interfaces"] != "sharp":
+        parser.error("Use --ramps to run a ramp campaign")
     for polarization in config["cases"]:
         report, arrays = run_case(config, polarization)
         directory = args.output_root / polarization

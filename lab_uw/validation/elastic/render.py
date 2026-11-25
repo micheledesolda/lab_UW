@@ -28,7 +28,7 @@ def render_case(directory, comparison=None):
             trace.legend()
             residual.plot(time, data["fd_velocity"] - data[reference],
                           label=label)
-            if comparison != "finest_fd":
+            if "reference_face_modulus_diagnostic_velocity" in data:
                 residual.plot(
                     time, data["fd_velocity"]
                     - data["reference_face_modulus_diagnostic_velocity"],
@@ -57,6 +57,10 @@ def render_case(directory, comparison=None):
                 "KV self-consistency" if comparison == "finest_fd"
                 else "Elastic DDS"
             )
+            if report["configuration"]["interfaces"] == "ramps":
+                material = (
+                    "KV ramps" if report["damping_cm2_us"] else "Elastic ramps"
+                )
             fig.suptitle(f"{report['polarization'].upper()} · {material}")
             fig.savefig(directory / "comparison.png", dpi=180)
         finally:
@@ -82,6 +86,9 @@ def _plot_errors(axis, group, labels):
 def render_campaign(root):
     """Regenerate the refinement, interface and trace diagnostics."""
     summary = json.loads((root / "summary.json").read_text())
+    if summary.get("kind") == "ramps":
+        _render_ramps(root, summary["groups"])
+        return
     groups = {group["name"]: group for group in summary["groups"]}
     labels = (
         ("physical_reference", "Layered vs fixed physical reference"),
@@ -136,3 +143,40 @@ def render_campaign(root):
     fig.savefig(root / "kv_refinement.png", dpi=160)
     plt.close(fig)
     render_case(root / kv["name"] / "level-1", "finest_fd")
+
+
+def _render_ramps(root, groups):
+    fig, axes = plt.subplots(
+        1, len(groups), figsize=(4*len(groups), 4),
+        layout="constrained", squeeze=False,
+    )
+    try:
+        for axis, group in zip(axes[0], groups):
+            _plot_errors(axis, group, [
+                ("physical_reference", "Independent ramp reference"),
+                ("finest_fd", "Finest FD"),
+            ])
+            axis.set_title(group["name"])
+            count = len(group["levels"])
+            render_case(root / group["name"] / f"level-{count}",
+                        "physical_reference")
+        fig.savefig(root / "ramp_refinement.png", dpi=160)
+    finally:
+        plt.close(fig)
+
+    fig, axis = plt.subplots(figsize=(7, 4), layout="constrained")
+    try:
+        for group in groups:
+            study = group["levels"][0]["fixed_physical_reference"]
+            rows = study["refinement"][1:]
+            axis.loglog(
+                [row["subdivisions_per_ramp"] for row in rows],
+                [row["relative_l2_from_previous"] for row in rows],
+                "o-", label=group["name"],
+            )
+        axis.set_xlabel("Subdivisions per ramp")
+        axis.set_ylabel("Relative L2 change from previous reference")
+        axis.legend()
+        fig.savefig(root / "ramp_reference_refinement.png", dpi=160)
+    finally:
+        plt.close(fig)

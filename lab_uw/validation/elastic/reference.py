@@ -1,4 +1,4 @@
-"""Exact scalar elastodynamic propagation in homogeneous layers."""
+"""Exact scalar elastic and Kelvin–Voigt propagation in layers."""
 
 from dataclasses import dataclass
 
@@ -11,11 +11,14 @@ class Layer:
     thickness_cm: float
     velocity_cm_us: float
     density_g_cm3: float
+    damping_cm2_us: float = 0.
 
     def __post_init__(self):
         values = (self.thickness_cm, self.velocity_cm_us, self.density_g_cm3)
         if not all(np.isfinite(v) and v > 0 for v in values):
             raise ValueError("Layer properties must be positive and finite")
+        if not 0 <= self.damping_cm2_us < np.inf:
+            raise ValueError("Layer damping must be nonnegative and finite")
 
     @property
     def impedance(self):
@@ -25,18 +28,46 @@ class Layer:
     def travel_time_us(self):
         return self.thickness_cm / self.velocity_cm_us
 
+    def propagation_parameters(self, s):
+        """Return exponent per cm and impedance for the mode exp(-κ x).
+
+        M(s)=rho*(c**2+s*nu), with nu kinetic and eta=rho*nu.
+        The principal sqrt of M/rho is analytic for Re(s)>0 and
+        positive on positive real s.
+        """
+        if not self.damping_cm2_us:
+            return s / self.velocity_cm_us, self.impedance
+        speed = np.sqrt(self.velocity_cm_us**2 + s*self.damping_cm2_us)
+        return s / speed, self.density_g_cm3 * speed
+
+
+def _scaled_hyperbolic(phase, scale):
+    forward = np.exp(phase-scale)
+    backward = np.exp(-phase-scale)
+    return .5*(forward+backward), .5*(forward-backward)
+
 
 def _transfer(layers, s):
-    """Propagate the state (velocity, stress) from left to right."""
+    """Return a scaled transfer matrix and its common log scale."""
     s = np.asarray(s, dtype=complex)
     matrix = np.broadcast_to(np.eye(2), s.shape + (2, 2))
+    log_scale = np.zeros(s.shape)
+    normalize = any(layer.damping_cm2_us for layer in layers)
     for layer in layers:
-        phase = s * layer.travel_time_us
-        c, h = np.cosh(phase), np.sinh(phase)
-        z = layer.impedance
+        if layer.damping_cm2_us:
+            exponent, z = layer.propagation_parameters(s)
+            phase = exponent * layer.thickness_cm
+        else:
+            phase, z = s * layer.travel_time_us, layer.impedance
+        if normalize:
+            scale = abs(phase.real)
+            c, h = _scaled_hyperbolic(phase, scale)
+            log_scale += scale
+        else:
+            c, h = np.cosh(phase), np.sinh(phase)
         step = np.stack((c, h / z, h * z, c), axis=-1)
         matrix = step.reshape(s.shape + (2, 2)) @ matrix
-    return matrix
+    return matrix, log_scale
 
 
 def open_scattering(layers, left_impedance, right_impedance, frequency_mhz):
@@ -48,12 +79,12 @@ def open_scattering(layers, left_impedance, right_impedance, frequency_mhz):
     if not 0 < left_impedance < np.inf or not 0 < right_impedance < np.inf:
         raise ValueError("Half-space impedances must be positive and finite")
     s = 2j * np.pi * np.asarray(frequency_mhz)
-    propagator = _transfer(layers, s)
+    propagator, log_scale = _transfer(layers, s)
     a = propagator[..., 1, 0] + right_impedance * propagator[..., 0, 0]
     b = propagator[..., 1, 1] + right_impedance * propagator[..., 0, 1]
     denominator = a + left_impedance * b
     return (left_impedance * b - a) / denominator, (
-        2 * left_impedance / denominator
+        2 * left_impedance * np.exp(-log_scale) / denominator
     )
 
 
@@ -77,10 +108,23 @@ def _free_displacement_transfer(
             raise ValueError("Supports must stay in the exterior layers")
     if np.max(source_x) >= np.min(receiver_x):
         raise ValueError("Source must precede the receiver")
-    left = np.cosh(s[:, None] * ends[0] / first.velocity_cm_us)
-    right = np.cosh(s[:, None] * ends[1] / last.velocity_cm_us)
-    denominator = _transfer(layers, s)[..., 1, 0]
-    return (left @ force_weights) * (right @ receiver_weights) / (
+
+    def mode(layer, distance):
+        if not layer.damping_cm2_us:
+            phase = s[:, None] * distance / layer.velocity_cm_us
+            return np.cosh(phase), 0.
+        exponent, _ = layer.propagation_parameters(s)
+        phase = exponent[:, None] * distance
+        scale = np.max(abs(phase.real), axis=1)
+        c, _ = _scaled_hyperbolic(phase, scale[:, None])
+        return c, scale
+
+    left, left_scale = mode(first, ends[0])
+    right, right_scale = mode(last, ends[1])
+    propagator, scale = _transfer(layers, s)
+    denominator = propagator[..., 1, 0]
+    prefactor = np.exp(left_scale+right_scale-scale)
+    return prefactor * (left @ force_weights) * (right @ receiver_weights) / (
         s * denominator
     )
 

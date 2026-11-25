@@ -27,14 +27,14 @@ def _source(spec):
     return ArraySTF(waveform, {"time_ax_waveform": time})
 
 
-def _assembly(layers, polarization, damping):
+def _assembly(layers, polarization, damping, ramp_width):
     blocks = (("side1", 0), ("central", 2), ("side2", 4))
     return build_dds_assembly({
         "wave_type": "_" + polarization,
         "geometry": {
             "sample_dimensions_cm": [layer.thickness_cm for layer in layers],
-            "groove_side_cm": 0.,
-            "groove_central_cm": 0.,
+            "groove_side_cm": ramp_width,
+            "groove_central_cm": ramp_width,
             "block_velocity_cm_us": {
                 name: layers[index].velocity_cm_us
                 for name, index in blocks
@@ -211,10 +211,28 @@ def _diagnostics(time, predicted, truth, interval, spectral):
     }
 
 
+def _acquisition(config, polarization):
+    dt = config["time_dt_us"]
+    if not 0 < dt < config["time_duration_us"]:
+        raise ValueError("Acquisition sampling and duration must be valid")
+    time = np.arange(0., config["time_duration_us"] + .5*dt, dt)
+    start, stop = config["cases"][polarization]["window_us"]
+    interval = np.flatnonzero((time >= start) & (time <= stop))
+    if len(interval) < 8 or not time[0] <= start < stop <= time[-1]:
+        raise ValueError("Comparison window must lie on the acquisition axis")
+    return time, interval, _source(config["source"])
+
+
 def run_case(config, polarization, *, time_bound_factor=1.):
     """Return a resolved report and separate raw/diagnostic arrays."""
-    if polarization not in {"p", "s"} or config["interfaces"] != "sharp":
-        raise ValueError("This benchmark uses sharp interfaces and P or S")
+    if polarization not in {"p", "s"}:
+        raise ValueError("Unsupported benchmark polarization")
+    shape = config["interfaces"]
+    if shape not in {"sharp", "ramps"}:
+        raise ValueError("Expected sharp interfaces or ramps")
+    ramp_width = config["ramp_width_cm"] if shape == "ramps" else 0.
+    if shape == "ramps" and not 0 < ramp_width < np.inf:
+        raise ValueError("Ramp width must be positive and finite")
     physics = config["physics"]
     if (
         physics["boundary_condition"] != "free" or physics["absorbing"]
@@ -247,16 +265,8 @@ def run_case(config, polarization, *, time_bound_factor=1.):
     ):
         raise ValueError("Grid bounds must enclose the material velocities")
     gain = config["gain"]
-    dt = config["time_dt_us"]
-    if not 0 < dt < config["time_duration_us"]:
-        raise ValueError("Acquisition sampling and duration must be valid")
-    time = np.arange(0., config["time_duration_us"] + .5*dt, dt)
-    start, stop = case["window_us"]
-    interval = np.flatnonzero((time >= start) & (time <= stop))
-    if len(interval) < 8 or not time[0] <= start < stop <= time[-1]:
-        raise ValueError("Comparison window must lie on the acquisition axis")
-    source = _source(config["source"])
-    assembly = _assembly(layers, polarization, damping)
+    time, interval, source = _acquisition(config, polarization)
+    assembly = _assembly(layers, polarization, damping, ramp_width)
     began = perf_counter()
     sim = run_dds_forward(
         assembly, np.zeros_like(time), time, source, interval, physics,
@@ -267,7 +277,7 @@ def run_case(config, polarization, *, time_bound_factor=1.):
         fixed_trace_scale=gain, spectral_gamma=0.,
     )
     fd_seconds = perf_counter() - began
-    sampled_layers = _sampled_interfaces(sim)
+    sampled_layers = _sampled_interfaces(sim) if not ramp_width else []
     grid, timing = sim.grid_handler, sim.sim_time_handler
     dx, step = grid.dx, timing.dt
     source_weights = sim.source_handler.spatial_function
@@ -342,6 +352,16 @@ def run_case(config, polarization, *, time_bound_factor=1.):
         "fd_source_spatial_weights": source_weights,
         "fd_receiver_spatial_weights": receiver_weights,
     }
+    if ramp_width:
+        report["fd_profile_regions"] = {
+            region: {
+                "nodes": len(indices),
+                "first_cm": float(grid.spatial_axis[indices[0]]),
+                "last_cm": float(grid.spatial_axis[indices[-1]]),
+            } if len(indices) else {"nodes": 0}
+            for region, indices in sim.velocity_model_handler.idx_dict.items()
+        }
+        return report, arrays
     if max(damping):
         return report, arrays
 
