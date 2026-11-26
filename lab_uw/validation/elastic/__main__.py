@@ -16,6 +16,8 @@ def main():
     mode.add_argument("--campaign", type=Path)
     mode.add_argument("--ramps", type=Path)
     mode.add_argument("--operational", type=Path)
+    mode.add_argument("--ramp-sampling", type=Path, metavar="S10938_ARCHIVE")
+    parser.add_argument("--archive-manifest", type=Path)
     mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
     parser.add_argument("--output-root", type=Path)
@@ -32,6 +34,16 @@ def main():
         return
     if args.output_root is None:
         parser.error("Numerical runs require --output-root")
+    if args.ramp_sampling is not None:
+        from lab_uw.validation.elastic.ramp_sampling import run_sampling
+
+        if args.archive_manifest is None:
+            parser.error("--ramp-sampling requires --archive-manifest")
+        summary = run_sampling(
+            args.ramp_sampling, args.archive_manifest, args.output_root,
+        )
+        print(f"S10938 ramp sampling: {len(summary['levels'])} paired levels")
+        return
     if args.operational is not None:
         from lab_uw.validation.elastic.operational import run_operational
 

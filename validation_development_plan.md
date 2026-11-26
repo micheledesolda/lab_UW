@@ -1245,3 +1245,160 @@ sovrapposte restano distinte.
 
 V0 resta scientificamente aperto. Il campionamento
 operativo resta invariato e V1–V6 restano da avviare.
+
+## V0 — Campionamento delle rampe del benchmark S10938
+
+Esperimento circoscritto alla validazione, con base
+`668ef9ade77446f759f44914ef5cb770da6806b5`. A usa i profili
+ordinali archiviati del benchmark S10938. B usa lo stesso
+propagatore DDS, cambiando soltanto i campioni delle quattro
+rampe. C usa il riferimento indipendente con il medesimo profilo
+continuo Kelvin–Voigt. Proprietà prescritte, sorgente, ricevitore,
+facce libere e guadagno fisso 2,6 sono quelli del benchmark
+precedente. I coefficienti di faccia sono ricalcolati per A e B
+con la stessa operazione DDS.
+
+B valuta c², densità e damping cinematico ν con interpolazione
+affine in `(x−inizio)/larghezza`, poi prende la radice di c².
+Il raccordo ai valori uniformi avviene agli estremi fisici.
+Restano valide le appartenenze DDS. Un nodo interno campiona
+la frazione corrispondente alla sua posizione. Due o tre nodi
+campionano le rispettive posizioni, che possono essere interne.
+A, con almeno due nodi, colloca gli estremi ordinali sul primo
+e sull'ultimo nodo. Con un solo nodo A usa i valori del gouge
+per velocità e damping e il valore iniziale per densità.
+La faccia destra può risultare fuori dalla partizione DDS per
+arrotondamento e mantiene le proprietà archiviate.
+
+Il confronto controlla i digest dei cinque ingressi e degli
+archivi consumati. Riusa A e C originali per le finestre globale
+20,92–24,96 µs e locale 21,20–24,96 µs. Nella finestra sintetica
+20–28 µs i forward e C sono estesi a 40 µs. L'asse mantiene il
+passo di acquisizione di 0,04 µs. Si verifica il prefisso delle
+tracce A contro gli archivi e quello di B contro i forward a
+durata originale. L'ultimo campione operativo usa la derivata
+unilaterale del ricevitore nel calcolo a durata originale.
+La diagnostica verifica i picchi e confronta l'energia di
+20–28 µs con quella di 20–30 µs.
+
+Gli archivi conservano profili, differenze, coefficienti di
+faccia, pesi, STF, tracce, residui e spettri. La norma L2 relativa
+divide per la norma del secondo membro di ciascuna coppia.
+La norma, il suo quadrato e il rapporto RMS sono riportati
+separatamente da J_gamma. La diagnostica spettrale usa Tukey
+0,10, banda 0,1–6 MHz e soglia al 5% del massimo in banda di
+ciascuna traccia. Ritardi di pendenza di fase e rapporti RMS
+sono diagnostici. I confronti usano tempi e guadagno prescritti.
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic --ramp-sampling /tmp/lab-uw-v0-s10938-final \
+  --archive-manifest /tmp/lab-uw-v0-s10938-replay-wv995vh6/manifest.json \
+  --output-root /tmp/lab-uw-v0-s10938-sampling
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render-campaign /tmp/lab-uw-v0-s10938-sampling
+
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue MPLBACKEND=Agg \
+  poetry run pytest -q tests/test_v0_ramp_sampling.py \
+  tests/test_v0_operational_record.py tests/test_dds_ramp_reference.py
+```
+
+### Risultati sulla finestra sintetica 20–28 µs
+
+| Griglia | dx [µm] | dt [ns] | Nodi / per rampa | A–C | B–C | A–B | Coseno dei residui B–C e A–B |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Operativa, 4 PPW | 33,3236 | 3,07692 | 1.918 / 15 | 79,96% | 67,01% | 28,81% | +0,283 |
+| Temporale, 4 PPW | 33,3236 | 1,53846 | 1.918 / 15 | 83,54% | 71,93% | 28,78% | +0,243 |
+| Passo comune, 4 PPW | 33,3236 | 0,44444 | 1.918 / 15 | 85,16% | 74,14% | 28,75% | +0,225 |
+| Passo comune, 8 PPW | 16,6661 | 0,44444 | 3.834 / 30 | 20,60% | 21,97% | 3,99% | −0,426 |
+| Passo comune, 16 PPW | 8,3331 | 0,44444 | 7.667 / 60 | 4,15% | 4,60% | 6,21% | −0,744 |
+
+A dt operativo lo scarto nelle finestre globale e locale passa
+dall'80,21619% e dall'80,21615% al 67,29887% e al 67,29872%.
+Nella finestra sintetica il rapporto RMS rispetto a C passa
+da 0,9224 a 0,9924. Il massimo scarto spettrale di ampiezza
+passa da 2,61 a 1,49 dB. Il massimo scarto di fase avvolta
+resta vicino a π (3,10 e 3,11 rad sui rispettivi bin validi).
+I picchi di A, B e C sono entro 20–28 µs, che contiene
+oltre il 99,9% dell'energia misurata in 20–30 µs per tutte
+le tracce della campagna.
+
+Lo scarto di rappresentazione nodale sulle rampe per A,
+nell'ordine c², densità e ν, è 2,85%, 1,99% e 3,96% a 4 PPW,
+1,98%, 1,58% e 2,55% a 8 PPW e 1,14%, 0,78% e 1,51%
+a 16 PPW. B coincide con la valutazione puntuale del profilo
+continuo sulle rampe. La coincidenza dei campioni materiali
+lascia aperto l'errore di propagazione e di osservazione.
+La sostituzione migliora l'accordo a 4 PPW e lo peggiora a
+8 e 16 PPW. L'identità A−C = (B−C) + (A−B) e i prodotti
+scalari archiviati mostrano compensazione ai due livelli
+più fini. Il residuo rimanente può anche comprendere effetti
+di propagazione e di campionamento temporale e spaziale
+degli operatori. La misura non attribuisce quote di errore.
+
+I controlli del riferimento sulla finestra sintetica danno
+sensibilità relative 7,60e-5 (128→256 sottostrati per rampa),
+9,64e-5 (2→1 ns) e 1,03e-11 (raddoppio del periodo FFT).
+La somma 1,72e-4 è un indicatore empirico. I controlli
+richiedono circa 93 s. I forward estesi hanno 13.001,
+26.001 e 90.001 passi. L'insieme delle tre propagazioni
+per livello richiede circa 1,3–23 s, circa 50 s in totale
+nel primo run. Le durate dipendono dall'ambiente.
+
+V0 resta scientificamente aperto. La misura riguarda il
+modello KV prescritto con operatori S10938 e lascia aperta
+l'origine della discrepanza residua. Eventuali interventi
+sul campionamento operativo e la verifica del relativo
+gradiente sono rimandati.
+
+### Verifiche e consegna
+
+Rieseguite 19 regressioni pertinenti, di cui 10 nuove, dalla
+copia ricostruita. Il percorso numerico è stato eseguito senza
+grafica. La rigenerazione ha prodotto sei PNG dagli archivi.
+La riproduzione ha restituito sei archivi uguali campo per
+campo e 45 righe CSV identiche. Il confronto JSON esclude
+solo i campi delle durate misurate in questa campagna.
+Verificati provenienza degli import, applicabilità e stile.
+
+Riusate le prove analitiche del riferimento KV e gli archivi
+S10938 identificati dal manifest precedente. Ripetuti i controlli
+di sensibilità per la finestra estesa e il confronto del
+prefisso dei forward ordinali contro gli archivi operativi.
+
+### Chiusura dell'esperimento S10938 sul campionamento delle rampe
+
+L'intervento software è completato su `validation/dds-numerical`.
+A (campionamento ordinale) e B (campionamento in coordinata fisica)
+usano lo stesso kernel DDS e gli stessi ingressi, salvo i valori
+nodali di c², densità e damping cinematico delle quattro rampe.
+Per il modello KV prescritto, B migliora l'accordo con C a 4 PPW
+e lo peggiora a 8 e 16 PPW.
+
+Le norme relative A–C e B–C usano ‖C‖ come denominatore, mentre A–B
+usa ‖B‖. La revisione ha anche confrontato i tre residui usando ‖C‖.
+Con r_A = A−C, r_B = B−C e δ = A−B, valgono r_A = r_B + δ
+e ‖r_A‖² = ‖r_B‖² + ‖δ‖² + 2⟨r_B, δ⟩. A dt comune il termine
+incrociato diviso per ‖C‖² è +0,094668 a 4 PPW, −0,007431 a 8 PPW
+e −0,004252 a 16 PPW. Il segno negativo mostra compensazione
+parziale ai due livelli più fini. La relazione fra i residui
+lascia aperta l'attribuzione causale dell'errore.
+
+Le finestre operative globale e locale usano le tracce a durata
+originale, fino a 24,96 µs, con la derivata unilaterale del
+ricevitore all'ultimo campione. La finestra sintetica 20–28 µs usa
+le tracce estese a 40 µs.
+
+**Rieseguito in revisione.** Diciannove regressioni, due forward
+A e B alla griglia operativa estesa e rigenerazione di sei PNG
+dagli archivi con propagazione e riferimento disabilitati.
+Ricalcolati metriche, termini incrociati e copertura energetica.
+
+**Evidenze precedenti consultate.** Controlli analitici KV e
+riproduzione dei sei archivi e delle 45 righe CSV. I controlli
+delle due fasi sono riportati separatamente.
+
+Restano aperte l'accuratezza operativa e la sufficienza scientifica
+di V0. Il campionamento operativo e il relativo gradiente restano
+fuori da questo intervento.
