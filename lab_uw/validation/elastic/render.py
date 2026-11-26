@@ -86,6 +86,15 @@ def _plot_errors(axis, group, labels):
 def render_campaign(root):
     """Regenerate the refinement, interface and trace diagnostics."""
     summary = json.loads((root / "summary.json").read_text())
+    if summary.get("kind") == "face_diagnostic":
+        for level in summary["levels"]:
+            number = level["archive_level"]
+            for variant in level["variants"]:
+                _render_pairwise(
+                    root/f"level-{number}-{variant}", ("FD", "C", "D"),
+                    ("FD-C", "FD-D", "D-C"),
+                )
+        return
     if summary.get("kind") == "ramp_sampling":
         _render_sampling(root, summary)
         return
@@ -191,36 +200,40 @@ def _render_ramps(root, groups):
         plt.close(fig)
 
 
+def _render_pairwise(folder, traces, pairs):
+    """Render traces, residuals and spectra in the synthetic window."""
+    with np.load(folder/"traces.npz") as data:
+        idx = data["synthetic_indices"]
+        time = data["synthetic_time_us"][idx]
+        fig, axes = plt.subplots(2, 2, figsize=(10, 6),
+                                 layout="constrained")
+        for name in traces:
+            axes[0, 0].plot(time, data[f"synthetic_{name}"][idx], label=name)
+        for pair in pairs:
+            key = f"synthetic_{pair}"
+            axes[0, 1].plot(time, data[f"{key}_residual"], label=pair)
+            frequency = data[f"{key}_frequency_mhz"]
+            axes[1, 0].plot(frequency, data[f"{key}_amplitude_error_db"],
+                            label=pair)
+            axes[1, 1].plot(frequency, data[f"{key}_wrapped_phase_error_rad"],
+                            label=pair)
+        for axis, ylabel, xlabel in zip(
+            axes.flat,
+            ("Velocity (cm/µs)", "Residual (cm/µs)", "Amplitude (dB)",
+             "Wrapped phase (rad)"),
+            ("Time (µs)", "Time (µs)", "Frequency (MHz)", "Frequency (MHz)"),
+        ):
+            axis.set(xlabel=xlabel, ylabel=ylabel)
+            axis.legend()
+        fig.savefig(folder/"comparison.png", dpi=150)
+        plt.close(fig)
+
+
 def _render_sampling(root, summary):
-    """Render pairwise diagnostics from the saved synthetic window."""
+    """Render pairwise diagnostics and refinement from archives."""
     pairs = ("A-C", "B-C", "A-B")
     for number, _ in enumerate(summary["levels"], 1):
-        folder = root/f"level-{number}"
-        with np.load(folder/"traces.npz") as data:
-            idx = data["synthetic_indices"]
-            time = data["synthetic_time_us"][idx]
-            fig, axes = plt.subplots(2, 2, figsize=(10, 6),
-                                     layout="constrained")
-            for name in ("A", "B", "C"):
-                axes[0, 0].plot(time, data[f"synthetic_{name}"][idx], label=name)
-            for pair in pairs:
-                key = f"synthetic_{pair}"
-                axes[0, 1].plot(time, data[f"{key}_residual"], label=pair)
-                frequency = data[f"{key}_frequency_mhz"]
-                axes[1, 0].plot(frequency, data[f"{key}_amplitude_error_db"],
-                                label=pair)
-                axes[1, 1].plot(frequency, data[f"{key}_wrapped_phase_error_rad"],
-                                label=pair)
-            for axis, ylabel, xlabel in zip(
-                axes.flat,
-                ("Velocity (cm/µs)", "Residual (cm/µs)", "Amplitude (dB)",
-                 "Wrapped phase (rad)"),
-                ("Time (µs)", "Time (µs)", "Frequency (MHz)", "Frequency (MHz)"),
-            ):
-                axis.set(xlabel=xlabel, ylabel=ylabel)
-                axis.legend()
-            fig.savefig(folder/"comparison.png", dpi=150)
-            plt.close(fig)
+        _render_pairwise(root/f"level-{number}", ("A", "B", "C"), pairs)
 
     fig, axes = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
     for axis, levels, key, xlabel in (

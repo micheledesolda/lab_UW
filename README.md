@@ -15,3 +15,10 @@ preselezione. La guida dell’esempio spiega come generare le figure, scegliere
 l’intervallo e avviare l’inversione. Il
 [formato del control file](docs/experiment_control.md) descrive anche
 i profili e la sincronizzazione degli esperimenti personali.
+
+## Validazione numerica DDS
+
+Il [metodo S10938](docs/validation/s10938_method.rst) descrive il problema
+sintetico, la discretizzazione e i confronti. La
+[procedura di riproduzione](docs/validation/s10938_reproduction.rst)
+parte dagli ingressi distribuiti e rigenera anche le figure.

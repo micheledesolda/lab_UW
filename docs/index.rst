@@ -10,6 +10,8 @@ lab_uw documentation
    :maxdepth: 2
    :caption: Contents:
 
+   validation/s10938_method
+
 Indices and tables
 ==================
 

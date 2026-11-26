@@ -126,9 +126,10 @@ def _propagate(inputs, material):
     )[0]
 
 
-def _save_window(arrays, tag, time, indices, traces, spectral):
+def _save_window(arrays, tag, time, indices, traces, spectral, *, pairs=PAIRS,
+                 residual_terms=("B-C", "A-B")):
     metrics = {}
-    for pair, (lhs, rhs) in PAIRS.items():
+    for pair, (lhs, rhs) in pairs.items():
         a, b = traces[lhs], traces[rhs]
         values, spectra = _diagnostics(time, a, b, indices, spectral)
         values["lhs_to_rhs_rms_ratio"] = values.pop("fd_to_reference_rms_ratio")
@@ -139,8 +140,7 @@ def _save_window(arrays, tag, time, indices, traces, spectral):
         arrays[f"{tag}_{pair}_residual"] = (a-b)[indices]
         for name, data in spectra.items():
             arrays[f"{tag}_{pair}_{name}"] = data
-    bc = arrays[f"{tag}_B-C_residual"]
-    ab = arrays[f"{tag}_A-B_residual"]
+    bc, ab = (arrays[f"{tag}_{k}_residual"] for k in residual_terms)
     denominator = np.linalg.norm(bc)*np.linalg.norm(ab)
     metrics["residual_relation"] = {
         "dot_product": float(bc@ab),

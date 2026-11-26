@@ -17,6 +17,7 @@ def main():
     mode.add_argument("--ramps", type=Path)
     mode.add_argument("--operational", type=Path)
     mode.add_argument("--ramp-sampling", type=Path, metavar="S10938_ARCHIVE")
+    mode.add_argument("--face-diagnostic", type=Path, metavar="SAMPLING_ARCHIVE")
     parser.add_argument("--archive-manifest", type=Path)
     mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
@@ -34,6 +35,16 @@ def main():
         return
     if args.output_root is None:
         parser.error("Numerical runs require --output-root")
+    if args.face_diagnostic is not None:
+        from lab_uw.validation.elastic.face_diagnostic import run_face_diagnostic
+
+        if args.archive_manifest is None:
+            parser.error("--face-diagnostic requires --archive-manifest")
+        summary = run_face_diagnostic(
+            args.face_diagnostic, args.archive_manifest, args.output_root,
+        )
+        print(f"S10938 face diagnostic: {len(summary['levels'])} levels")
+        return
     if args.ramp_sampling is not None:
         from lab_uw.validation.elastic.ramp_sampling import run_sampling
 

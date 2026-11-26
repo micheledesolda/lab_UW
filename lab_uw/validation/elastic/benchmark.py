@@ -73,6 +73,11 @@ def _sampled_interfaces(simulation):
     ]
 
 
+def _face_bridge(dx, density, modulus, viscosity):
+    """Represent both face coefficients in a KV layer."""
+    return Layer(dx, np.sqrt(modulus/density), density, viscosity/density)
+
+
 def _face_modulus_layers(layers, dx):
     """Diagnostic continuous bridge with the FD face stiffness.
 
@@ -86,7 +91,7 @@ def _face_modulus_layers(layers, dx):
         width = layer.thickness_cm - dx/2 * (1 + (0 < i < len(layers)-1))
         if width > 0:
             result.append(Layer(width, layer.velocity_cm_us,
-                                layer.density_g_cm3))
+                                layer.density_g_cm3, layer.damping_cm2_us))
         if i+1 < len(layers):
             right = layers[i+1]
             density = (layer.density_g_cm3 + right.density_g_cm3)/2
@@ -94,7 +99,11 @@ def _face_modulus_layers(layers, dx):
                 layer.density_g_cm3 * layer.velocity_cm_us**2
                 + right.density_g_cm3 * right.velocity_cm_us**2
             )/2
-            result.append(Layer(dx, np.sqrt(modulus/density), density))
+            viscosity = (
+                layer.density_g_cm3 * layer.damping_cm2_us
+                + right.density_g_cm3 * right.damping_cm2_us
+            )/2
+            result.append(_face_bridge(dx, density, modulus, viscosity))
     return result
 
 

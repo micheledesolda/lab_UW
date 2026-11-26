@@ -7,6 +7,11 @@ operativi preesistenti. La verifica software di riferimento registra
 307 test passati e tre fallimenti preesistenti, due sulle API JSON
 rimosse e uno sui metadati TSV multicanale.
 
+Per il funzionamento corrente e la riproduzione da checkout, vedere
+la [guida metodologica S10938](docs/validation/s10938_method.rst) e la
+[procedura di riproduzione](docs/validation/s10938_reproduction.rst).
+Questo piano conserva cronologia, evidenze e questioni aperte.
+
 ## Metodo di lavoro
 
 Verifica branch, HEAD, stato Git e [istruzioni del repository](AGENTS.md).
@@ -1402,3 +1407,176 @@ delle due fasi sono riportati separatamente.
 Restano aperte l'accuratezza operativa e la sufficienza scientifica
 di V0. Il campionamento operativo e il relativo gradiente restano
 fuori da questo intervento.
+
+## V0 — Diagnostica stratificata dei coefficienti di faccia S10938
+
+Candidato per revisione da `ddad3d5f8639138929cd9a80fb1b609d2789828a`.
+Il confronto riusa A (FD ordinale), B (FD in coordinata fisica)
+e C (profilo continuo prescritto), con digest verificati. D è una
+risposta stratificata costruita separatamente dai coefficienti di A
+e di B. Il kernel, il riferimento C e i controlli operativi restano
+invariati. Tutte le tracce usano guadagno 2,6, tempi prescritti e
+facce libere. La finestra principale 20–28 µs usa le tracce estese
+a 40 µs. Le finestre globale e locale conservano FD e C a durata
+originale, fino a 24,96 µs. D è valutato sugli stessi istanti
+come velocità istantanea, anche nelle due finestre operative.
+
+### Corrispondenza con l'operatore
+
+Per unità di area, il volume nodale è Δx all'interno e Δx/2
+alle due facce libere. La massa nodale è mᵢ = ρᵢ Vᵢ e la forza
+della sorgente di accelerazione è mᵢ wᵢ STF(t), con guadagno
+già applicato una volta. Il peso della sorgente alla faccia
+sinistra vale 1/Δx a precisione numerica e la forza equivalente
+per il riferimento stratificato è ρ₀/2 per unità di STF.
+Il ricevitore è alla faccia destra, con pesi a somma unitaria.
+Nel FD campiona gli stati post-aggiornamento etichettati t[n],
+differenziati per ottenere la velocità e interpolati sull'asse
+osservato. La derivata è centrata all'interno e unilaterale
+agli estremi. D usa la velocità continua istantanea come C.
+L'effetto di questa convenzione resta compreso nel residuo.
+
+Il kernel forma Mᵢ = ρᵢ cᵢ² e ηᵢ = ρᵢ νᵢ, poi media ciascuno
+fra i due nodi adiacenti. La trazione al tempo discreto è
+q = M_f Δu/Δx + η_f Δ(∂ₜ⁻u)/Δx, con derivata all'indietro per
+la parte viscosa. La differenza fra le trazioni divisa per la
+massa nodale dà l'accelerazione, con trazione esterna nulla.
+Lo strato D tra i due nodi ha spessore Δx, densità aritmetica
+ρ_f e proprietà c_f² = M_f/ρ_f e ν_f = η_f/ρ_f. Di conseguenza
+il suo modulo complesso è M_f + s η_f, pari alla media dei
+moduli complessi nodali. Le medie sono applicate ai prodotti
+ρc² e ρν. M è in g/(cm µs²), η in g/(cm µs), ν in cm²/µs
+e s in µs⁻¹. Strati consecutivi identici sono accorpati.
+
+Il riferimento usa la trasformata con exp(−st), s = σ+iω,
+impedenza Z = √(ρ_f(M_f+sη_f)) e soluzione propagante
+exp(−κx), con κ = s√(ρ_f/(M_f+sη_f)) sulla radice principale.
+Per ω positivo e η_f positivo, la parte reale di κ attenua
+e la parte immaginaria produce ritardo di fase. Alle interfacce
+si raccordano spostamento e trazione. La costruzione conserva
+la massa integrata, perché ogni intervallo conta metà delle due
+masse a volume intero. La distribuzione di massa è continua
+sugli intervalli e differisce dalle masse concentrate sui nodi.
+Anche il termine viscoso usa s continuo in D e
+(1−exp(−sΔt))/Δt nel FD. Dispersione spaziale, aggiornamento
+temporale e campionamento del ricevitore restano quelli dei
+rispettivi metodi. D è quindi una diagnostica dei coefficienti
+di faccia con inerzia distribuita.
+
+### Risultati sulla finestra 20–28 µs
+
+Norme L2 relative in percentuale. FD−D usa ‖D‖, FD−C e D−C
+usano ‖C‖. Per la scomposizione è esportata anche la norma
+quadratica di ogni residuo divisa per ‖C‖². La colonna finale è
+2⟨FD−D,D−C⟩/‖C‖², termine della somma quadratica con
+normalizzazione comune.
+
+| PPW | dt [ns] | Variante | FD−C | FD−D | D−C | Termine incrociato |
+|---|---:|---|---:|---:|---:|---:|
+| 4 | 3,07692 | A | 79,96% | 66,85% | 26,15% | +0,17234 |
+| 4 | 3,07692 | B | 67,01% | 68,35% | 3,54% | −0,03339 |
+| 4 | 0,44444 | A | 85,16% | 73,80% | 26,15% | +0,17080 |
+| 4 | 0,44444 | B | 74,14% | 75,31% | 3,54% | −0,03583 |
+| 8 | 0,44444 | A | 20,60% | 22,55% | 4,15% | −0,00842 |
+| 8 | 0,44444 | B | 21,97% | 22,44% | 0,71% | −0,00243 |
+| 16 | 0,44444 | A | 4,15% | 4,73% | 6,32% | −0,00448 |
+| 16 | 0,44444 | B | 4,60% | 4,69% | 0,13% | −0,000086 |
+
+A 4 PPW, D per A riproduce parte dello scarto e il residuo
+resta ampio con entrambi i dt. B cambia meno passando da C a D
+e a 8 e 16 PPW i residui compensano parzialmente per entrambe
+le varianti. A 16 PPW le norme FD−D sono simili fra A e B, anche
+se D−C differisce di circa 6 punti percentuali. Questo confronto
+lascia aperta la separazione fra dispersione, inerzia discreta,
+integrazione nel tempo e osservazione. Le norme e il prodotto
+scalare descrivono le tracce senza assegnare quote causali.
+
+Per A a 4 PPW operativo il rapporto RMS FD/C è 0,9224 e FD/D
+è 0,9765. Il massimo scarto spettrale d'ampiezza passa da
+2,61 a 1,76 dB, mentre il massimo scarto di fase avvolta resta
+circa 3,09 rad nei rispettivi bin validi. Le maschere usano
+Tukey 0,10 e soglia del 5% del massimo di ciascuna traccia in
+banda 0,1–6 MHz. Gli scarti spettrali e i rapporti RMS per
+tutti i livelli e le finestre sono esportati nel CSV.
+
+La sensibilità di D al passo 2→1 ns vale circa 9,57e-5–9,69e-5
+in norma L2 relativa e quella al raddoppio del periodo FFT
+è inferiore a 1,6e-11. Sono confronti empirici. Le stratificazioni
+contengono da 61 a 249 strati dopo accorpamento. A e B hanno
+ciascuno D invariato fra i due dt sullo stesso dx. Propagazione
+diagnostica e controlli di sensibilità richiedono circa 5–18 s
+per variante e livello nell'esecuzione registrata.
+
+### Riproduzione
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic --face-diagnostic /tmp/lab-uw-v0-s10938-sampling \
+  --archive-manifest /tmp/lab-uw-v0-ramp-sampling-replay-zObW829o/manifest.json \
+  --output-root /tmp/lab-uw-v0-face-diagnostic
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render-campaign /tmp/lab-uw-v0-face-diagnostic
+
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue MPLBACKEND=Agg \
+  poetry run pytest -q tests/test_v0_face_diagnostic.py \
+  tests/test_v0_ramp_sampling.py tests/test_elastic_layer_reference.py \
+  tests/test_dds_ramp_reference.py
+```
+
+Nuovi controlli su coefficienti complessi, massa integrata,
+limite elastico, barra KV omogenea, immutabilità, identità dei
+residui e rigenerazione dagli archivi. La CLI ripete A e B alla
+griglia operativa, sia a durata originale sia a 40 µs, e richiede
+identità esatta con le tracce archiviate. Sono riusati gli
+archivi approvati e i controlli del riferimento fisico C.
+
+V0 resta scientificamente aperto. L'esperimento riguarda il
+modello sintetico prescritto per S10938 e lascia aperta
+l'accuratezza operativa.
+
+Rieseguite dalla copia ricostruita 27 regressioni, comprese
+quattro nuove, e la CLI con le quattro propagazioni di
+controllo del kernel. Gli otto archivi coincidono campo per
+campo e le 72 righe CSV coincidono. Il riepilogo JSON coincide
+a parte le durate. La rigenerazione ha prodotto otto PNG.
+Il confronto indipendente degli archivi verifica l'identità
+dei residui in tutte le finestre e l'identità di D fra i due
+dt alla griglia operativa. Verificati stile, applicabilità e
+provenienza degli import dalla copia.
+
+### Chiusura della diagnostica stratificata Kelvin–Voigt S10938
+
+L'intervento software e documentale è approvato. La diagnostica D
+usa i coefficienti elastici e viscosi delle facce DDS e conserva
+la massa integrata. Distribuisce l'inerzia negli strati anziché
+concentrarla ai nodi. La propagazione stratificata e il ricevitore
+a velocità istantanea hanno convenzioni distinte da quelle FD.
+Il residuo FD−D comprende queste differenze e lascia aperta la
+separazione dei loro effetti. L'accuratezza scientifica resta
+da valutare e V0 rimane aperto.
+
+La [guida metodologica S10938](docs/validation/s10938_method.rst)
+descrive modello, operatori e interpretazione. La
+[guida di riproduzione](docs/validation/s10938_reproduction.rst)
+parte dagli ingressi distribuiti e documenta il riuso degli archivi.
+
+**Rieseguito in revisione applicativa.** Ventisette regressioni,
+confronto elastico P e S con la base, due forward di A alla griglia
+operativa con durata originale ed estesa, controllo del periodo FFT
+e rigenerazione di otto PNG con propagatore e riferimento disabilitati.
+
+**Rieseguito in revisione documentale.** Percorso rapido P/S,
+campagna breve e rigenerazione di 22 PNG dagli archivi con sentinelle.
+La build Sphinx circoscritta è passata con avvisi trattati come
+errori, escludendo le pagine API sotto `source/**` e rimuovendo
+dalla configurazione della build il percorso statico `_static`
+assente nel checkout pulito. La build completa ha riprodotto
+le stesse dieci diagnostiche osservate sulla base.
+
+**Evidenze precedenti consultate.** Riproduzione applicativa
+degli otto archivi e delle 72 righe CSV, con quattro forward di
+controllo. La catena documentata completa ha generato i manifest
+dagli ingressi distribuiti e riprodotto le 45 righe del
+campionamento e le 72 della diagnostica. I conteggi delle prove
+sovrapposte restano separati. La chiusura riusa queste evidenze.
