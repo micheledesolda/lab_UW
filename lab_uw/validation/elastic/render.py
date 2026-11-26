@@ -160,6 +160,12 @@ def _render_ramps(root, groups):
             count = len(group["levels"])
             render_case(root / group["name"] / f"level-{count}",
                         "physical_reference")
+            if (
+                group["kind"] == "operational_ramp_reference"
+                and group["axis"] == "dt_us"
+            ):
+                render_case(root / group["name"] / "level-1",
+                            "physical_reference")
         fig.savefig(root / "ramp_refinement.png", dpi=160)
     finally:
         plt.close(fig)

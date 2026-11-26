@@ -1,0 +1,16 @@
+{
+  "control": "../experiments/dds.json",
+  "record": 10938,
+  "gouge": {
+    "velocity_cm_us": 0.135,
+    "density_g_cm3": 2.5,
+    "damping_cm2_us": 0.0001,
+    "provenance": "Prescribed uniform Kelvin–Voigt benchmark, not an inversion result"
+  },
+  "spatial_ppw_multipliers": [1, 2, 4],
+  "reference_dt_us": 0.002,
+  "reference_subdivisions_per_ramp": [16, 32, 64, 128, 256],
+  "reference_relative_l2_sensitivity_target": 0.0002,
+  "spectral_relative_amplitude_floor": 0.05,
+  "spectral_tukey_fraction": 0.1
+}

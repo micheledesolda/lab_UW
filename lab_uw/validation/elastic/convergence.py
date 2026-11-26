@@ -66,23 +66,27 @@ def _fixed_reference(report, arrays, step):
     }
 
 
-def _operator_contract(report):
+def _operator_contract(report, *, source_amplitude=1.):
     """Check the nodal representation of both point operators."""
     operator = report["configuration"]["physics"]["source_receiver_config"]
     expected = {
         "source_normalization": "integral", "receiver_normalization": "sum",
         "spatial_boundary_mode": "truncate", "source_extension_cm": 0.,
-        "receiver_extension_cm": 0., "source_amplitude": 1.,
+        "receiver_extension_cm": 0., "source_amplitude": source_amplitude,
     }
     actual = report["operator_weights"]
     if any(operator.get(key) != value for key, value in expected.items()):
         raise ValueError("Campaign requires the declared endpoint operators")
     # Exact sinc zeros at integer offsets admit only roundoff here.
     tol = 1e-11
+    first = report["layers"][0]
+    density = first["left"]["density_g_cm3"] if "left" in first else (
+        first["density_g_cm3"]
+    )
     if not np.allclose(
         [actual["source_integral"], actual["receiver_sum"],
          actual["source_endpoint_force_coefficient"]],
-        [1., 1., report["layers"][0]["density_g_cm3"]/2],
+        [1., 1., density/2],
         atol=tol, rtol=0,
     ):
         raise ValueError("The endpoint operator normalization changed")
@@ -150,7 +154,7 @@ def _compare(report, arrays, name, reference):
 
 
 def _group(root, name, levels, *, axis, reference_dt, offsets=None,
-           physical_reference=None, kind=None):
+           physical_reference=None, kind=None, source_amplitude=1.):
     if len(levels) < 3:
         raise ValueError(f"{name} requires at least three levels")
     # Each output family owns the products it adds to the cached cases.
@@ -160,7 +164,7 @@ def _group(root, name, levels, *, axis, reference_dt, offsets=None,
     fixed = offsets is None
     benchmark_sharp = "reference_velocity" in anchor[1]
     for report, arrays in levels:
-        _operator_contract(report)
+        _operator_contract(report, source_amplitude=source_amplitude)
         _same_acquisition((report, arrays), anchor)
         if not fixed and any(
             report[key] != anchor[0][key] for key in ("dx_cm", "dt_us")

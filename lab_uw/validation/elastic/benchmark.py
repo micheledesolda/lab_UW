@@ -223,6 +223,62 @@ def _acquisition(config, polarization):
     return time, interval, _source(config["source"])
 
 
+def _resolved_grid(sim):
+    model = sim.velocity_model_handler
+    grid, timing = sim.grid_handler, sim.sim_time_handler
+    dx, step = grid.dx, timing.dt
+    velocity = model.velocity_array
+    damping = model.damping_array.max()
+    source_weights = sim.source_handler.spatial_function
+    receiver_weights = sim.receiver_handler.spatial_function
+    report = {
+        "scheduler_cfl_factor": timing.cfl_factor,
+        "scheduler_cfl_squared_indicator": (
+            (timing.max_velocity * step / dx)**2
+            + 2 * timing.max_alpha * step / dx**2
+        ),
+        "material_cfl_squared_indicator": (
+            (velocity.max() * step / dx)**2 + 2 * damping * step / dx**2
+        ),
+        "operator_weights": {
+            "source_integral": float(dx * source_weights.sum()),
+            "source_off_endpoint_l1_fraction": float(
+                np.abs(source_weights[1:]).sum() / np.abs(source_weights).sum()
+            ),
+            "receiver_sum": float(receiver_weights.sum()),
+            "receiver_off_endpoint_l1_fraction": float(
+                np.abs(receiver_weights[:-1]).sum()
+                / np.abs(receiver_weights).sum()
+            ),
+            "source_endpoint_force_coefficient": float(
+                model.density_array[0] * dx/2 * source_weights[0]
+            ),
+        },
+        "dx_cm": sim.grid_handler.dx,
+        "dt_us": sim.sim_time_handler.dt,
+        "nodes": sim.grid_handler.total_grid_points,
+        "time_steps": sim.sim_time_handler.num_t,
+    }
+    arrays = {
+        "fd_simulation_time_us": sim.sim_time_handler.simulation_time,
+        "fd_x_cm": sim.grid_handler.spatial_axis,
+        "fd_model_velocity_cm_us": sim.velocity_model_handler.velocity_array,
+        "fd_model_density_g_cm3": sim.velocity_model_handler.density_array,
+        "fd_model_damping_cm2_us": sim.velocity_model_handler.damping_array,
+        "fd_source_spatial_weights": source_weights,
+        "fd_receiver_spatial_weights": receiver_weights,
+    }
+    report["fd_profile_regions"] = {
+        region: {
+            "nodes": len(indices),
+            "first_cm": float(grid.spatial_axis[indices[0]]),
+            "last_cm": float(grid.spatial_axis[indices[-1]]),
+        } if len(indices) else {"nodes": 0}
+        for region, indices in model.idx_dict.items()
+    }
+    return report, arrays
+
+
 def run_case(config, polarization, *, time_bound_factor=1.):
     """Return a resolved report and separate raw/diagnostic arrays."""
     if polarization not in {"p", "s"}:
@@ -278,10 +334,9 @@ def run_case(config, polarization, *, time_bound_factor=1.):
     )
     fd_seconds = perf_counter() - began
     sampled_layers = _sampled_interfaces(sim) if not ramp_width else []
-    grid, timing = sim.grid_handler, sim.sim_time_handler
-    dx, step = grid.dx, timing.dt
-    source_weights = sim.source_handler.spatial_function
-    receiver_weights = sim.receiver_handler.spatial_function
+    grid_report, grid_arrays = _resolved_grid(sim)
+    regions = grid_report.pop("fd_profile_regions")
+    dx = grid_report["dx_cm"]
     fd = sim.synthetic_waveform
     report = {
         "polarization": polarization,
@@ -299,32 +354,7 @@ def run_case(config, polarization, *, time_bound_factor=1.):
         "requested_ppw": config["points_per_wavelength"],
         "grid_velocity_limits_cm_us": [lower, upper * time_bound_factor],
         "time_bound_factor": time_bound_factor,
-        "scheduler_cfl_factor": timing.cfl_factor,
-        "scheduler_cfl_squared_indicator": (
-            (timing.max_velocity * step / dx)**2
-            + 2 * max(damping) * step / dx**2
-        ),
-        "material_cfl_squared_indicator": (
-            (max(velocities) * step / dx)**2 + 2 * max(damping) * step / dx**2
-        ),
-        "operator_weights": {
-            "source_integral": float(dx * source_weights.sum()),
-            "source_off_endpoint_l1_fraction": float(
-                np.abs(source_weights[1:]).sum() / np.abs(source_weights).sum()
-            ),
-            "receiver_sum": float(receiver_weights.sum()),
-            "receiver_off_endpoint_l1_fraction": float(
-                np.abs(receiver_weights[:-1]).sum()
-                / np.abs(receiver_weights).sum()
-            ),
-            "source_endpoint_force_coefficient": float(
-                layers[0].density_g_cm3 * dx/2 * source_weights[0]
-            ),
-        },
-        "dx_cm": sim.grid_handler.dx,
-        "dt_us": sim.sim_time_handler.dt,
-        "nodes": sim.grid_handler.total_grid_points,
-        "time_steps": sim.sim_time_handler.num_t,
+        **grid_report,
         "comparison_window_samples_us": time[interval[[0, -1]]].tolist(),
         "comparison_samples": int(interval.size),
         "gain": sim.trace_scale,
@@ -344,23 +374,10 @@ def run_case(config, polarization, *, time_bound_factor=1.):
         "stf_time_us": source.metadata["time_ax_waveform"],
         "stf": source.waveform_data,
         "fd_source_samples": sim.source_handler.time_function,
-        "fd_simulation_time_us": sim.sim_time_handler.simulation_time,
-        "fd_x_cm": sim.grid_handler.spatial_axis,
-        "fd_model_velocity_cm_us": sim.velocity_model_handler.velocity_array,
-        "fd_model_density_g_cm3": sim.velocity_model_handler.density_array,
-        "fd_model_damping_cm2_us": sim.velocity_model_handler.damping_array,
-        "fd_source_spatial_weights": source_weights,
-        "fd_receiver_spatial_weights": receiver_weights,
+        **grid_arrays,
     }
     if ramp_width:
-        report["fd_profile_regions"] = {
-            region: {
-                "nodes": len(indices),
-                "first_cm": float(grid.spatial_axis[indices[0]]),
-                "last_cm": float(grid.spatial_axis[indices[-1]]),
-            } if len(indices) else {"nodes": 0}
-            for region, indices in sim.velocity_model_handler.idx_dict.items()
-        }
+        report["fd_profile_regions"] = regions
         return report, arrays
     if max(damping):
         return report, arrays

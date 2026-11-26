@@ -1057,3 +1057,191 @@ stati confrontati i nove percorsi con il candidato approvato.
 V0 resta scientificamente aperto e l'accuratezza del caso
 operativo resta da misurare. Il campionamento operativo è
 invariato. V1–V6 restano da avviare.
+
+## V0 — Accuratezza alla discretizzazione del record S 10938
+
+Candidato per revisione su `validation/dds-numerical`, base
+`53be60849d236b72d0f84fc055c94bb03a23761d`. Il benchmark risolve
+il record con lettura e preprocessing DDS, sincronizzazione
+meccanica e aggiornamento dell'assembly condivisi. Non esegue
+preselezione, ricerca globale o inversione locale e non scrive
+nei percorsi di output del control file operativo. I file di
+ingresso sono identificati nel riepilogo mediante SHA-256.
+
+Il record meccanico 10938 a 3268,65 s si associa alla prima
+traccia del file S. I due gouge hanno spessore misurato
+0,7906467 mm. Le quattro rampe hanno larghezza 0,05 cm. I blocchi
+e le densità provengono dai metadati. L'asse osservato ha
+625 campioni a 0,04 µs da 0 a 24,96 µs. La sorgente ordinaria
+è la STF HDF5 `s_70V_100nm`, ciclo zero, con origine a zero,
+durata disponibile 2,87 µs e moltiplicatore 2,6.
+La banda configurata è 0,1–6 MHz. Il confronto usa facce libere,
+accelerazione alla faccia sinistra e velocità alla faccia
+destra. Il valore di `trace_scale` è unitario. Si verifica la
+compatibilità dei pesi nodali con i due operatori puntuali e si
+riusa la conversione in forza al mezzo volume della faccia.
+
+Il modello di prova prescrive per entrambi i gouge
+0,135 cm/µs, 2,5 g/cm³ e damping cinematico 1e-4 cm²/µs.
+Sono valori dichiarati entro i limiti della ricerca materiale,
+senza stima dal dato. Il profilo fisico Kelvin–Voigt è definito
+una sola volta, dai metadati e dal modello prescritto, nella
+coordinata fisica delle rampe. Le proprietà continue sono
+anche campionate nelle posizioni FD per misurare lo scarto di
+rappresentazione sulle sole rampe.
+
+La ricerca materiale standard prescrive 4 PPW, velocità
+di progetto 0,08–0,33 cm/µs e limite di damping per il forward
+pari al damping del candidato. Le finestre risolte sono
+20,92–24,96 µs per la globale e 21,20–24,96 µs per la locale,
+predetta dal modello prescritto. Quest'ultima è una finestra
+di confronto e il fit di ampiezza della locale operativa non
+viene usato. Entrambi gli estremi finali sono limitati
+dall'acquisizione.
+
+### Risultati e separazione degli effetti
+
+La griglia operativa ha 1.918 nodi, dx = 33,3236 µm,
+dt = 3,07692 ns e 8.113 passi. Le quattro rampe contengono
+15 nodi ciascuna. Il profilo FD usa l'interpolazione
+ordinale esistente. Lo scarto di rappresentazione su quei
+nodi, rispetto al profilo fisico nei medesimi punti, è
+2,85% per c², 1,99% per la densità e 3,96% per il damping
+cinematico. Il residuo della traccia combina rappresentazione,
+propagazione e campionamento. Le norme dei profili non
+quantificano da sole il loro contributo alla traccia.
+
+| Esperimento | PPW | dx [µm] | dt [ns] | Norma relativa, globale | Norma relativa, locale | Differenza dal FD più fine della serie |
+|---|---:|---:|---:|---:|---:|---:|
+| Operativo, controllo temporale | 4 | 33,3236 | 3,07692 | 80,22% | 80,22% | 13,05% |
+| Controllo temporale | 4 | 33,3236 | 1,53846 | 83,81% | 83,81% | 4,39% |
+| Entrambe le serie | 4 | 33,3236 | 0,44444 | 85,43% | 85,43% | 0% temporale / 87,54% spaziale |
+| Raffinamento spaziale | 8 | 16,6661 | 0,44444 | 20,68% | 20,68% | 21,00% |
+| Raffinamento spaziale | 16 | 8,3331 | 0,44444 | 4,14% | 4,14% | 0% |
+
+A dx fisso, il limite superiore di velocità del pianificatore
+DDS riduce dt. Non varia le velocità materiali. La serie
+spaziale usa il medesimo dt su tutti e tre i livelli. A 16 PPW
+ci sono 7.667 nodi, 60 nodi per rampa e 56.161 passi, con scarti
+di rappresentazione pari a 1,14% per c², 0,78% per la densità
+e 1,51% per il damping. La riduzione del solo dt sulla griglia
+operativa non migliora l'accordo con il riferimento. La
+discrepanza è dominata, in questi controlli, dalla risoluzione
+spaziale. I risultati non isolano la quota dovuta
+all'interpolazione ordinale. Il suo confronto diretto con il
+campionamento in coordinata fisica resta un altro intervento.
+
+La norma L2 relativa è ||FD−riferimento|| / ||riferimento||.
+Il CSV ne conserva anche il quadrato come campo distinto.
+Queste sono metriche rispetto al riferimento fisico, distinte
+da J_gamma rispetto alla traccia sperimentale. L'errore
+quadratico è circa 0,64346 alla risoluzione operativa e
+0,001713 alla più fine nella finestra globale.
+
+Il rapporto RMS FD/riferimento alla risoluzione operativa
+è 0,9211 in entrambe le finestre. Con taper Tukey del 10%
+e soglia pari al 5% del massimo di ciascuno spettro nella
+banda 0,1–6 MHz, i massimi scarti di ampiezza e fase sono
+2,49 dB e 2,974 rad nella globale, 2,88 dB e 2,929 rad
+nella locale. A 16 PPW il rapporto RMS è 0,9938 e gli
+scarti spettrali sono 0,216 dB e 0,079 rad nella globale,
+0,308 dB e 0,058 rad nella locale. La pendenza di fase
+è diagnostica e non viene usata per riallineare le tracce.
+Il riferimento è campionato sull'asse UW senza applicare
+uno spostamento per la convenzione temporale FD.
+
+La sensibilità del riferimento è circa 7,53e-5 per il
+raddoppio 128→256 delle suddivisioni per rampa, 9,43e-5
+per il dimezzamento 0,002→0,001 µs del passo di
+ricostruzione e 2,02e-11 per il raddoppio del periodo FFT.
+La somma è circa 1,70e-4 in entrambe le finestre.
+Queste misure sono indicatori empirici, senza garanzia
+di limite superiore per l'errore del riferimento.
+Nell'esecuzione registrata, il riferimento e i controlli
+hanno richiesto circa 62 s. Il forward operativo ha
+richiesto circa 0,65 s e quello a 16 PPW circa 5,5 s.
+
+V0 resta scientificamente aperto. L'errore misurato sulla
+griglia operativa è specifico del modello di prova, degli
+operatori e del record. Non qualifica rilevabilità o
+identificabilità e non determina un pavimento numerico.
+Nessuna soglia di accettazione è applicata al forward.
+
+### Riproduzione
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue poetry run python \
+  -m lab_uw.validation.elastic --operational \
+  configs/synthetic_validation/v0_s10938.json \
+  --output-root /tmp/lab-uw-v0-s10938-final
+
+MPLBACKEND=Agg poetry run python -m lab_uw.validation.elastic \
+  --render-campaign /tmp/lab-uw-v0-s10938-final
+```
+
+Il riepilogo risolto, il CSV e gli archivi per finestra
+e livello registrano gli ingressi, il profilo continuo
+e nodale, operatori, tracce, residui e maschere spettrali.
+La configurazione operativa e lo stash sono rimasti intatti.
+Sono passati 23 test mirati del record, delle rampe,
+del framework di convergenza e della preparazione DDS.
+Le prove già approvate del riferimento analitico elastico
+sono state riusate.
+
+La campagna rieseguita dalla copia ricostruita con la patch
+ha prodotto i 13 archivi numerici identici e tutte le
+metriche CSV identiche, eccetto le durate. Sono stati
+verificati anche i digest dei cinque ingressi effettivi.
+
+```bash
+OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue MPLBACKEND=Agg \
+  poetry run pytest -q tests/test_v0_operational_record.py \
+  tests/test_dds_ramp_reference.py tests/test_dds_elastic_convergence.py \
+  tests/test_dds_numerical_preparation.py
+```
+
+### Chiusura del benchmark V0 S10938
+
+L'intervento software è completato su `validation/dds-numerical`.
+Geometria, STF, banda, operatori e campionamento provengono dal
+record S 10938. Il modello uniforme dei due gouge è prescritto
+con c = 0,135 cm/µs, densità 2,5 g/cm³ e damping cinematico
+1e-4 cm²/µs. La norma L2 relativa misura lo scarto tra due
+sintetici, FD e riferimento indipendente, con guadagno noto
+e tempi prescritti. L'obiettivo J_gamma sul dato sperimentale
+è distinto da questo confronto.
+
+La griglia operativa ha 1.918 nodi, dx = 33,3236 µm e
+dt = 3,07692 ns. Nelle finestre operative globale
+(20,92–24,96 µs) e locale (21,20–24,96 µs) la norma L2
+relativa arrotonda a 80,22%. Il raffinamento spaziale
+provato raggiunge 4,14% a 16 PPW.
+
+Una prova temporanea in revisione ha esteso il confronto
+al pacchetto sintetico nella finestra 20–28 µs mantenendo
+il problema fisico, il guadagno e il campionamento. Le
+norme risultano 79,96437% alla griglia operativa e 4,15160%
+alla più fine. La finestra globale contiene circa il 99,15%
+dell'energia del riferimento misurata in quella finestra
+estesa. L'effetto della coda esclusa è limitato nei casi
+verificati. La prova estesa resta un'evidenza di revisione.
+
+La sensibilità del riferimento a suddivisioni, passo
+temporale e periodo FFT è un indicatore empirico, senza
+garanzia di limite superiore. L'origine della discrepanza
+residua e la possibile compensazione fra errori osservata
+variando il solo dt restano da isolare.
+
+**Verifiche rieseguite in revisione.** Tre regressioni,
+cinque forward e rigenerazione di otto PNG senza nuove
+propagazioni. Sono stati ricalcolati dagli archivi norme,
+rapporti RMS, scarti spettrali e contributi dei campioni
+esclusi dalla finestra locale.
+
+**Evidenze consultate.** I 23 test e la riproduzione dei
+13 archivi della consegna precedente sono stati consultati
+senza rilanciarli per l'integrazione. Le selezioni
+sovrapposte restano distinte.
+
+V0 resta scientificamente aperto. Il campionamento
+operativo resta invariato e V1–V6 restano da avviare.

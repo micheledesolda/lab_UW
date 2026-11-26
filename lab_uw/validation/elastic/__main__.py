@@ -15,6 +15,7 @@ def main():
     mode.add_argument("--config", type=Path)
     mode.add_argument("--campaign", type=Path)
     mode.add_argument("--ramps", type=Path)
+    mode.add_argument("--operational", type=Path)
     mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
     parser.add_argument("--output-root", type=Path)
@@ -31,6 +32,14 @@ def main():
         return
     if args.output_root is None:
         parser.error("Numerical runs require --output-root")
+    if args.operational is not None:
+        from lab_uw.validation.elastic.operational import run_operational
+
+        summary = run_operational(args.operational, args.output_root)
+        nominal = summary["nominal_operational_grid"]
+        print(f"Record {summary['provenance']['record']}: "
+              f"{nominal['nodes']} nodes, dx={nominal['dx_cm']:.8g} cm")
+        return
     if args.ramps is not None:
         from lab_uw.validation.elastic.ramps import run_ramps
 
