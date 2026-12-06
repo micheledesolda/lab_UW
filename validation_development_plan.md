@@ -1580,3 +1580,128 @@ controllo. La catena documentata completa ha generato i manifest
 dagli ingressi distribuiti e riprodotto le 45 righe del
 campionamento e le 72 della diagnostica. I conteggi delle prove
 sovrapposte restano separati. La chiusura riusa queste evidenze.
+
+## Integrazione preliminare del nucleo strumentale PZT
+
+**Base effettiva.** Ramo `validation/dds-numerical`, HEAD
+`68b868f845c8c4b38c677e664bc41bdaf84f65ef`, indice senza modifiche
+in stage. Modifiche locali iniziali in `docs/index.rst`,
+`docs/validation/s10938_reproduction.rst`, `lab_uw/examples/dds_s/blocks.json`,
+`lab_uw/validation/elastic/{__main__,render}.py`, nel presente piano e in
+`visual_ispection_standard.py`. File iniziali non tracciati in
+`docs/validation/s_calibration_replay.rst`,
+`lab_uw/validation/elastic/reference_grid.py`,
+`lab_uw/validation/reference/{physical_s,replay_s}.py` e
+`tests/test_{s_calibration_physical,s_calibration_replay,v0_reference_grid}.py`.
+Preservati questi delta, le configurazioni e i tre stash.
+
+**Provenienza e perimetro.** ZIP ricevuto con SHA-256
+`fee532ac7a828627fb336a395ae8f9e9155a677b8ab75702a0db0d75a2e2b447`.
+Tutti i 505 payload censiti in `MANIFEST.json` coincidono con lo ZIP
+e con la directory già estratta. `migration.json` mappa i 467 percorsi
+storici. Il controllo d'archivio conferma 114 figure in sedi distinte e
+l'integrità dei payload immutabili. Lo SHA-256 storico comune a manifest
+e migrazione identifica la sorgente v45 antecedente. Riutilizzata la
+directory presente senza estrarre o sovrascrivere. Trasferiti undici
+moduli fisici con import relativi e quattro profili JSON. Il confronto
+preserva i kernel byte per byte e le formulazioni SI indipendenti.
+La [guida PZT](docs/validation/pzt_instrumentation.rst) descrive
+unità, opzioni e uso. I soli array inclusi sono due fixture mirate
+(circa 338 KiB) con [provenienza e selezioni](tests/fixtures/instrumentation/README.md).
+Nessun modulo originario eliminato. Restano 0 dei 35 moduli censiti
+nella radice di `lab_uw`.
+
+**Verifiche rieseguite.** Poetry, Python 3.12.3, NumPy 2.2.6 e SciPy
+1.15.3. Passati 15 test originali e 18 del modulo integrato.
+Confronto diretto con il nucleo originale a parità di ambiente sui
+quattro profili. Scarto assoluto massimo zero per trasferimento sui
+5243 bin, stato e fattori su 97 bin e 15 forme d'onda sugli istanti
+delle fixture. Contro gli array congelati l'errore L2 relativo massimo
+è 2,96e-16 per i trapezi e 1,12e-13 per il controllo nominale, con
+soglia 3e-11. Stato simultaneo contro condensato, massimo 3,77e-14
+con soglia 3e-11. Prodotto con mezzo caricato, massimo 2,40e-16
+con soglia 3e-13. Verificati relazione SI forza-mobilità-velocità,
+fronti e area firmata dell'impulso, inversione lineare al cambio di
+segno della sorgente, indipendenza della scala osservativa e del
+filtro, import senza driver, lettori e grafica, e opzioni di ceramica,
+colla, supporto e modi. Wheel Poetry verificata con i quattro profili
+inclusi. Build Sphinx delle guide superata con `-W`.
+Il controllo pycodestyle passa sui test. Nei kernel importati
+rimangono le lunghezze di riga e docstring già presenti nella consegna.
+
+Suite completa con Agg: 391 passati, tre fallimenti e due errori
+di setup. I cinque esiti sono riprodotti in una copia di HEAD con il
+delta tracciato iniziale. I fallimenti riguardano le API JSON rimosse e
+i metadati TSV multicanale. I due setup V0 richiedono `density_g_cm3`
+in `side1`, assente nella configurazione locale preesistente.
+
+**Evidenze consultate e limiti.** Il riepilogo della ristrutturazione
+registra confronti bit-identici dei kernel prima del trasferimento,
+tre verifiche storiche, 31 ridisegni e 34 studi in catalogo. L'audit
+Qm80 riporta errore dell'1,98% sul modulo del picco del 100 ns,
+168,87% sulla forma d'onda e 127,59° RMS di fase avvolta. Questi esiti
+sperimentali restano evidenze d'archivio. L'intervento usa il Green
+congelato e lascia in archivio ottimizzazioni, campagne, dati e plot.
+Fase, fondo, scala fra durate ed echi predittivi restano aperti.
+
+**Prossimo punto di collegamento.** Nel benchmark omogeneo sul blocco
+noto, esplicitare la forza totale o la trazione e l'area, l'operatore
+di osservazione e la chiusura meccanica con le due impedenze. Confrontare
+prima la risposta complessa, quindi i forward a forzante e osservabile
+uguali. V0 resta aperto. Forward DDS, aggiunto, inversione e checkpoint
+operativi restano invariati. V1–V6 non avviati. Nessun commit.
+
+### Correzioni dopo la revisione del nucleo PZT
+
+Base di confronto: candidato revisionato sullo stesso HEAD, con i
+delta locali preservati. La verifica del contatto quadrato richiede
+area e lato finiti e positivi, con tolleranza relativa 1e-12 rispetto
+al quadrato del lato e tolleranza assoluta zero. Le configurazioni
+incoerenti producono un errore che espone area, lato ed area attesa.
+L'area fornita resta il valore usato dal modello.
+
+Trasferimento, stato interno, fattori e ricostruzione senza filtro
+accettano configurazioni prive delle tre chiavi di analisi. Il filtro
+attivo richiede `band_hz`, `band_order` e `filter_sampling_hz`
+espliciti e segnala tutte le chiavi mancanti. Campionamento, asse e
+padding di ricostruzione continuano a dipendere dalla cache e dagli
+argomenti espliciti. Queste due correzioni cambiano deliberatamente
+il contratto delle configurazioni personalizzate rispetto al nucleo
+v45. L'archivio resta il riferimento di provenienza e gli array
+congelati restano il riferimento numerico.
+
+Passati 33 test mirati, inclusi il rifiuto di area 1e-10 m² a lato
+1e-4 m, l'accettazione dell'area coerente a quella scala, geometrie
+su altre scale e la rimozione separata e congiunta delle tre chiavi
+con filtro attivo o disattivo. Riprodotti i confronti con le fixture
+congelate alle soglie precedenti. Superati pycodestyle sui test e
+build Sphinx delle guide con `-W`. Riutilizzate le evidenze della
+suite completa precedente per i percorsi invariati. Nessun file
+originario eliminato. Restano 0 dei 35 moduli censiti nella radice
+di `lab_uw`.
+
+La wheel Poetry installata in una directory temporanea è stata
+caricata da un processo Python isolato, senza percorsi verso
+l'archivio, driver, lettori o grafica. I 91 array e scalari di
+confronto coincidono esattamente con il candidato revisionato:
+quattro profili, trasferimenti sui 5243 bin, stati e fattori su
+97 bin e 15 forme d'onda sugli istanti delle fixture. Scarto
+assoluto massimo zero.
+
+### Chiusura software dell'integrazione PZT
+
+La revisione conclusiva ha rieseguito 19 test mirati, tutti passati.
+I 33 test della consegna delle correzioni e le evidenze precedenti
+sui percorsi invariati sono stati consultati come riscontri distinti.
+I conteggi delle selezioni sovrapposte restano separati.
+
+Le wheel precedente e corretta, installate in directory distinte,
+sono state confrontate in processi Python isolati verificando la
+provenienza degli import. Per i quattro profili, i 106 array e scalari
+coincidono esattamente, con scarto assoluto massimo zero. Il confronto
+copre trasferimenti complessi, stati interni, fattori con retroazione
+e 15 forme d'onda per ciascuna modalità, con e senza filtro.
+
+La chiusura riguarda l'integrazione software. Fase, ampiezze fra
+durate, echi predittivi e trasferimento al DDS restano aperti.
+V0 resta aperto. V1–V6 e il benchmark omogeneo restano da avviare.

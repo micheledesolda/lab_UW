@@ -1,0 +1,81 @@
+{
+  "properties": {
+    "steel_density": 7850.0,
+    "steel_cs": 3143.0,
+    "steel_cp": 5900.0,
+    "steel_thickness": 0.05,
+    "side": 0.005,
+    "area": 2.5e-05,
+    "pzt_thickness": 0.00025,
+    "pzt_density": 7800.0,
+    "pzt_ce": 22312553288.25601,
+    "pzt_cd": 39533226945.88237,
+    "pzt_eps_s": 8.745281302702561e-09,
+    "pzt_e15": -12.271904308540805,
+    "pzt_series_hz": 3527395.5951618184,
+    "pzt_q": 80.0,
+    "pzt_dielectric_tan_delta": 0.02,
+    "glue_thickness": 1.5e-05,
+    "glue_density": 2440.0,
+    "glue_poisson": 0.35,
+    "glue_young_gpa": [
+      1.0,
+      2.0,
+      4.0,
+      6.0,
+      8.0
+    ],
+    "gold_thickness": 1e-06,
+    "gold_density": 19300.0,
+    "gold_shear": 27000000000.0,
+    "source_voltage": -70.0,
+    "source_width": 1e-07,
+    "source_resistance": 50.0,
+    "receiver_resistance": 50.0,
+    "source_time_offset": 5e-06,
+    "no_back_support": true,
+    "acquisition_gain": 1.0,
+    "band_hz": [
+      100000.0,
+      6000000.0
+    ],
+    "band_order": 4,
+    "filter_sampling_hz": 100000000.0
+  },
+  "transmitter": {
+    "resistance_ohm": 64.61035001420915,
+    "parallel_capacitance_F": 2.393415553639388e-10,
+    "contact_capacitance_F": 1.0294169160321692e-09,
+    "glue_thickness_m": 4.999999999999993e-05,
+    "glue_shear_Pa": 1231139134.0009773,
+    "mechanical_quality": 79.99999999999997,
+    "ceramic_law": "operational"
+  },
+  "receiver": {
+    "resistance_ohm": 122.32295779949357,
+    "parallel_capacitance_F": 1.0660287116879441e-10,
+    "contact_capacitance_F": 0.0,
+    "glue_thickness_m": 1.576646616361383e-05,
+    "glue_shear_Pa": 1231139134.0009773,
+    "mechanical_quality": 79.99999999999997,
+    "ceramic_law": "operational"
+  },
+  "modal_family": "none",
+  "metadata": {
+    "status": "exploratory_spectral_fit_not_phase_calibration",
+    "source": "coupled_Q80_peak2",
+    "training_width_ns": 100,
+    "observation_gain_100ns": 44.518868945726965,
+    "gain_is_external_to_physical_API": true,
+    "phase_validated": false,
+    "axis_convention": "Common notch-oriented tangent; signed e15 negative as in sign_convention.oriented_parameters"
+  },
+  "schema_version": 1,
+  "source": {
+    "plateau_s": 1e-07,
+    "voltage_V": -70.0,
+    "kind": "trapezoid_plateau",
+    "leading_edge_s": 5.2e-09,
+    "return_edge_s": 4.8e-09
+  }
+}
