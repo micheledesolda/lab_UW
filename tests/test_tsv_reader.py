@@ -45,10 +45,24 @@ def test_multichannel_and_normal_early_stop_markers(tmp_path):
 
     assert isinstance(frame, MultiChannelUWFrame)
     assert tuple(frame.channels) == ("Ch:1", "Ch:2")
-    assert frame["Ch:1"].metadata["empty_line_indices"] == (2,)
-    assert frame["Ch:1"].metadata["acquisition_stopped_early"] is True
-    assert frame["Ch:1"].waveform_data.shape == (2, 3)
-    assert frame["Ch:2"].metadata["is_complete"] is True
+    interrupted, complete = frame["Ch:1"], frame["Ch:2"]
+    assert interrupted.metadata["empty_line_number"] == 2
+    assert interrupted.metadata["is_complete"] is False
+    assert interrupted.metadata["number_of_waveforms"] == 2
+    assert interrupted.metadata["expected_number_of_waveforms"] == 3
+    np.testing.assert_array_equal(
+        interrupted.metadata["time_ax_acquisition"], [0., .01],
+    )
+    np.testing.assert_array_equal(
+        interrupted.waveform_data, [[1, 2, 3], [4, 5, 6]],
+    )
+    assert complete.metadata["empty_line_number"] is None
+    assert complete.metadata["is_complete"] is True
+    assert complete.metadata["number_of_waveforms"] == 3
+    assert complete.metadata["expected_number_of_waveforms"] == 3
+    np.testing.assert_array_equal(
+        complete.waveform_data, [[7, 8, 9], [10, 11, 12], [13, 14, 15]],
+    )
 
 
 def test_rejects_waveform_with_wrong_sample_count(tmp_path):

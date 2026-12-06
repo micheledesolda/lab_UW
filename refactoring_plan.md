@@ -133,11 +133,11 @@ propagazione receiver-only. La differenza compare nei risultati e nei flag.
 | `crea_mappa_simulazioni.py` | prepare_main riscrive process_uw_file e il main via AST ed esegue il risultato. | prepare_dataset condiviso e lettore risultati; conservare --config, hash e finestre dei checkpoint correnti. |
 | `mappe_profili_fwi.py` | Lettura diretta pickle/NPZ, profili e meccanica. | results, analysis/profiles e visualization/models; coordinate native, spessori e flag di valutazione. |
 | `identify_effective_source_wavelet.py` | Wavelet efficace, picking, riflessioni e prodotto HDF5/JSON. | workflows/calibration, sources e visualization; perimetro TSV ad angolo zero. |
-| `source_receiver_simulation_parameters_patched_v3.py` nello snapshot | Ricerca del riferimento, helper locali e avvio multiprocessing all’import. | workflows/calibration, inversion e visualization; verificare il nome effettivo nel checkout e conservare scala firmata/pesi per pacchetto. |
+| `source_receiver_simulation_parameters_patched_v3.py` | Ricerca storica con scala firmata, pesi per pacchetto e perturbazioni della STF. | Ritirato. Il percorso PZT parte dal comando elettrico sul blocco noto. |
 | `compatta_pkl.py` | Esportazione per analisi con rimozione dello stato di ripartenza. | results; originale intatto, pubblicazione senza sovrascrittura e prodotto distinto dal checkpoint. |
 | `plot_and_pca.py` | Lettura propria ed elaborazione al livello di modulo. | results, analysis/profiles, visualization/models; scaling PCA e griglia spaziale espliciti. |
 | `phase_plot_and_stress-velocity-damping-proflies_ODE.py` | Lettura propria, funzionali, stima della rigidezza e ODE. | analysis/stress_drop e workflow dedicato; ipotesi e unità conservate. |
-| `analyze_pkl.py` | Analisi storica, percorsi personali e vecchio dict per record. | Recuperare gli output ancora richiesti, poi valutare ritiro dello script. |
+| `analyze_pkl.py` | Analisi storica con percorsi personali e vecchio dict per record. | Ritirato. Profili e mappe usano gli strumenti correnti per i risultati DDS. |
 
 Il driver DDS passa dati già selezionati, metadati e opzioni proprie all’API di ispezione. Lo script autonomo configura la stessa API dal proprio blocco visibile.
 
@@ -173,7 +173,7 @@ L’assenza di riferimenti vale per lo snapshot censito. Verifica gli usi richie
 | adaptive_diagnostics.reusable_step_limits; source_amplitude.preprocess_dds; teeth_continuous_search._edges. | Nessun utilizzatore interno rilevato; valutare ritiro del solo helper. |
 | utils.pick_arrival_times. | Chiama load_UW_data, assente dal data handler attuale; migrare al caricatore corrente se serve ancora. |
 | SignalProcessor e quattro helper utils: solve_quadratic_equation, cross_correlate_wavelet_signal, plot_wavelet_over_signal, is_compact. | SignalProcessor ha solo test come consumatori espliciti; altri senza usi interni. Il filtro FFT/Hanning è diverso dal Butterworth operativo. |
-| analyze_pkl e metodi grafici senza chiamanti eseguibili. | Verificare i prodotti richiesti; conservare inizialmente metodi e animazione durante l’estrazione di Plotter. |
+| `analyze_pkl.py` e metodi grafici senza chiamanti eseguibili. | Ritirato lo script storico dopo la verifica di profili e mappe. I metodi grafici e le animazioni del Plotter restano disponibili. |
 | load_pickle_log, plot_with_windows, _pre_echo_normalization_interval, _profiled_material_metric, _parameter_bounds nel principale. | Nessun uso eseguibile rilevato; alcuni richiami sono commentati. |
 | adaptive_stopping e sole opzioni che lo servono. | Ritirati in R022, con L-BFGS conservato. |
 
@@ -752,3 +752,40 @@ Verifica del checkout consolidato: 307 test passati. Restano i due
 fallimenti preesistenti sulle API JSON rimosse e il test dei metadati
 TSV multicanale. Il catalogo originale dei blocchi è un file locale
 esterno al repository.
+
+## 33. Ritiro degli script storici di analisi e calibrazione
+
+Base verificata `4fe6d9e4064d5a34617b72a49652111dcd17f107` su
+`validation/dds-numerical`. Preservati il riordino locale del piano
+di validazione, la configurazione dell'ispezione, l'indice e i tre stash.
+
+- Ritirati `analyze_pkl.py` e
+  `source_receiver_simulation_parameters_patched_v3.py` dopo la verifica
+  degli usi eseguibili. Restano 0 dei 35 moduli originari censiti nella
+  radice di `lab_uw`. Profili e riepiloghi DDS usano le figure correnti.
+  `mappe_profili_fwi.py` produce le mappe di evoluzione dai risultati
+  correnti. Il filmato dei profili da dizionari pickle storici è ritirato
+  con lo script. Le animazioni del campo del Plotter restano disponibili.
+- La scansione ritirata usava una STF perturbata, scala firmata e
+  pesi per pacchetto propri del vecchio programma. I suoi helper non
+  hanno chiamanti nei workflow mantenuti. Restano estrazione wavelet,
+  replay del riferimento e scala sul diretto, esportazione calibrata
+  NPZ, inversioni locali STF e sorgente/ricevitore e collegamento
+  numerico PZT al blocco noto. Calibrazione fisica e trasferimento DDS
+  rimangono aperti.
+- Rimosso `tests/test_data_io.py`, interamente dedicato alle API JSON
+  ritirate. Conservati i test delle primitive condivise, della wavelet
+  e del riferimento. Il test multicanale TSV verifica ora
+  `empty_line_number`, `is_complete`, conteggi, asse e campioni.
+- Con Poetry e Agg sono passati 172 test mirati su lettura TSV,
+  calibrazione e riferimento, PZT, figure e risultati DDS e
+  configurazione. Verificato `--help` per mappe profili, mappe dei
+  materiali e caso PZT. `git diff --check` superato. Nessuna prova
+  sui pickle storici o sulle misure di laboratorio. Nessuna modifica
+  a forward, aggiunto, inversione, nucleo PZT, HDF5 o convertitore.
+
+**Chiusura software.** La revisione ha rieseguito 8 test delle
+primitive di calibrazione e della lettura TSV, tutti passati.
+I 172 test della consegna sono evidenze consultate separatamente.
+Verificati il perimetro del ritiro, l'assenza di chiamanti attivi e
+la conservazione dei workflow mantenuti. Nessuna campagna rilanciata.

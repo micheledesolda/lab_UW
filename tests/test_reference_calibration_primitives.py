@@ -1,4 +1,4 @@
-"""Contracts shared by the two standalone reference scripts and DDS."""
+"""Contracts for wavelet selection and reference validation."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 import identify_effective_source_wavelet as wavelet
-import source_receiver_simulation_parameters_patched_v3 as scan
 from lab_uw.inversion.objective import (
     compute_log_spectral_amplitude_misfit, fit_spectral_amplitude_scale,
 )
@@ -18,14 +17,10 @@ from lab_uw.validation.reference.objective import (
 )
 
 
-def test_packet_boundaries_are_half_open_and_overlaps_are_merged():
+def test_packet_boundaries_are_half_open_and_wavelet_peaks_are_signed():
     time = np.arange(8.)
     np.testing.assert_array_equal(
         packet_indices(time, start_us=1., span_us=3.), [1, 2, 3],
-    )
-    np.testing.assert_array_equal(
-        scan.build_multiwindow_misfit_interval(time, [-1., 1., 6.], 3.),
-        [0, 1, 2, 3, 6, 7],
     )
     peaks = wavelet.extract_packet_amplitudes_from_arrivals(
         time, np.arange(8.) ** 2, [1., 6.], .5, window_span=1.,
@@ -59,31 +54,11 @@ def test_spectrum_preserves_band_and_short_interval_policy():
         compute_log_spectral_amplitude_misfit(
             observed, synthetic, time, slice(0, 1),
         )
-    result = scan.compute_reference_objective(
-        observed, synthetic, time, slice(0, 1), beta_spec=1.,
-    )
-    assert result[2] == 0.
-    with pytest.raises(IndexError):
-        scan.compute_reference_objective(
-            observed, synthetic, time[:3], indices, beta_spec=1.,
-        )
 
 
-def test_packet_weighting_and_signed_scale_are_distinct_from_direct_fit():
+def test_direct_fit_requires_explicit_polarity_flip():
     observed = np.array([1., 1., 0., 10., 10.])
     synthetic = np.array([-2., -2., 0., -10., -10.])
-    indices = [4, 1, 0, 3, 4]
-    result = scan.compute_reference_objective(
-        observed, synthetic, np.arange(5.), indices,
-    )
-    total, time_term, spectrum, scale, scaled = result
-    assert scale == pytest.approx(-3 / 5)
-    assert time_term == pytest.approx(.3)
-    assert total == time_term and spectrum == 0.
-    np.testing.assert_array_equal(scaled, synthetic * scale)
-    assert scan.fit_trace_scale_equal_packet_weight(
-        observed, synthetic, indices, skip_first_segment=True,
-    ) == pytest.approx(-1.)
     assert fit_amplitude_scale(observed, synthetic, np.arange(2)) == 0.
     assert fit_amplitude_scale(
         observed, synthetic, np.arange(2), allow_polarity_flip=True,
@@ -106,7 +81,7 @@ def test_decay_exports_same_values_used_in_fit(tmp_path):
 
 
 def test_import_leaves_start_method_backend_and_files_alone(tmp_path):
-    root = str(Path(scan.__file__).parent)
+    root = str(Path(wavelet.__file__).parent)
     code = """
 import multiprocessing as mp
 import os
@@ -120,7 +95,6 @@ before = mp.get_start_method(allow_none=True)
 os.environ['MPLBACKEND'] = 'Agg'
 keys = ('MPLBACKEND', 'NUMBA_THREADING_LAYER')
 env = {key: os.environ.get(key) for key in keys}
-import source_receiver_simulation_parameters_patched_v3
 import identify_effective_source_wavelet
 import matplotlib
 assert mp.get_start_method(allow_none=True) == before
