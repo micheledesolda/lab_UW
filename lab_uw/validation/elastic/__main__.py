@@ -18,11 +18,23 @@ def main():
     mode.add_argument("--operational", type=Path)
     mode.add_argument("--ramp-sampling", type=Path, metavar="S10938_ARCHIVE")
     mode.add_argument("--face-diagnostic", type=Path, metavar="SAMPLING_ARCHIVE")
+    mode.add_argument("--reference-grid", type=Path, metavar="SAMPLING_ARCHIVE")
     parser.add_argument("--archive-manifest", type=Path)
+    schedule = parser.add_mutually_exclusive_group()
+    schedule.add_argument("--grid-plan-only", action="store_true")
+    schedule.add_argument("--grid-replay-32", action="store_true")
+    parser.add_argument("--grid-input-map", type=Path)
     mode.add_argument("--render-campaign", type=Path, metavar="RESULT_ROOT")
     mode.add_argument("--render", type=Path, metavar="CASE_DIRECTORY")
     parser.add_argument("--output-root", type=Path)
     args = parser.parse_args()
+    if args.reference_grid is None and (
+        args.grid_plan_only or args.grid_replay_32 or args.grid_input_map
+    ):
+        parser.error(
+            "--grid-plan-only, --grid-replay-32 and --grid-input-map "
+            "require --reference-grid"
+        )
     if args.render is not None:
         from lab_uw.validation.elastic.render import render_case
 
@@ -35,6 +47,17 @@ def main():
         return
     if args.output_root is None:
         parser.error("Numerical runs require --output-root")
+    if args.reference_grid is not None:
+        from lab_uw.validation.elastic.reference_grid import run_reference_grid
+
+        if args.archive_manifest is None:
+            parser.error("--reference-grid requires --archive-manifest")
+        run_reference_grid(
+            args.reference_grid, args.archive_manifest, args.output_root,
+            plan_only=args.grid_plan_only, replay=args.grid_replay_32,
+            input_map=args.grid_input_map,
+        )
+        return
     if args.face_diagnostic is not None:
         from lab_uw.validation.elastic.face_diagnostic import run_face_diagnostic
 

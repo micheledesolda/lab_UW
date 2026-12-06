@@ -86,6 +86,9 @@ def _plot_errors(axis, group, labels):
 def render_campaign(root):
     """Regenerate the refinement, interface and trace diagnostics."""
     summary = json.loads((root / "summary.json").read_text())
+    if summary.get("kind") == "reference_grid":
+        _render_reference_grid(root, summary)
+        return
     if summary.get("kind") == "face_diagnostic":
         for level in summary["levels"]:
             number = level["archive_level"]
@@ -252,3 +255,35 @@ def _render_sampling(root, summary):
         axis.legend()
     fig.savefig(root/"ramp_sampling.png", dpi=150)
     plt.close(fig)
+
+
+def _render_reference_grid(root, summary):
+    """Render grid errors and diagnostic spectra from archives."""
+    with np.load(root/"comparison.npz") as data:
+        idx = data["window_indices"]
+        time = data["time_us"][idx]
+        reference = data["reference_velocity"][idx]
+        fig, axes = plt.subplots(2, 2, figsize=(12, 8), layout="constrained")
+        error, trace, residual, phase = axes.ravel()
+        for row in summary["levels"]:
+            tag = row["tag"]
+            norm = row["waveform_relative_l2_norm"]
+            marker = "x" if row["origin"] == "previous_clock" else "o"
+            error.loglog(row["requested_ppw"], norm, marker, label=tag)
+            if row["origin"] == "previous_clock":
+                continue
+            trace.plot(time, data[tag][idx], label=tag)
+            residual.plot(time, data[tag][idx]-reference, label=tag)
+            with np.load(root/f"{tag}.npz") as level:
+                phase.plot(level["frequency_mhz"],
+                           level["wrapped_phase_error_rad"], label=tag)
+        trace.plot(time, reference, "k--", label="C")
+        error.axhline(summary["limits"]["error"], color=".5", linestyle=":")
+        error.set(xlabel="Points per wavelength", ylabel="Relative L2 vs C")
+        trace.set(xlabel="Time (µs)", ylabel="Velocity (cm/µs)")
+        residual.set(xlabel="Time (µs)", ylabel="FD−C (cm/µs)")
+        phase.set(xlabel="Frequency (MHz)", ylabel="Wrapped phase (rad)")
+        for axis in axes.flat:
+            axis.legend(fontsize=8)
+        fig.savefig(root/"reference_grid.png", dpi=150)
+        plt.close(fig)

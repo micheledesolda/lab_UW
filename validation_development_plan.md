@@ -1652,6 +1652,122 @@ dagli ingressi distribuiti e riprodotto le 45 righe del
 campionamento e le 72 della diagnostica. I conteggi delle prove
 sovrapposte restano separati. La chiusura riusa queste evidenze.
 
+## V0 — Scelta di una griglia di riferimento per S10938
+
+Base iniziale `68b868f845c8c4b38c677e664bc41bdaf84f65ef`.
+Prima della campagna si fissa l'errore di lavoro massimo all'1%
+in norma L2 relativa verso C nella finestra sintetica 20–28 µs.
+Si richiedono una variazione al dimezzamento di dt al massimo
+dello 0,1% della norma della traccia a dt dimezzato, una somma
+delle sensibilità già misurate di C al massimo dello 0,1% e un
+livello spaziale più fine allo stesso dt anch'esso entro l'1%.
+Le soglie sono inclusive. La somma delle sensibilità è un
+indicatore empirico. Il requisito vale per questo sintetico,
+a prescindere dalla parametrizzazione di una futura inversione.
+
+La campagna riusa soltanto A e C dall'archivio approvato del
+campionamento. Si verificano i digest degli ingressi, dei report,
+dei profili e delle tracce riusati e si ricostruiscono con le
+primitive DDS i materiali e gli operatori a 16 PPW per un
+confronto puntuale con l'archivio. Si usano la geometria fisica,
+il modello KV prescritto, la sorgente sperimentale con guadagno
+2,6, le facce libere, il ricevitore e l'asse esteso invariati.
+Il raggio degli operatori resta quattro celle, la cui
+estensione fisica diminuisce con il passo spaziale. Le
+normalizzazioni e la posizione fisica degli operatori restano
+quelle del caso S10938. L'interpolazione ordinale assegna
+diversi punti delle rampe alle diverse griglie.
+
+Per una prova a 64 PPW il passo storico di 0,444444 ns darebbe
+un indicatore conservativo del kernel pari a 2,519. Con
+0,148148 ns, ottenuto dividendo l'intervallo di acquisizione
+di 40 ns per 270, l'indicatore è 0,1844 a 32 PPW e 0,7361 a
+64 PPW. È calcolato dai coefficienti effettivi divisi per la
+densità minima dei nodi adiacenti alla faccia, con il termine
+viscoso lineare in dt. Il passo di validazione è assegnato al
+propagatore in modalità solo ricevitore dopo la preparazione
+operativa di materiali e operatori. Il pianificatore operativo
+resta invariato. Il gruppo storico 4, 8, 16 PPW conserva il
+proprio orologio ed è separato dal confronto 32, 64 PPW.
+La stima preliminare era circa 52 s per 32 PPW e 104 s per
+64 PPW, estrapolando gli aggiornamenti nodali dal gruppo
+archiviato a 16 PPW. La durata simulata è 40 µs.
+
+I comandi e il riuso degli archivi sono nella
+[procedura S10938](docs/validation/s10938_reproduction.rst).
+
+### Risultato della campagna
+
+| PPW | Passo spaziale [µm] | dt [ns] | Nodi | Nodi per rampa | Norma relativa a C | Differenza dalla più fine allo stesso dt | RMS FD/C | Scarto massimo ampiezza [dB] / fase [rad] |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4, archivio | 33,3236 | 0,444444 | 1.918 | 15 | 85,156% | 87,277% | 0,9185 | 2,995 / 3,082 |
+| 8, archivio | 16,6661 | 0,444444 | 3.834 | 30 | 20,598% | 20,918% | 0,9765 | 0,538 / 0,819 |
+| 16, archivio | 8,3331 | 0,444444 | 7.667 | 60 | 4,152% | 0% | 0,9939 | 0,293 / 0,0723 |
+| 32 | 4,1665 | 0,148148 | 15.333 | 120 | 1,888% | 1,188% | 0,9966 | 0,133 / 0,0261 |
+| 64 | 2,0833 | 0,148148 | 30.665 | 240 | 0,761% | 0% | 0,9980 | 0,0654 / 0,00979 |
+| 64, controllo temporale | 2,0833 | 0,074074 | 30.665 | 240 | 0,609% | — | 0,9978 | 0,0655 / 0,00867 |
+
+I livelli d'archivio hanno 90.001 passi. I due livelli nuovi
+a passo comune hanno 270.001 passi e il controllo temporale ne
+ha 540.001. Nella copia ricostruita hanno richiesto 38,3 s,
+67,4 s e 173,3 s, con picco cumulativo del processo di circa
+189, 192 e 198 MiB. Per il campo completo sarebbero serviti
+rispettivamente circa 33,1, 66,2 e 132,5 GB per la sola matrice
+di spostamento. I tempi dei forward precedenti alla nuova
+campagna erano aggregati su più propagazioni e restano
+nei report originali.
+
+**Nessuna griglia qualificata.** A 64 PPW lo scarto verso C
+scende sotto l'1% con entrambi i passi, ma la variazione fra
+i due passi è 0,2271% rispetto alla traccia a passo dimezzato.
+La somma empirica delle sensibilità di C è 0,0172%. Manca
+anche la conferma spaziale più fine. La campagna si arresta
+ai livelli programmati. Per una futura conferma, 128 PPW a
+0,037037 ns comporterebbe circa 66,2 miliardi di aggiornamenti
+nodali, con indicatore di stabilità 0,6964. Ricalcolare 64 PPW
+sullo stesso orologio ne comporterebbe altri 33,1 miliardi.
+La stima preliminare da 16 PPW era circa 1.250 s per i due
+forward. Estrapolando dai 60–67 s misurati a 64 PPW, la
+stima aggiornata è circa 720–810 s, prima di ripetere il
+controllo temporale. La griglia di propagazione resta
+distinta dalla parametrizzazione futura dell'inversione.
+
+Sono stati eseguiti i nuovi 32 e 64 PPW a passo comune e
+riprodotti entrambi dalla copia ricostruita, con archivi
+identici byte per byte e report coincidenti a parte tempi
+e memoria. Il controllo temporale è stato eseguito nella
+copia ricostruita. Passate 24 regressioni pertinenti,
+comprese 11 nuove. La figura è stata rigenerata dagli archivi.
+I 4, 8 e 16 PPW e C sono evidenze precedenti riusate previa
+verifica di identità. V0 resta scientificamente aperto.
+
+### Conservazione della campagna S10938
+
+Campagna documentata e sospesa con esito nessuna griglia qualificata.
+La sede delle copie verificate di campionamento, risultati e manifest
+storici è `../validation_output/S10938_reference_archive`.
+La [procedura S10938](docs/validation/s10938_reproduction.rst)
+descrive la risoluzione dei percorsi e l'eventuale mapping esplicito
+degli ingressi. I digest storici restano obbligatori. Il
+`blocks.json` in uso coincide con l'ingresso atteso. Verificati
+riapertura degli archivi dalla sede durevole e dispatch dei flag
+della campagna. Nessun nuovo raffinamento o propagazione.
+
+#### Chiusura software S10938
+
+La revisione ha rieseguito 37 test, tutti passati. Il log dei
+44 test della consegna dei due gruppi e le prove storiche
+sono evidenze consultate, con conteggi separati.
+
+Verificate le 46 copie dell'archivio e la lettura dopo
+ricollocazione, con i vecchi percorsi resi inaccessibili.
+Quando gli ingressi storici sono inaccessibili serve un
+mapping esplicito. Un ingresso rimappato con contenuto
+alterato viene rifiutato per digest errato.
+
+L'esito resta nessuna griglia qualificata. La campagna
+resta sospesa e V0 aperto.
+
 ## Integrazione preliminare del nucleo strumentale PZT
 
 **Base effettiva.** Ramo `validation/dds-numerical`, HEAD

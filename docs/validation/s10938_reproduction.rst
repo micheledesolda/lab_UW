@@ -161,3 +161,117 @@ i confronti con il riferimento continuo a rampe. Impostare
 ``--output-root`` su directory distinte. Queste campagne trattano
 geometrie di prova proprie e la catena S10938 parte direttamente
 dal proprio file di validazione.
+
+Selezione della griglia per le prove d'inversione
+----------------------------------------------------
+
+Questa campagna riusa l'archivio ``sampling`` e il suo manifest,
+prodotti dal percorso S10938. Usa la sola famiglia A, con
+campionamento ordinale, e il riferimento continuo C esteso
+da 0 a 40 µs. La finestra di confronto è 20–28 µs. Dalla
+radice del repository, con ``out`` impostato alla directory
+della catena S10938:
+
+.. code-block:: bash
+
+   export OPENBLAS_NUM_THREADS=1 NUMBA_THREADING_LAYER=workqueue MPLBACKEND=Agg
+   poetry run python -m lab_uw.validation.elastic \
+       --reference-grid "$out/sampling" \
+       --archive-manifest "$out/sampling-manifest.json" \
+       --grid-plan-only --output-root "$out/reference-grid"
+   poetry run python -m lab_uw.validation.elastic \
+       --reference-grid "$out/sampling" \
+       --archive-manifest "$out/sampling-manifest.json" \
+       --output-root "$out/reference-grid"
+   poetry run python -m lab_uw.validation.elastic \
+       --render-campaign "$out/reference-grid"
+
+La prima invocazione calcola costi e indicatore di stabilità
+senza propagare. La seconda usa il propagatore DDS in modalità
+solo ricevitore, senza grafica. Il riepilogo distingue il
+confronto verso C dalla differenza verso la griglia più fine
+con lo stesso orologio. I livelli riusati da 4, 8 e 16 PPW
+hanno il passo temporale precedente e costituiscono un gruppo
+separato. Il flag ``--grid-replay-32`` riproduce soltanto
+il nuovo livello a 32 PPW, in una destinazione distinta.
+Gli archivi dei livelli nuovi includono il profilo nodale,
+i pesi degli operatori, la STF campionata, l'asse, la finestra,
+le tracce, il residuo e gli spettri. ``summary.json`` registra
+la geometria fisica e la provenienza degli ingressi.
+
+La soglia di lavoro è l'1% in norma L2 relativa verso C.
+Si richiedono inoltre una variazione al dimezzamento del passo
+temporale al massimo dello 0,1%, una somma delle sensibilità
+di C al massimo dello 0,1% e una conferma più fine con lo
+stesso passo temporale entro l'1%. L'indicatore per C è
+empirico. La griglia di propagazione campiona l'equazione,
+mentre la parametrizzazione dell'inversione stabilisce
+quali proprietà si possano aggiornare e su quali scale.
+Le soglie riguardano la sola traccia di questo modello
+prescritto e lasciano aperte risoluzione, accuratezza dei
+parametri e identificabilità.
+
+A 32 e 64 PPW, il passo comune di 0,148148 ns è un
+sottomultiplo del passo di acquisizione di 40 ns. Nella
+simulazione estesa produce 270.001 passi. Le due griglie
+hanno rispettivamente 15.333 e 30.665 nodi. Le quattro
+rampe contengono ciascuna 120 e 240 nodi. Lo scarto in
+norma L2 relativa è rispettivamente 1,888% e 0,761%.
+La sola soglia spaziale rende 64 PPW una candidata.
+Le due risoluzioni differiscono dell'1,188% rispetto alla
+norma della traccia a 64 PPW. Quella differenza è distinta
+dall'errore verso C.
+
+Nessuna griglia risulta qualificata. A 64 PPW, dimezzando
+il passo a 0,074074 ns, lo scarto verso C è 0,609% ma le
+due tracce differiscono dello 0,227%, oltre lo 0,1%
+richiesto. La somma delle sensibilità misurate di C è
+0,0172%. I forward eseguiti nella copia ricostruita hanno
+richiesto circa 38, 67 e 173 s per 32 PPW, 64 PPW e
+64 PPW con passo dimezzato, con picco del processo di
+circa 190–198 MiB. La conferma a 128 PPW rimane da fare.
+Al passo di prova stimato di 0,037037 ns richiederebbe
+61.328 nodi e 1.080.001 passi. Il confronto a passo comune
+richiederebbe anche ricalcolare 64 PPW. Sulla base del
+tempo misurato a 64 PPW, i due forward richiederebbero
+circa 12–14 minuti complessivi, prima di un ulteriore
+controllo temporale. V0 resta aperto.
+
+Conservazione e risoluzione dei percorsi
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+La campagna storica è sospesa con esito ``selected: null``. Le copie
+verificate sono in ``../validation_output/S10938_reference_archive``.
+La sede è configurabile tramite i percorsi della CLI. Nella radice
+dell'archivio, ``sampling/`` contiene gli ingressi numerici riusati e
+``reference-grid/`` contiene la campagna conclusa, incluso il PNG.
+``sampling-manifest.json`` e ``reference-grid-manifest.json`` sono
+i manifest storici, copiati integralmente. ``evidence/`` conserva i
+log e le patch storiche. I percorsi storici all'interno dei manifest
+documentano l'origine dei file.
+
+Per consultare l'esito senza calcoli, leggere
+``reference-grid/summary.json`` e ``reference-grid/metrics.csv``.
+La figura già salvata è ``reference-grid/reference_grid.png``.
+Il renderer può lavorare su una copia di quella directory.
+
+Il runner di griglia trova gli artefatti relativi sotto il percorso
+passato a ``--reference-grid`` e li verifica con il digest della
+corrispondente voce storica. Gli ingressi originali del manifest
+sono verificati separatamente. Se sono stati trasferiti, passare
+``--grid-input-map percorso/al/mapping.json``. Il mapping è un oggetto
+JSON con chiavi di ``inputs`` del manifest e valori di percorso.
+Per esempio, con un mapping accanto a questo clone e il clone
+chiamato ``lab_UW``, la voce del metadato può essere
+``{"block_metadata": "lab_UW/lab_uw/examples/dds_s/blocks.json"}``.
+I percorsi relativi sono risolti dalla directory del mapping. Le
+voci omesse conservano il percorso storico. Tutti i digest restano
+obbligatori. Il mapping è un ingresso separato e i nuovi report
+registrano gli ingressi effettivamente verificati.
+
+I flag ``--grid-plan-only``, ``--grid-replay-32`` e ``--grid-input-map``
+sono ammessi con ``--reference-grid``. Se in futuro si usa la CLI,
+specificare ``--archive-manifest`` con il manifest di campionamento
+e una destinazione distinta dagli archivi conservati. La stima del
+piano e la verifica dei digest non propagano. La campagna a passo
+e griglia più fini rimane sospesa.
