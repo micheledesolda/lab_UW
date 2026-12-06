@@ -156,8 +156,117 @@ dell'1,98% sul modulo del picco del 100 ns, 168,87% sulla forma d'onda
 e 127,59° RMS di fase avvolta sul supporto del picco. Restano aperti
 fondo, fase, rapporti fra durate e previsione degli echi.
 
-Il prossimo collegamento è il benchmark omogeneo sul blocco noto.
-Il confronto richiede stessa forza o trazione con area dichiarata,
+Il benchmark omogeneo sul blocco noto richiede la stessa forza
+o trazione con area dichiarata,
 stessa osservabile e chiusura meccanica con le due impedenze. La
 wavelet storica contiene anche propagazione e ricezione. Il suo
 riuso come forzante richiederebbe una conversione fisica esplicita.
+
+C2.1 — Rigenerazione del blocco S da 50 mm
+------------------------------------------
+
+Ingressi numerici e provenienza
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+La configurazione del caso è
+``configs/reference_validation/pzt_block_s.json``. Il JSON risolve
+i percorsi rispetto alla propria directory. Il profilo
+``reference_Q80.json`` è quello integrato dalla consegna
+``S_identificazione_colla.zip``, con digest fissato nella configurazione.
+Il Green è quello della lastra elastica spessa 50 mm, illimitata
+lateralmente, con densità 7850 kg/m³ e velocità di taglio e longitudinale
+rispettivamente 3143 e 5900 m/s. Le due impronte opposte e coassiali sono
+quadrate, allineate e di lato 5 mm. Il loro modo di carico è tangenziale
+uniforme. La mobilità converte la forza tangenziale totale in N,
+con area 25 mm², in velocità media in m/s. Le parità pari e dispari
+sono in m/s/N e la matrice usa l'ordine Tx, Rx.
+
+I montaggi PIC255 con oro e colla e i due circuiti sono quelli distinti
+del profilo. Le tacche hanno lo stesso verso tangenziale nel riferimento
+di laboratorio e la tensione è elettrodo esterno meno elettrodo incollato.
+Il coefficiente shear :math:`e_{15}` conserva segno negativo.
+L'ingresso è il Thévenin a −70 V con plateau 10, 100, 250 o 500 ns e
+fronti completi di 5,2 e 4,8 ns. L'asse della ricostruzione parte
+dall'istante di avvio del comando, con padding numerico di 5 µs
+compensato in uscita. Il trasferimento include le reazioni di Tx e Rx.
+
+La quadratura standard usa incremento radiale 5 m⁻¹, limite
+60000 m⁻¹ e ordine azimutale 192. Il reticolo FFT usa 65536 campioni
+a 5 ns, periodo 327,68 µs, :math:`\sigma=60000\,\mathrm{s}^{-1}`
+e i 5243 bin fino al limite di 16 MHz. Il confronto delle tracce
+usa l'asse storico 15–18,7 µs a 10 ns. Questi parametri vengono
+dalla voce ``standard.numerical`` di
+``studies/inputs/provenance.json`` dell'archivio. I digest e
+i riferimenti ai file originari sono nel JSON del caso e in
+``tests/fixtures/instrumentation/README.md``.
+Il comando usa la quadratura SI già presente in
+``lab_uw.instrumentation.reference_si.slab_mobility``.
+
+Ingressi sperimentali per il passo successivo
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+L'archivio censisce in ``studies/inputs/`` quattro B-scan S
+``s_70V_10nm.bscan.tsv``, ``s_70V_100nm.bscan.tsv``,
+``s_70V_250nm.bscan.tsv`` e ``s_70V_500nm.bscan.tsv``,
+identificati con digest in ``MANIFEST.json``. Il replay storico
+documenta per il 100 ns il blocco ``on_bench_STF2``, 100 ripetizioni,
+campionamento a 100 MHz e asse a partire da 0,11 µs. L'HDF5 storico
+contiene un pacchetto ricevuto. I TSV, le medie, il picking e le
+finestre sperimentali restano ingressi di C2.2, separati dal clock
+richiesto per il confronto con le fixture numeriche.
+
+Per il confronto sperimentale resta da verificare la coerenza di canale,
+trigger e ripetibilità fra le quattro durate. Il profilo usa comando
+e fronti nominali. Mancano una misura del comando sotto carico,
+una calibrazione indipendente di ADC e fase dell'acquisizione e una
+caratterizzazione di impronte effettive, disallineamento, contatti e
+cammini laterali del blocco finito. I parametri RC e della colla sono
+efficaci e i valori PIC255 sono nominali. La velocità puntuale di un
+vibrometro richiede un operatore dedicato.
+
+Comandi e prodotti
+~~~~~~~~~~~~~~~~~~
+
+Dalla radice del checkout:
+
+.. code-block:: bash
+
+   OPENBLAS_NUM_THREADS=1 poetry run python -m lab_uw.validation.reference pzt-block \
+     --config configs/reference_validation/pzt_block_s.json \
+     --output /tmp/pzt-block-s
+
+   OPENBLAS_NUM_THREADS=1 poetry run python -m lab_uw.validation.reference pzt-block \
+     --config configs/reference_validation/pzt_block_s.json \
+     --output /tmp/pzt-block-s-quick --quick
+
+Il comando completo genera tutte le frequenze prima di aprire le
+fixture. Con ``--no-compare`` la rigenerazione e la ricostruzione
+funzionano in assenza delle fixture. Il comando esegue sempre la
+quadratura. La modalità rapida calcola 42 bin, prendendo ogni
+128º bin e l'ultimo bin incluso. Mantiene l'asse FFT e pone a zero i
+bin omessi. In questa modalità, la tensione è confrontata con una
+proiezione della mobilità congelata sugli stessi bin. Il confronto
+contro le forme d'onda archiviate complete avviene nella modalità
+senza ``--quick``.
+
+``response.npz`` contiene frequenze, bin calcolati, asse di Laplace,
+parità, matrice complessa di mobilità, trasferimento accoppiato, clock,
+padding e tracce grezze e filtrate. Il filtro analitico bilaterale
+0,1–6 MHz è applicato soltanto alle tracce di confronto. Il guadagno
+osservativo salvato nel profilo è riportato come metadato e le tensioni
+sono salvate senza applicarlo. ``report.json`` include profilo risolto,
+convenzioni, configurazione, digest, provenienza effettiva dei moduli e
+risultati per ciascuna verifica con relativa soglia. Il comando restituisce
+uno stato di errore se il confronto fallisce. Con ``--plot`` salva anche
+``pzt_block_s.png``. La modalità numerica non importa grafica.
+
+Il trasferimento di riferimento viene ricalcolato con lo stesso profilo
+sulle mobilità approvate. In modalità completa le quattro tracce sono
+invece confrontate direttamente con le forme d'onda archiviate.
+Le soglie L2 relative sono 2e-12 per mobilità e trasferimento, 3e-11
+per le tracce. Il controllo di passività verifica le parti reali delle
+due parità sui bin calcolati, con limite inferiore −1e-12 m/s/N.
+La reciprocità della matrice è verificata come identità del mapping
+di parità. Questi confronti verificano riproducibilità numerica.
+Accuratezza scientifica, sensibilità al raffinamento nel dominio
+sperimentale e trasferimento al DDS restano aperti.

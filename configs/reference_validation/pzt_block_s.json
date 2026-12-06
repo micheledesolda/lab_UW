@@ -1,0 +1,36 @@
+{
+  "profile": {
+    "path": "../../lab_uw/instrumentation/profiles/reference_Q80.json",
+    "sha256": "3c928e27a623cd33fcb1058001c85d80145080a86eae278e04cc6d45bfd0f4df"
+  },
+  "references": {
+    "mobility": {
+      "path": "../../tests/fixtures/instrumentation/steel_mobility.npz",
+      "sha256": "3ee6b4777960203996ffeb9cb7f5b31d2d53c06d10c0508e8a993eac0c1a27cc"
+    },
+    "waveforms": {
+      "path": "../../tests/fixtures/instrumentation/waveforms.npz",
+      "sha256": "c0bb7b01a6a39ef21dba4e7fe288462815fcfd55774f965ff9537f1737e48242"
+    }
+  },
+  "quadrature": {"dk_per_m": 5.0, "kmax_per_m": 60000.0, "angles": 192},
+  "fft": {"nfft": 65536, "dt_ns": 5.0, "laplace_sigma": 60000.0, "cutoff_Hz": 16000000.0},
+  "clock": {"first_index": 3000, "stop_index": 3741, "stride": 2, "padding_s": 0.000005},
+  "plateau_ns": [10, 100, 250, 500],
+  "quick_bin_stride": 128,
+  "tolerances": {
+    "mobility_relative_l2": 2e-12,
+    "transfer_relative_l2": 2e-12,
+    "voltage_relative_l2": 3e-11,
+    "clock_absolute_s": 1e-18,
+    "min_parity_real_m_s_per_N": -1e-12
+  },
+  "archive_provenance": {
+    "zip_sha256": "fee532ac7a828627fb336a395ae8f9e9155a677b8ab75702a0db0d75a2e2b447",
+    "numerical_parameters": "studies/inputs/provenance.json:standard.numerical",
+    "numerical_parameters_sha256": "2f5d1db3286e5387eb5b7b9688aeebaa34898eb9366864bbbb27d0f521564419",
+    "steel_parameters": "studies/inputs/parameters.json",
+    "steel_parameters_sha256": "604df6a3f37d56cb50b51d945a0e1c3f0f684a49803dfe69bdf79e44ef115dbf",
+    "original_waveforms_sha256": "d51ca82d5e13dd1ce01b055169d81fbeb619f98ca48fa5d8e7626ea396a20ace"
+  }
+}

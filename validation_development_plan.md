@@ -39,6 +39,77 @@ distinguendo i fallimenti preesistenti dalle regressioni.
   stimate, provenienza, modello d’origine e distinzione tra misfit
   valutato e risultato riusato.
 
+Il collegamento eseguibile è documentato nella
+[guida PZT](docs/validation/pzt_instrumentation.rst#c2-1-rigenerazione-del-blocco-s-da-50-mm).
+Il comando `python -m lab_uw.validation.reference pzt-block` legge il
+caso `configs/reference_validation/pzt_block_s.json` e scrive
+`response.npz` e `report.json`. La figura PNG è opzionale.
+
+##### Esito del collegamento numerico C2.1
+
+Base effettiva `ab0870d097ae2a0d8e24b1aa6f1a33d71c36b6ce` su
+`validation/dds-numerical`. Le sette modifiche tracciate e i sette
+file locali non tracciati del censimento iniziale sono preservati.
+Il piano riceve la presente integrazione documentale. Indice vuoto
+e tre stash preservati.
+
+Censimento C1 del caso nella guida. Il profilo, la geometria, il
+Green della lastra e la quadratura standard sono distinti dai TSV,
+dal trigger e dalle misure strumentali necessarie a C2.2. Riutilizzati
+`reference_si.slab_mobility`, `equations.mobility_matrix` e
+`instrumentation.response_from_cache`. Stessa geometria, segno,
+montaggi, impulso e asse di confronto della consegna. Il filtro è
+separato dalla risposta. Il guadagno osservativo resta un metadato.
+
+**Rieseguito.** Rigenerazione completa di 5.243 bin e confronto con
+le fixture. Scarti massimi L2 relativi di 9,30e-16 nelle mobilità
+(soglia 2e-12), 5,20e-16 nel trasferimento complesso (2e-12)
+e 5,78e-16 nelle quattro forme d'onda (3e-11). Parte reale minima
+delle parità 6,03e-5 m/s/N, sopra il limite di -1e-12, e reciprocità
+esatta della matrice. Il trasferimento di riferimento è ricalcolato
+dalle mobilità congelate. Le forme d'onda complete sono confrontate
+con gli array archiviati.
+
+La replica completa in copia isolata, senza fixture o cache e con
+`--no-compare`, ha riprodotto esattamente tutti gli array del run di
+confronto. La provenienza dei moduli è stata verificata e il processo
+numerico ha escluso grafica, lettori e driver. La modalità rapida
+a 42 bin ha confrontato la ricostruzione con la stessa proiezione
+delle mobilità congelate. Verificato il PNG opzionale. Passati
+35 test mirati, di cui due nuovi e 33 del nucleo già integrato.
+
+**Consultato.** Le verifiche archiviate delle formulazioni SI e
+adimensionali, della fattorizzazione e delle sensibilità rimangono
+evidenze delle rispettive impostazioni. La nuova verifica usa la
+quadratura standard e la passività campionata. Accuratezza al
+raffinamento nel dominio sperimentale, fase, ampiezze fra durate,
+echi predittivi e trasferimento DDS restano aperti. Il confronto
+sulla fixture verifica la riproducibilità numerica. V0 resta aperto.
+
+###### Chiusura software C2.1
+
+Il collegamento dal Green SI al nucleo PZT accoppiato e alla
+ricostruzione della tensione è riproducibile dal checkout.
+La revisione conclusiva ha rieseguito due regressioni, entrambe
+passate. Il log dei 35 test della consegna è stato consultato
+separatamente e include le due regressioni e i 33 test del nucleo.
+
+In una copia isolata, `--no-compare` ha rigenerato i 5.243 bin
+senza cache, fixture o accessi all'archivio. Tutti gli array
+coincidono esattamente con quelli del run con confronto. Gli errori
+ricalcolati per mobilità, trasferimento complesso e quattro tensioni
+coincidono con il report e rispettano le relative soglie. La
+modalità rapida usa 42 bin e confronta le tensioni con la proiezione
+sugli stessi bin, mentre il confronto con le forme d'onda congelate
+resta riservato al run completo.
+
+Un riferimento a norma zero produce `relative_l2=null`,
+`passed=false` e un `RuntimeWarning`. Il rilievo è non bloccante
+per i casi approvati, i cui riferimenti hanno norma positiva.
+
+La chiusura riguarda il collegamento software. Sensibilità numerica,
+calibrazione fisica, trasferimento al DDS e V0 restano aperti.
+
 ## Workflow scientifici da mantenere
 
 **Calibrazione C1.** Identifica la wavelet efficace dalle coppie P/S ad angolo zero sul riferimento omogeneo in acciaio, usando metadati geometrici. Il percorso immediato è TSV Euroscan/Mistras; conserva picking, asse/durata, unità e convenzione della sorgente.
