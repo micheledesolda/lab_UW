@@ -11,6 +11,7 @@ lab_uw documentation
    :caption: Contents:
 
    validation/s10938_method
+   validation/s_calibration_replay
    validation/pzt_instrumentation
 
 Indices and tables

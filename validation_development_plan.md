@@ -1892,3 +1892,96 @@ e 15 forme d'onda per ciascuna modalità, con e senza filtro.
 La chiusura riguarda l'integrazione software. Fase, ampiezze fra
 durate, echi predittivi e trasferimento al DDS restano aperti.
 V0 resta aperto. V1–V6 e il benchmark omogeneo restano da avviare.
+
+## Priorità preliminare — replay della calibrazione S
+
+Base `68b868f845c8c4b38c677e664bc41bdaf84f65ef` su
+`validation/dds-numerical`. Il delta preesistente della selezione
+della griglia è preservato nei suoi sei percorsi. La selezione
+della griglia e la scelta del forward per l'inversione sono
+sospese fino alla verifica della catena sorgente–propagazione–
+ricevitore. Nessuna nuova campagna di raffinamento.
+
+Il blocco noto da 5 cm e la misura `s_70V_100nm` forniscono
+il controllo preliminare. Il ritaglio HDF5 è stato riprodotto
+esattamente dopo il casting a float32 con filtro 0,1–12 MHz.
+Il filtro corrente fino a 6 MHz produce lo scarto osservato
+dell'11,276%. Il guadagno DDS 2,6 resta estraneo al replay.
+
+Una risposta analitica con tempo di volo storico e scala
+stimata soltanto sul diretto riproduce quel pacchetto entro
+il 2,86%, ma sovrastima fortemente le riflessioni successive.
+La loro ampiezza relativa osservata è circa 9,2% e 4,8% del
+diretto contro circa 100% nella barra libera ideale. Il
+risultato non separa perdite al bordo, risposta strumentale
+e limiti geometrici. La convenzione operativa, la
+trasferibilità al DDS e V0 restano aperti.
+
+La [guida al replay](docs/validation/s_calibration_replay.rst)
+documenta equazioni, unità, stime, prodotti e comandi.
+
+Verifica ripetuta separatamente dalla base con il delta
+preesistente applicato. Passati 16 test pertinenti. L'archivio
+numerico e tre figure sono identici byte per byte. I report
+coincidono salvo il percorso della copia HDF5 distribuita.
+Superata la build Sphinx circoscritta alle guide.
+
+### Modelli minimi della calibrazione S a 6 MHz
+
+La base resta `68b868f845c8c4b38c677e664bc41bdaf84f65ef`.
+Sono preservati i delta già presenti di selezione della griglia
+e replay storico. Si confrontano a 0,1–6 MHz la barra libera,
+l'apertura finita, il prodotto passivo di riflessione e la loro
+combinazione. La quadratura usa il termine di taglio del Green
+elastico di campo lontano, con aperture circolari ipotizzate.
+Il diretto fissa la risposta efficace comune dopo la compensazione
+della sua propagazione. La prima riflessione stima spaziatura
+e prodotto di bordo. Gli ordini 2 e 3 restano esclusi.
+
+L'apertura e il prodotto di bordo insieme danno i minori scarti
+sui due pacchetti esclusi fra i modelli provati, circa 69,5% e 87,0%
+in norma relativa complessa in banda. Nessuna rappresentazione
+qualifica il trasferimento al DDS. Le misure di apertura e contatto
+e il possibile contributo dei cammini laterali restano da chiarire.
+La [guida di calibrazione](docs/validation/s_calibration_replay.rst)
+documenta il contratto, la derivazione, i numeri e la riproduzione.
+V0 resta aperto. La selezione della griglia rimane sospesa.
+
+La sensitività al raddoppio del periodo FFT è 1,72e-8 sui
+pacchetti. Il controllo FD della barra nominale misura
+l'errore numerico separatamente. La calibrazione e il
+confronto dei modelli usano i trasferimenti analitici.
+Passate 13 regressioni, di cui quattro nuove, e la build
+Sphinx circoscritta.
+
+### Preparazione comune e priorità sul blocco noto
+
+Replay e modelli minimi condividono la lettura del TSV originale,
+il filtro delle ripetizioni intere e la selezione semiaperta.
+La media resta senza normalizzazione. Restano distinti il replay
+storico a 0,1–12 MHz e l'analisi a 0,1–6 MHz. Le tracce preparate,
+le ripetizioni a 6 MHz e i ritagli coincidono esattamente con gli
+archivi corrispondenti. Gli errori sugli echi esclusi restano
+risultati per le ipotesi storiche. La catena PZT corrente ha un
+contratto di eccitazione e osservazione distinto.
+
+La priorità immediata è riprodurre la misura complessa sul blocco
+omogeneo e ottenere una rappresentazione minima verificabile
+della sorgente e della risposta strumentale. La condensazione,
+il trasferimento al DDS e la qualifica V0 restano da ottenere.
+
+#### Chiusura software della calibrazione storica S
+
+La revisione ha rieseguito 7 test, tutti passati. Il log dei
+44 test della consegna dei due gruppi e la prova storica con
+ottimizzatore sintetico sono evidenze consultate separatamente.
+
+La preparazione comune filtra ciascuna acquisizione intera
+una volta. Assi, ripetizioni, medie e ritagli coincidono
+esattamente con gli array archiviati. Il replay storico a
+0,1–12 MHz resta distinto dall'analisi a 0,1–6 MHz.
+
+Per il modello storico combinato, gli errori complessi in
+banda sui pacchetti 2 e 3, esclusi dalla stima, restano
+69,5% e 87,0%. La calibrazione PZT e il trasferimento
+al DDS restano aperti.
