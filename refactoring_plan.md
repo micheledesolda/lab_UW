@@ -64,8 +64,8 @@ Percorsi relativi a `lab_uw/`. Le destinazioni multiple indicano separazione del
 | `fd1d.py` | 764 | `modeling/fd1d.py` | Nucleo coerente di propagazione, ricevitore, trasposte e gradiente. |
 | `simulation_setup.py` | 1193 | `modeling/grid.py, geometry.py e operators.py; visualization/models.py` | Trasferire le classi nei proprietari già parzialmente estratti. |
 | `forward_modeling.py` | 1132 | `modeling/*; inversion/*; visualization/inversion.py` | Assottigliare la facciata; algoritmi inversi già estratti. |
-| `source_amplitude.py` | 208 | `data_io/sources.py; modeling/operators.py; processing/signals.py; workflows/calibration.py; data_io/results.py e checkpoints.py` | Separare sorgente persistita, scala, applicazione e guardie. |
-| `source_gain_scan.py` | 337 | `workflows/calibration.py; inversion/candidates.py e global_search.py; execution/parallel.py; visualization/inversion.py; data_io/results.py` | Separare ricerca, worker, figure ed esportazione. |
+| `source_amplitude.py` | 208 | `data_io/sources.py; modeling/operators.py; processing/signals.py; workflows/source_gain_scan.py; data_io/results.py e checkpoints.py` | Separare sorgente persistita, scala, applicazione e guardie. |
+| `source_gain_scan.py` | 337 | `workflows/source_gain_scan.py; inversion/candidates.py e global_search.py; execution/parallel.py; visualization/inversion.py; data_io/results.py` | Separare ricerca, worker, figure ed esportazione. |
 | `teeth_bank.py` | 205 | `modeling/interfaces/scattering.py e bank.py` | Algebra modale/scattering indipendente dal provider. |
 | `teeth_bulk.py` | 24 | `modeling/interfaces/scattering.py` | Primitive condivise, senza ciclo con il provider. |
 | `teeth_continuous.py` | 149 | `modeling/interfaces/continuous.py; inversion/candidates.py` | Provider, candidati e percorso esplicito delle risorse. |
@@ -132,7 +132,7 @@ propagazione receiver-only. La differenza compare nei risultati e nei flag.
 | `visual_ispection_standard.py` | Ispezione autonoma con un blocco USER CONFIGURATION e chiamata all’API importabile. | workflows/inspection e visualization/data; conservare already_preprocessed e override P/S. |
 | `crea_mappa_simulazioni.py` | prepare_main riscrive process_uw_file e il main via AST ed esegue il risultato. | prepare_dataset condiviso e lettore risultati; conservare --config, hash e finestre dei checkpoint correnti. |
 | `mappe_profili_fwi.py` | Lettura diretta pickle/NPZ, profili e meccanica. | results, analysis/profiles e visualization/models; coordinate native, spessori e flag di valutazione. |
-| `identify_effective_source_wavelet.py` | Wavelet efficace, picking, riflessioni e prodotto HDF5/JSON. | workflows/calibration, sources e visualization; perimetro TSV ad angolo zero. |
+| `identify_effective_source_wavelet.py` | Configurazione e picking della wavelet efficace. | Preparazione e prodotti HDF5/JSON in `workflows/wavelet.py`, nel perimetro TSV ad angolo zero. |
 | `source_receiver_simulation_parameters_patched_v3.py` | Ricerca storica con scala firmata, pesi per pacchetto e perturbazioni della STF. | Ritirato. Il percorso PZT parte dal comando elettrico sul blocco noto. |
 | `compatta_pkl.py` | Esportazione per analisi con rimozione dello stato di ripartenza. | results; originale intatto, pubblicazione senza sovrascrittura e prodotto distinto dal checkpoint. |
 | `plot_and_pca.py` | Lettura propria ed elaborazione al livello di modulo. | results, analysis/profiles, visualization/models; scaling PCA e griglia spaziale espliciti. |
@@ -789,3 +789,40 @@ primitive di calibrazione e della lettura TSV, tutti passati.
 I 172 test della consegna sono evidenze consultate separatamente.
 Verificati il perimetro del ritiro, l'assenza di chiamanti attivi e
 la conservazione dei workflow mantenuti. Nessuna campagna rilanciata.
+
+## 34. Ingresso wavelet e denominazione del gain scan DDS
+
+Base `2d7f948d12b8cc552a7281fcfd4bec605b0c1f30` su
+`validation/dds-numerical`. Preservati il riordino locale del piano
+di validazione, la configurazione dell'ispezione, indice e stash.
+
+L'ingresso `identify_effective_source_wavelet.py` conserva la
+configurazione utente, TkAgg all'avvio e il picking interattivo.
+La preparazione, la selezione numerica e i prodotti passano a
+`lab_uw.workflows.wavelet`. Il replay storico importa da lì il
+raffinamento dei pick. Il filtro opera sull'intero B-scan prima
+della media e del ritaglio semiaperto. Writer e formato HDF5
+restano invariati. Rinominato `lab_uw/workflows/calibration.py`
+in `source_gain_scan.py` senza modifiche al contenuto. Migrati
+driver DDS, test e riferimenti. Nessun altro modulo originario
+eliminato. Restano 0 dei 35 moduli censiti nella radice di
+`lab_uw`.
+
+Verifiche con Poetry e Agg: 38 test mirati passati, compreso
+l'import senza avvio della grafica, effetti sull'ambiente o
+produzione di file. Sul TSV S da 100 ns, base e candidato
+coincidono esattamente per asse, traccia media e 288 campioni
+HDF5 riletti. JSON e quattro PNG coincidono byte per byte.
+Per questo replay di equivalenza sono stati fissati i pick e
+i coefficienti di decadimento già registrati. Il picking
+desktop resta fuori dalla prova. Sugli array salvati dai test
+gain scan, punteggi, minimi e vincitori a gamma 0 e 1
+coincidono esattamente, senza rilanciare una campagna. Nessun
+nuovo fit sperimentale, nessuna analisi post-inversione.
+
+**Chiusura software.** La revisione ha rieseguito 9 test, tutti
+passati, e ha consultato separatamente i 38 test della consegna.
+Confermata l'equivalenza di assi, campioni HDF5, report e figure
+per la wavelet, e di punteggi e minimi per il gain scan.
+Il collegamento al picking è verificato staticamente.
+L'interazione desktop non è stata provata.

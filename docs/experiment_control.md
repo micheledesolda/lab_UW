@@ -137,7 +137,8 @@ nel profilo. Il filtro calibrato conserva ordine e frequenze del riferimento,
 con la verifica dei metadati al caricamento. Troncamento STF, misfit
 globale e finestra locale restano indipendenti. Per la finestra locale
 `"stf"` usa la durata effettiva della STF, come prima.
-`diagnostics.source_gain_scan` abilita una diagnostica DDS separata che
+`diagnostics.source_gain_scan` abilita una diagnostica DDS separata in
+`lab_uw.workflows.source_gain_scan` che
 usa il backend FD con `source_amplitude: 1`. Con una STF HDF5
 ordinaria, il guadagno dello scan è espresso rispetto alla sua
 ampiezza nominale. Con una sorgente calibrata, è un moltiplicatore
@@ -149,7 +150,7 @@ risposta effettiva complessiva.
 
 | Ingresso | Dati richiesti | Prodotti e uso nel DDS | Scelte dell’utente |
 | --- | --- | --- | --- |
-| `identify_effective_source_wavelet.py` | Tracce B-scan del riferimento e metadati del blocco | Wavelet efficace in `stf.h5`, finestre e misure dei pacchetti in `*_reference_calibration.json`, figure. L’HDF5 può alimentare il percorso STF ordinario del DDS. | Esperimento, polarizzazione, filtro e impostazioni dei pacchetti nello script. Finestra iniziale del diretto con picking. |
+| `identify_effective_source_wavelet.py` | Tracce B-scan del riferimento e metadati del blocco | Wavelet efficace in `stf.h5`, finestre e misure dei pacchetti in `*_reference_calibration.json`, figure. La preparazione è in `lab_uw.workflows.wavelet`. L’HDF5 può alimentare il percorso STF ordinario del DDS. | Esperimento, polarizzazione, filtro e impostazioni dei pacchetti nello script. Finestra iniziale del diretto con picking. |
 | `poetry run python -m lab_uw.validation.reference` | Traccia in acciaio, wavelet, JSON dei pacchetti e geometria del riferimento | Fit della scala sul diretto e verifica sulle riflessioni. Con `--source-duration-us` esporta il prodotto `*.source.npz` per `calibrated_source_path` del DDS. | Ingressi, polarizzazione, filtro, geometria e durata della sorgente tramite CLI. |
 | `poetry run python -m lab_uw.validation.reference pzt-block` | Profilo PZT e configurazione del blocco S da 50 mm | Rigenerazione del Green, tensione accoppiata e confronto numerico con le fixture. Calibrazione fisica e trasferimento al DDS restano aperti. | Caso e modalità di confronto nella [guida PZT](validation/pzt_instrumentation.rst). |
 | `run_local_stf_inversion` e `run_local_source_receiver_inversion` in `inversion/instrument_response.py` | Modello inizializzato, traccia osservata e finestra per il confronto | Calibrazione iterativa della forma della STF oppure dei pesi spaziali. Aggiornano il modello in memoria. | Iterazioni, vincoli e diagnostica tramite argomenti dell’API. |

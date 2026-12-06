@@ -8,13 +8,13 @@ import sys
 import numpy as np
 import pytest
 
-import identify_effective_source_wavelet as wavelet
 from lab_uw.inversion.objective import (
     compute_log_spectral_amplitude_misfit, fit_spectral_amplitude_scale,
 )
 from lab_uw.validation.reference.objective import (
     fit_amplitude_scale, packet_indices,
 )
+from lab_uw.workflows import wavelet
 
 
 def test_packet_boundaries_are_half_open_and_wavelet_peaks_are_signed():
@@ -81,7 +81,7 @@ def test_decay_exports_same_values_used_in_fit(tmp_path):
 
 
 def test_import_leaves_start_method_backend_and_files_alone(tmp_path):
-    root = str(Path(wavelet.__file__).parent)
+    root = str(Path(__file__).resolve().parents[1])
     code = """
 import multiprocessing as mp
 import os
@@ -96,6 +96,9 @@ os.environ['MPLBACKEND'] = 'Agg'
 keys = ('MPLBACKEND', 'NUMBA_THREADING_LAYER')
 env = {key: os.environ.get(key) for key in keys}
 import identify_effective_source_wavelet
+import lab_uw.workflows.wavelet
+import lab_uw.workflows.source_gain_scan
+assert 'matplotlib.pyplot' not in sys.modules
 import matplotlib
 assert mp.get_start_method(allow_none=True) == before
 assert all(os.environ.get(key) == value for key, value in env.items())

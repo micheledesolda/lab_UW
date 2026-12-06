@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from identify_effective_source_wavelet import iterate_direct_arrival_times
+from lab_uw.workflows.wavelet import iterate_direct_arrival_times
 
 from lab_uw.data_io.data_io import UltrasonicDataHandler
 from lab_uw.validation.elastic.benchmark import _diagnostics

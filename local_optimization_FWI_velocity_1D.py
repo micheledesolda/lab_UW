@@ -1119,7 +1119,7 @@ def process_uw_file(
     if not export_only and params.get("source_gain_scan", {}).get(
         "enabled", False,
     ):
-        from lab_uw.workflows.calibration import run_source_gain_scan
+        from lab_uw.workflows.source_gain_scan import run_source_gain_scan
 
         run_source_gain_scan(
             paired=paired, observed_waveform_data=observed_waveform_data,

@@ -27,7 +27,7 @@ from lab_uw.validation.reference.forward import (
     run_reference_forward,
 )
 from lab_uw.validation.reference.objective import evaluate_reference_trace
-from lab_uw.workflows.calibration import run_source_gain_scan
+from lab_uw.workflows.source_gain_scan import run_source_gain_scan
 
 from test_reference_objective import calibration
 
