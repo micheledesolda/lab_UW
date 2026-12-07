@@ -1027,3 +1027,45 @@ soli record mancanti e l'idempotenza. Consultati separatamente i 70
 test della consegna e le equivalenze precedenti sui casi sintetici.
 Qualità superata nella copia pulita, baseline invariata. Il delta
 cumulativo aggiunge 265 righe applicative nette.
+
+## 39. Preparazione dell'inversione locale delle proprietà
+
+Base `75f172c7c0a4859cfef7b84ee528241b14201b85`. In
+`inversion.medium_properties` gli helper privati preparano coordinate
+e compatibilità forward–aggiunto, selezionano i nodi aggiornabili,
+costruiscono i limiti nodali e risolvono la scala iniziale sulla
+finestra locale. DDS e blocco condividono il calcolo del limite
+inferiore. La funzione principale mantiene contrazione della griglia,
+ordine delle fasi, osservazioni e maschere, configurazione
+dell'obiettivo, iterazione e persistenza. Le formule dell'obiettivo
+e il gradiente di `0.5*J_gamma` restano nei proprietari esistenti.
+
+`run_medium_properties_inversion` passa da 1.223 a 1.055 righe e da
+C901 93 a 73. Il modulo passa da 1.440 a 1.429 righe, saldo
+applicativo −11. Nessun nuovo modulo e baseline invariata.
+
+Quattro casi DDS sintetici fissati prima dell'estrazione coprono
+elastico e Kelvin–Voigt, densità fissa e attiva, coordinate fisiche
+e costitutive, scala ordinaria e sorgente calibrata. Obiettivi,
+gradienti, primo passo accettato, profili e stato di ripresa
+coincidono esattamente. Confrontati 588 array e 3.356 valori scalari;
+variano solo quattro percorsi temporanei del pickle sorgente.
+Superati 84 test pertinenti e il controllo qualità nella copia
+pulita. Le sei segnalazioni dell'ispezione locale restano separate.
+
+Sul blocco legacy i nodi e i limiti coincidono in quattro prove
+isolate. La riproduzione integrata di quel caso si ferma sia sulla
+base sia sul candidato al controllo preesistente della contrazione
+DDS, che richiede indici di gouge. Le prove sono circoscritte a
+fixture sintetiche.
+
+**Chiusura software.** Rieseguiti i quattro casi DDS su base e
+candidato, con equivalenza esatta di 588 array e 3.356 scalari.
+Le sole esclusioni sono i quattro percorsi temporanei del pickle
+sorgente. I limiti di ripresa sono copiati e la preparazione accetta
+array in sola lettura. Il codice di iterazione e persistenza coincide.
+Consultati separatamente il log degli 84 test e il confronto della
+consegna. Qualità superata nella copia pulita, baseline invariata.
+Rieseguite le prove isolate sui limiti del blocco legacy. Il caso
+integrato si arresta su entrambe le versioni alla stessa validazione
+preesistente degli indici di gouge.

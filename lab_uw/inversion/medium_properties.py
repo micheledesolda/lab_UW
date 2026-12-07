@@ -115,6 +115,163 @@ def select_cross_talk_candidate(
     }
 
 
+def _prepare_material_mode(self, n_iterations: int) -> tuple[bool, bool, bool]:
+    """Bind the optimizer coordinates and check the matching forward model."""
+    from lab_uw.inversion.parameters import parameterization
+
+    coordinate_policy = getattr(self, "optimization_policy", None)
+    if coordinate_policy is None and int(n_iterations) == 0:
+        coordinate_policy = {
+            "parameterization": getattr(
+                self, "local_material_parameterization", "velocity_damping"
+            )
+        }
+    self.local_material_parameterization = parameterization(coordinate_policy or {})
+
+    if self.synthetic_waveform is None:
+        raise RuntimeError(
+            "No forward-simulation results. Call `forward_simulation()` first."
+        )
+    self.require_local_model_adjoint_configuration()
+    from lab_uw.inversion.kinematics import ensure_reference
+
+    ensure_reference(self)
+    use_effective_adjoint = self.embedding_mode == "effective_surface"
+    if (
+        self.local_material_parameterization == "modulus_viscosity"
+        and not use_effective_adjoint
+    ):
+        raise ValueError(
+            "modulus_viscosity requires the matched effective_surface FD/adjoint."
+        )
+    invert_density = bool(
+        (getattr(self, "optimization_policy", None) or {}).get("invert_density", False)
+    )
+    self.local_density_inverted = invert_density
+    if invert_density and (not use_effective_adjoint or self.geometry_type != "dds"):
+        raise ValueError(
+            "Density inversion requires the matched effective_surface DDS "
+            "forward/adjoint."
+        )
+    if invert_density:
+        self.local_density_bounds_g_cm3 = self.optimization_policy[
+            "density_bounds_g_cm3"
+        ]
+    elastic = (coordinate_policy or {}).get("material_mode") == "elastic"
+    return use_effective_adjoint, invert_density, elastic
+
+
+def _material_update_indices(geometry_type: str, idx_dict) -> np.ndarray:
+    """Return the eligible velocity and damping nodes in geometry order."""
+    if geometry_type == "dds":
+        return np.concatenate(
+            [
+                idx_dict["groove_sb1"],
+                idx_dict["gouge_1"],
+                idx_dict["groove_cb1"],
+                idx_dict["groove_cb2"],
+                idx_dict["gouge_2"],
+                idx_dict["groove_sb2"],
+            ]
+        )
+    if geometry_type == "block":
+        return np.concatenate(
+            [
+                idx_dict["pzt_1"],
+                idx_dict["steel_block"][: len(idx_dict["pzt_1"])],
+                idx_dict["steel_block"][-len(idx_dict["pzt_1"]) :],
+                idx_dict["pzt_2"],
+            ]
+        )
+    raise ValueError(f"Unknown geometry_type: {geometry_type}")
+
+
+def _material_velocity_bounds(
+    self, initial_velocity_model, regions, idx_dict, num_x, material_policy
+) -> tuple[np.ndarray, np.ndarray]:
+    """Prepare nodewise velocity limits in cm/µs, including saved overrides."""
+    v_lower = np.full(num_x, -np.inf, dtype=float)
+    v_upper = np.full(num_x, np.inf, dtype=float)
+    is_dds = self.geometry_type == "dds"
+    if is_dds:
+        side1_params = self.assembly_dict["side1_params"]
+        side2_params = self.assembly_dict["side2_params"]
+        central_params = self.assembly_dict["central_params"]
+        v_side1 = side1_params["velocity" + self.wave_type]
+        v_side2 = side2_params["velocity" + self.wave_type]
+        v_central = central_params["velocity" + self.wave_type]
+
+    fraction = (
+        float(material_policy["velocity_lower_bound_fraction"])
+        if material_policy is not None
+        else 0.25
+    )
+    vmin_update = max(1e-12, fraction * np.min(initial_velocity_model[regions]))
+    fixed_lower = getattr(self, "independent_velocity_lower_bound_cm_us", None)
+    if fixed_lower is not None:
+        vmin_update = float(fixed_lower)
+        if not np.isfinite(vmin_update) or vmin_update <= 0:
+            raise ValueError(
+                "Independent velocity lower bound must be positive and finite."
+            )
+    vmax_update = None if is_dds else np.max(initial_velocity_model[regions])
+    v_lower[regions] = vmin_update
+
+    if is_dds:
+        # Cap gouges and grooves at the velocity of their adjacent host.
+        v_upper[idx_dict["gouge_1"]] = v_side1
+        v_upper[idx_dict["gouge_2"]] = v_side2
+        v_upper[idx_dict["groove_sb1"]] = v_side1
+        v_upper[idx_dict["groove_cb1"]] = v_central
+        v_upper[idx_dict["groove_cb2"]] = v_central
+        v_upper[idx_dict["groove_sb2"]] = v_side2
+    else:
+        v_upper[regions] = vmax_update
+
+    if material_policy is not None:
+        saved_bounds = getattr(self, "_restart_material_velocity_bounds", None)
+        if saved_bounds is not None:
+            v_lower, v_upper = (np.asarray(v).copy() for v in saved_bounds)
+            if v_lower.shape != (num_x,) or v_upper.shape != (num_x,):
+                raise ValueError("Saved material limits do not match the grid")
+    return v_lower, v_upper
+
+
+def _initial_trace_scale(
+    self,
+    amplitude_scale_mode: str,
+    fixed_trace_scale: float | None,
+    fit_local_scale,
+    observed_waveform,
+    initial_synthetic_waveform,
+    misfit_interval,
+) -> float:
+    """Resolve the scale for the first local comparison on its own window."""
+    if amplitude_scale_mode == "profiled":
+        return fit_local_scale(
+            observed_waveform=observed_waveform,
+            synthetic_waveform=initial_synthetic_waveform,
+            misfit_interval=misfit_interval,
+        )
+    if amplitude_scale_mode == "fixed":
+        if fixed_trace_scale is None:
+            fixed_trace_scale = getattr(
+                self,
+                "reference_trace_scale",
+                getattr(self, "trace_scale", None),
+            )
+        if fixed_trace_scale is None:
+            raise ValueError(
+                "fixed amplitude scaling requires fixed_trace_scale or "
+                "self.reference_trace_scale"
+            )
+        scale = float(fixed_trace_scale)
+        if not np.isfinite(scale) or scale <= 0.0:
+            raise ValueError("fixed_trace_scale must be positive and finite")
+        return scale
+    return 1.0
+
+
 def run_medium_properties_inversion(
     self,
     n_iterations: int,
@@ -146,11 +303,9 @@ def run_medium_properties_inversion(
     history, misfit, field and material profiles in the original order,
     including partial writes on error.
 
-    The context still supplies the adjoint configuration check and
-    plotter. The material optimizer, adaptive reuse and kinematic
-    helpers also use it. Named accessors resolve the adapter's bindings
-    where the original method read them, before evaluating call
-    arguments or resolving module members.
+    Prepare the material coordinates, eligible nodes, bounds and
+    initial scale at their respective stages. The iteration uses the
+    existing waveform objective and the matching adjoint.
     """
 
     # STEEL_REFERENCE_AMPLITUDE_V1
@@ -160,63 +315,19 @@ def run_medium_properties_inversion(
         fixed_trace_scale = 1.0
         normalize_waveform = False
 
-    # LOCAL_MATERIAL_COORDINATES_V1
-    from lab_uw.inversion.parameters import parameterization
-    coordinate_policy = getattr(self, "optimization_policy", None)
-    if coordinate_policy is None and int(n_iterations) == 0:
-        coordinate_policy = {"parameterization": getattr(
-            self, "local_material_parameterization", "velocity_damping")}
-    self.local_material_parameterization = parameterization(
-        coordinate_policy or {})
-
-    if self.synthetic_waveform is None:
-        raise RuntimeError(
-            "No forward-simulation results. Call `forward_simulation()` first."
-        )
-    self.require_local_model_adjoint_configuration()
-    # KINEMATIC_VELOCITY_LABEL_V1
-    from lab_uw.inversion.kinematics import (
-        ensure_reference,
-        filename_label,
-        update_model_kinematics,
+    use_effective_adjoint, invert_density, elastic = _prepare_material_mode(
+        self, n_iterations
     )
-    ensure_reference(self)
-    use_effective_adjoint = self.embedding_mode == "effective_surface"
-    if (
-        self.local_material_parameterization == "modulus_viscosity"
-        and not use_effective_adjoint
-    ):
-        raise ValueError(
-            "modulus_viscosity requires the matched effective_surface "
-            "FD/adjoint."
-        )
-    # LOCAL_DENSITY_INVERSION_V1
+    from lab_uw.inversion.kinematics import filename_label, update_model_kinematics
     from lab_uw.inversion.parameters import pure_gouge_indices
     from lab_uw.visualization.inversion import density_plot
-    invert_density = bool(
-        (getattr(self, "optimization_policy", None) or {}).get(
-            "invert_density", False
-        )
-    )
-    self.local_density_inverted = invert_density
-    if invert_density and (
-        not use_effective_adjoint or self.geometry_type != "dds"
-    ):
-        raise ValueError(
-            "Density inversion requires the matched effective_surface DDS "
-            "forward/adjoint."
-        )
-    if invert_density:
-        self.local_density_bounds_g_cm3 = self.optimization_policy[
-            "density_bounds_g_cm3"
-        ]
+
     fit_local_scale = fit_trace_scale
     if invert_density:
         from functools import partial
         from lab_uw.inversion.objective import fit_density_trace_scale
         fit_local_scale = partial(
             fit_density_trace_scale, taper_fraction=objective_taper_fraction)
-    elastic = (coordinate_policy or {}).get("material_mode") == "elastic"
     if elastic and (
         not invert_density or np.any(self.velocity_model_handler.damping_array)
     ):
@@ -301,16 +412,6 @@ def run_medium_properties_inversion(
         raise ValueError(
             "amplitude_scale_mode must be 'profiled', 'fixed', or 'none'"
         )
-    # if (
-    #     amplitude_scale_mode == "profiled"
-    #     and float(spectral_gamma) != 1.0
-    # ):
-    #     raise ValueError(
-    #         "profiled amplitude is compatible only "
-    #         "with spectral_gamma=1; "
-    #         "use a fixed experiment-wide trace scale for "
-    #         "spectral reweighting"
-    #     )
     update_strategy = str(update_strategy).strip().lower()
     if update_strategy not in {
         "joint", "alternating", "cross_talk", "material_search"
@@ -320,27 +421,7 @@ def run_medium_properties_inversion(
             "material_search"
         )
 
-    # ------------------------------------------------------------------
-    # 2) REGIONS TO UPDATE
-    # ------------------------------------------------------------------
-    if self.geometry_type == "dds":
-        regions_to_update = np.concatenate([
-            idx_dict["groove_sb1"],
-            idx_dict["gouge_1"],
-            idx_dict["groove_cb1"],
-            idx_dict["groove_cb2"],
-            idx_dict["gouge_2"],
-            idx_dict["groove_sb2"],
-        ])
-    elif self.geometry_type == "block":
-        regions_to_update = np.concatenate([
-            idx_dict["pzt_1"],
-            idx_dict["steel_block"][:len(idx_dict["pzt_1"])],
-            idx_dict["steel_block"][-len(idx_dict["pzt_1"]):],
-            idx_dict["pzt_2"]
-        ])
-    else:
-        raise ValueError(f"Unknown geometry_type: {self.geometry_type}")
+    regions_to_update = _material_update_indices(self.geometry_type, idx_dict)
 
     # ------------------------------------------------------------------
     # 3) INITIAL FORWARD + MISFIT
@@ -395,29 +476,15 @@ def run_medium_properties_inversion(
         initial_simulated_waveform
     )
 
-    if amplitude_scale_mode == "profiled":
-        best_trace_scale = fit_local_scale(
-            observed_waveform=observed_waveform,
-            synthetic_waveform=initial_synthetic_waveform,
-            misfit_interval=misfit_interval,
-        )
-    elif amplitude_scale_mode == "fixed":
-        if fixed_trace_scale is None:
-            fixed_trace_scale = getattr(
-                self,
-                "reference_trace_scale",
-                getattr(self, "trace_scale", None),
-            )
-        if fixed_trace_scale is None:
-            raise ValueError(
-                "fixed amplitude scaling requires fixed_trace_scale or "
-                "self.reference_trace_scale"
-            )
-        best_trace_scale = float(fixed_trace_scale)
-        if not np.isfinite(best_trace_scale) or best_trace_scale <= 0.0:
-            raise ValueError("fixed_trace_scale must be positive and finite")
-    else:
-        best_trace_scale = 1.0
+    best_trace_scale = _initial_trace_scale(
+        self,
+        amplitude_scale_mode,
+        fixed_trace_scale,
+        fit_local_scale,
+        observed_waveform,
+        initial_synthetic_waveform,
+        misfit_interval,
+    )
     # Compare last reference waveform and current waveform against the
     # EXACT SAME newly recomputed forward. Distinguishes data variation
     # from changes in geometry, source, scale, or objective window.
@@ -531,93 +598,15 @@ def run_medium_properties_inversion(
     activate_velocity = active_material or dc_max > 0
     activate_damping = not elastic and (active_material or da_max > 0)
 
-    # ----------------------------------------------------------
-    # NODEWISE VELOCITY BOUNDS
-    # Groove regions are capped by the adjacent host-block velocity
-    # ----------------------------------------------------------
-    v_lower = np.full(num_x, -np.inf, dtype=float)
-    v_upper = np.full(num_x, np.inf, dtype=float)
-
-    if self.geometry_type == "dds":
-        side1_params = self.assembly_dict["side1_params"]
-        side2_params = self.assembly_dict["side2_params"]
-        central_params = self.assembly_dict["central_params"]
-
-        v_side1 = side1_params["velocity" + self.wave_type]
-        v_side2 = side2_params["velocity" + self.wave_type]
-        v_central = central_params["velocity" + self.wave_type]
-
-        # Set the lower bound for the updated nodes.
-        vmin_update = (
-            max(
-                1e-12,
-                float(material_policy['velocity_lower_bound_fraction'])
-                * np.min(initial_velocity_model[regions_to_update]),
-            )
-            if active_material
-            else max(
-                1e-12,
-                0.25 * np.min(initial_velocity_model[regions_to_update]),
-            )
-        )
-        # ADAPTIVE_INDEPENDENT_FIXED_BOUNDS_V1
-        fixed_lower = getattr(
-            self, "independent_velocity_lower_bound_cm_us", None)
-        if fixed_lower is not None:
-            vmin_update = float(fixed_lower)
-            if not np.isfinite(vmin_update) or vmin_update <= 0:
-                raise ValueError(
-                    "Independent velocity lower bound must be "
-                    "positive and finite."
-                )
-
-        # lower bound on all updated regions
-        v_lower[regions_to_update] = vmin_update
-
-        # Cap each gouge at the velocity of its neighboring side block.
-        v_upper[idx_dict["gouge_1"]] = v_side1
-        v_upper[idx_dict["gouge_2"]] = v_side2
-
-        # grooves capped by the relative host block
-        v_upper[idx_dict["groove_sb1"]] = v_side1
-        v_upper[idx_dict["groove_cb1"]] = v_central
-        v_upper[idx_dict["groove_cb2"]] = v_central
-        v_upper[idx_dict["groove_sb2"]] = v_side2
-
-    elif self.geometry_type == "block":
-        vmin_update = (
-            max(
-                1e-12,
-                float(material_policy['velocity_lower_bound_fraction'])
-                * np.min(initial_velocity_model[regions_to_update]),
-            )
-            if active_material
-            else max(
-                1e-12,
-                0.25 * np.min(initial_velocity_model[regions_to_update]),
-            )
-        )
-        # ADAPTIVE_INDEPENDENT_FIXED_BOUNDS_V1
-        fixed_lower = getattr(
-            self, "independent_velocity_lower_bound_cm_us", None)
-        if fixed_lower is not None:
-            vmin_update = float(fixed_lower)
-            if not np.isfinite(vmin_update) or vmin_update <= 0:
-                raise ValueError(
-                    "Independent velocity lower bound must be "
-                    "positive and finite."
-                )
-        vmax_update = np.max(initial_velocity_model[regions_to_update])
-
-        v_lower[regions_to_update] = vmin_update
-        v_upper[regions_to_update] = vmax_update
-
+    v_lower, v_upper = _material_velocity_bounds(
+        self,
+        initial_velocity_model,
+        regions_to_update,
+        idx_dict,
+        num_x,
+        material_policy if active_material else None,
+    )
     if active_material:
-        saved_bounds = getattr(self, "_restart_material_velocity_bounds", None)
-        if saved_bounds is not None:
-            v_lower, v_upper = (np.asarray(v).copy() for v in saved_bounds)
-            if v_lower.shape != (num_x,) or v_upper.shape != (num_x,):
-                raise ValueError("Saved material limits do not match the grid")
         self.material_velocity_bounds_cm_us = (v_lower.copy(), v_upper.copy())
 
     def _scaled_candidate_objective(simulated_waveform):
