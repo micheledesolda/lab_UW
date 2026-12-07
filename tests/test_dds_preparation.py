@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import crea_mappa_simulazioni as exporter
+from lab_uw.analysis import waveforms as exporter
 import local_optimization_FWI_velocity_1D as driver
 from lab_uw.configuration.experiment import (
     DEFAULT_CONTROL_FILE, load_experiment, read_control_file,
@@ -177,7 +177,8 @@ def test_driver_and_exporter_consume_same_prepared_file(
     monkeypatch.setattr(UltrasonicModeler, "run_local_inversion", forbidden)
     assert exporter.main([
         "--config", str(control), "--results", str(results),
-        "--full-window", "--dense",
+        "--full-window", "--dense", "--reconstruct-observed",
+        "--output", str(tmp_path / "maps"),
     ]) == 0
     product, = rendered
     np.testing.assert_array_equal(product["observed"], traces.waveform_data)
@@ -209,9 +210,11 @@ def test_driver_and_exporter_consume_same_prepared_file(
 def test_exporter_rejects_a_historical_main(tmp_path, capsys):
     historical = tmp_path / "old_driver.py"
     historical.write_text("raise AssertionError('executed')\n")
+    (tmp_path / "x_P.pkl").touch()
     with pytest.raises(SystemExit) as error:
         exporter.main(["--results", str(tmp_path / "x_P.pkl"),
-                       "--main", str(historical)])
+                       "--main", str(historical), "--reconstruct-observed",
+                       "--output", str(tmp_path / "maps")])
     assert error.value.code == 2
     assert "principali storici" in capsys.readouterr().err
 
@@ -237,3 +240,31 @@ def test_diagnostic_plot_only_keeps_preparing_but_skips_workflow(
     assert len(reads) == len(filters) == 1
     assert not list((tmp_path / "dds-images").iterdir())
     assert not list((tmp_path / "dds-results").iterdir())
+
+
+def test_waveform_export_uses_saved_arrays_and_masks(tmp_path, monkeypatch):
+    path = tmp_path / "saved_S.pkl"
+    observed = np.asarray([[1., 2., 3., 4.], [2., 3., 4., 5.]])
+    synthetic = 0.8 * observed
+    time_us = np.arange(4.)
+    mask = [False, True, True, True]
+    with path.open("wb") as stream:
+        for i in range(2):
+            pickle.dump(dict(
+                rec_n=i, idx_wave=i, acquisition_time_s=10. + i,
+                forward_evaluated=True, shear_stress_MPa=5. - i,
+                observed_time=time_us, observed_waveform=observed[i],
+                synthetic_waveform=synthetic[i], trace_scale=0.8,
+                misfit_mask=mask,
+            ), stream)
+    calls = []
+    monkeypatch.setattr(exporter, "make_maps", lambda *_, **kw: calls.append(kw))
+    assert exporter.main(["--results", str(path), "--output", str(tmp_path / "maps")]) == 0
+    product, = calls
+    np.testing.assert_array_equal(product["observed"], observed)
+    np.testing.assert_array_equal(product["synthetic"], synthetic)
+    np.testing.assert_array_equal(product["acoustic_time"], time_us)
+    np.testing.assert_array_equal(product["anchor_time"], [10., 11.])
+    np.testing.assert_array_equal(product["misfit_mask"], [mask, mask])
+    np.testing.assert_array_equal(product["shear"], [5., 4.])
+    assert product["wave_label"] == "S"

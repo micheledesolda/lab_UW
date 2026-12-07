@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Esporta una copia per analisi dei risultati FWI, senza dati di ripresa.
 
-Uso: python3 compatta_pkl.py risultati.pkl [copia.analysis.pkl.gz]
-L'originale resta invariato. Il risultato NON permette di riprendere la FWI.
-Il formato resta un flusso di dizionari pickle; il suffisso .gz attiva gzip.
-Dipendenza: numpy. Usare su file di risultati fidati, a scrittura terminata.
+Run with python -m lab_uw.analysis export RESULTS [DESTINATION].
+Use trusted results after writing has finished.
 """
 import argparse
 import gzip
@@ -15,6 +13,8 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
+
+from ._results import native_values, profile_status, stream_rows
 
 ARRAY_KEYS = {
     'x_axis_cm', 'velocity_profile', 'damping_profile', 'density_profile',
@@ -127,8 +127,13 @@ def compact_record(row):
             }
     kind = ('global_reference' if 'global_best_misfit' in row else
             'profile' if 'gouge_1_velocity' in row else 'other')
+    has_profiles = kind != 'global_reference' and any(
+        velocity is not None and damping is not None
+        for _, velocity, damping in (native_values(out, g) for g in (1, 2))
+    )
     out['_analysis_export'] = {
         'schema': 1, 'record_kind': kind, 'resumable': False,
+        'profile_status': profile_status(row, has_profiles),
         'units': 'originali: nessuna conversione; densita nelle unita del modello',
     }
     return out
@@ -147,18 +152,12 @@ def export(source, destination=None):
     fd, temporary = tempfile.mkstemp(prefix='.' + destination.name + '.', dir=destination.parent)
     counts = Counter()
     try:
-        opener = gzip.open if source.suffix == '.gz' else open
-        with os.fdopen(fd, 'wb') as raw, opener(source, 'rb') as reader:
+        with os.fdopen(fd, 'wb') as raw:
             writer = (gzip.GzipFile(filename='', mode='wb', fileobj=raw,
                                    compresslevel=6, mtime=0)
                       if destination.suffix == '.gz' else raw)
             try:
-                while reader.peek(1):
-                    offset = reader.tell()
-                    try:
-                        row = pickle.load(reader)
-                    except (EOFError, pickle.UnpicklingError) as error:
-                        raise ValueError(f'Pickle incompleto o corrotto al byte {offset}; esportazione annullata.') from error
+                for row in stream_rows(source, grouped=False):
                     cleaned = compact_record(row)
                     pickle.dump(cleaned, writer, protocol=pickle.HIGHEST_PROTOCOL)
                     counts['records'] += 1
@@ -192,12 +191,12 @@ def export(source, destination=None):
     return destination
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', type=Path)
-    parser.add_argument('destination', type=Path, nargs='?')
-    args = parser.parse_args()
-    try:
-        export(args.source, args.destination)
-    except (OSError, ValueError, TypeError, IndexError, KeyError, ImportError) as error:
-        parser.exit(2, f'Esportazione interrotta: {error}\n')
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="python -m lab_uw.analysis export", description=__doc__,
+    )
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path, nargs="?")
+    args = parser.parse_args(argv)
+    export(args.source, args.destination)
+    return 0

@@ -130,13 +130,13 @@ propagazione receiver-only. La differenza compare nei risultati e nei flag.
 |---|---|---|
 | `local_optimization_FWI_velocity_1D.py` | Composizione DDS, callbacks via globals, worker e schema dei risultati. | workflows/dds, execution, inversion/global_search, results/checkpoints; conservare indici sync e rec_n. |
 | `visual_ispection_standard.py` | Ispezione autonoma con un blocco USER CONFIGURATION e chiamata all’API importabile. | workflows/inspection e visualization/data; conservare already_preprocessed e override P/S. |
-| `crea_mappa_simulazioni.py` | prepare_main riscrive process_uw_file e il main via AST ed esegue il risultato. | prepare_dataset condiviso e lettore risultati; conservare --config, hash e finestre dei checkpoint correnti. |
-| `mappe_profili_fwi.py` | Lettura diretta pickle/NPZ, profili e meccanica. | results, analysis/profiles e visualization/models; coordinate native, spessori e flag di valutazione. |
+| `crea_mappa_simulazioni.py` | Mappe delle tracce osservate e sintetiche. | `analysis waveforms`, array salvati e ricostruzione delle osservazioni esplicita. |
+| `mappe_profili_fwi.py` | Lettura diretta pickle/NPZ, profili e meccanica. | `analysis profiles`, coordinate native, spessori e flag di valutazione. |
 | `identify_effective_source_wavelet.py` | Configurazione e picking della wavelet efficace. | Preparazione e prodotti HDF5/JSON in `workflows/wavelet.py`, nel perimetro TSV ad angolo zero. |
 | `source_receiver_simulation_parameters_patched_v3.py` | Ricerca storica con scala firmata, pesi per pacchetto e perturbazioni della STF. | Ritirato. Il percorso PZT parte dal comando elettrico sul blocco noto. |
-| `compatta_pkl.py` | Esportazione per analisi con rimozione dello stato di ripartenza. | results; originale intatto, pubblicazione senza sovrascrittura e prodotto distinto dal checkpoint. |
-| `plot_and_pca.py` | Lettura propria ed elaborazione al livello di modulo. | results, analysis/profiles, visualization/models; scaling PCA e griglia spaziale espliciti. |
-| `phase_plot_and_stress-velocity-damping-proflies_ODE.py` | Lettura propria, funzionali, stima della rigidezza e ODE. | analysis/stress_drop e workflow dedicato; ipotesi e unità conservate. |
+| `compatta_pkl.py` | Esportazione per analisi con rimozione dello stato di ripartenza. | `analysis export`, originale intatto e pubblicazione senza sovrascrittura. |
+| `plot_and_pca.py` | Lettura propria ed elaborazione al livello di modulo. | `analysis pca`, standardizzazione e coordinate native. |
+| `phase_plot_and_stress-velocity-damping-proflies_ODE.py` | Lettura propria, funzionali, stima della rigidezza e ODE. | `analysis mechanics`, ipotesi di densità e unità conservate. |
 | `analyze_pkl.py` | Analisi storica con percorsi personali e vecchio dict per record. | Ritirato. Profili e mappe usano gli strumenti correnti per i risultati DDS. |
 
 Il driver DDS passa dati già selezionati, metadati e opzioni proprie all’API di ispezione. Lo script autonomo configura la stessa API dal proprio blocco visibile.
@@ -826,3 +826,44 @@ Confermata l'equivalenza di assi, campioni HDF5, report e figure
 per la wavelet, e di punteggi e minimi per il gain scan.
 Il collegamento al picking è verificato staticamente.
 L'interazione desktop non è stata provata.
+
+## 35. Analisi dei risultati DDS salvati
+
+Candidato su `validation/dds-numerical`, base
+`a61fa5e81e958cf3a24d49e3c8c0fbd8049fd592`. I cinque ingressi storici
+sono sostituiti dai sottocomandi `export`, `waveforms`, `profiles`,
+`pca` e `mechanics` di `python -m lab_uw.analysis`. Il lettore condiviso
+usa `data_io.adaptive_results`. La copia compatta resta un prodotto di
+analisi privo dello stato di ripresa. Le mappe usano gli array salvati.
+`--reconstruct-observed` richiede la preparazione delle osservazioni
+originali per le run senza tracce salvate o per le mappe dense.
+Conservati profili e differenze, classificazione di stima e riuso con
+indisponibilità esplicita, PCA standardizzata, selezione dei cicli,
+operatori integrali e diagnostica ODE. Le figure prodotte sono PNG.
+
+Con Poetry, 16 test mirati passati. Verificati ingresso e help dei cinque
+comandi e import isolato senza I/O applicativo, driver o grafica. Su 130
+record sintetici, equivalenza esatta di campioni, array e 21 PNG a parità
+di impostazioni. Confrontati anche 14 array PCA e la varianza spiegata,
+21 array della meccanica, oltre ai campi preesistenti della copia compatta.
+Il confronto ODE finale usa una rigidezza esplicita. Le misure di
+laboratorio e le inversioni complete sono fuori dalla verifica.
+Restano 0 dei 35 moduli originari censiti nella radice di `lab_uw`.
+
+**Correzione dopo la revisione.** Il pannello dello stress usa un solo
+valore per timestamp meccanico, l'ultimo salvato a parità di tempo,
+e conserva gli array originali nella cache. La PCA mantiene ogni
+acquisizione UW e usa il passo mediano della sequenza originale per
+selezionare i cicli. La meccanica verifica tempi strettamente crescenti
+prima delle derivate. Passati 10 test mirati, inclusi quattro casi
+nuovi. Sulla fixture sintetica di revisione con 130 record e un tempo
+ripetuto coincidono con la base 14 array PCA, la varianza spiegata,
+i marcatori dei cicli compresi negli array e i pixel dei tre PNG.
+Riutilizzate le evidenze precedenti per gli altri percorsi.
+
+**Chiusura software.** La revisione conclusiva ha rieseguito quattro
+regressioni sui timestamp, tutte passate. Ha consultato separatamente i
+dieci test della correzione, il confronto PCA con la base e le evidenze
+precedenti di equivalenza numerica e grafica dei percorsi invariati.
+Le fixture sintetiche documentano l'equivalenza software. Le misure di
+laboratorio e le inversioni complete restano fuori dalla verifica.

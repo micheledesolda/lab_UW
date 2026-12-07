@@ -287,31 +287,52 @@ La scala e la finestra ripristinate provengono dal checkpoint. Per un
 checkpoint storico privo della finestra, il runner la ricostruisce o usa
 l’intervallo esplicito previsto dal percorso di continuazione.
 
-Per esportare mappe dai risultati di una run configurata:
+Per analizzare risultati DDS salvati, usa l'ingresso comune:
 
 ```bash
-poetry run python crea_mappa_simulazioni.py --results /percorso/risultati.pkl \
-  --config ~/run/dds.json --wave P --uw-basename 005_reload_ss_1_P
+poetry run python -m lab_uw.analysis export risultati.pkl copia.analysis.pkl.gz
+poetry run python -m lab_uw.analysis waveforms --results risultati_P.pkl --output analisi/onde
+poetry run python -m lab_uw.analysis profiles --p risultati_P.pkl --gouge both --output analisi/profili
+poetry run python -m lab_uw.analysis pca risultati.pkl --all-times --output analisi/pca
+poetry run python -m lab_uw.analysis mechanics risultati.pkl --output analisi/meccanica
 ```
 
-L’esportatore usa la stessa preparazione per file del driver DDS.
-Polarizzazione e basename della richiesta di mappa prevalgono sul
-documento. L’esportatore usa le tracce sintetiche dei checkpoint senza
-avviare ricerche o inversioni.
+Usa pickle attendibili e a scrittura conclusa. L'export compatto conserva
+i dati di analisi e scarta lo stato necessario alla ripresa. Per le mappe
+d'onda usa il risultato completo. Sono disponibili cache numeriche e
+figure PNG. I profili preservano coordinate native, spessori e distinzione
+fra stima, riuso, indisponibilità e provenienza storica ignota. Per le
+mappe puoi anche fornire un file meccanico con `--mechanical`.
+La PCA mantiene il taglio storico a 11000 s salvo scelta esplicita di
+`--t-start-s` o `--all-times`. La meccanica usa il modulo
+normalizzato per densità `V²`, gli spessori salvati e lo spostamento
+salvato. In assenza dello spostamento, indica esplicitamente
+`--loading-rate-cm-s` per imporre una rampa. La scansione storica di
+rigidezza è limitata a questa diagnostica e si può sostituire con
+`--stiffness-mpa-per-cm`.
 
-Con `--config` si sceglie il control file originale della run. I percorsi
-al suo interno sono risolti rispetto alla directory del documento.
-Senza `--config` vale il control file canonico del repository, anche
-da un’altra directory corrente. `--main` può ancora indicare un
-`local_optimization_FWI_velocity_1D.py` per cercare il control file
-relativo alla sua directory. Il file Python serve da riferimento per il
-percorso e non viene eseguito. Un control file atteso ma assente produce
-un errore con il percorso mancante.
+`waveforms` usa per default asse, osservazioni, sintetiche già scalate e
+finestre dei checkpoint. Il ridisegno via `--input-npz` usa la cache.
+Per recuperare le finestre da un pickle quando mancano nel vecchio NPZ,
+indicalo con `--window-results`. Puoi anche scegliere `--window-us`
+oppure richiedere l'intero asse con `--full-window`.
 
-I principali storici con impostazioni incorporate e gli script
-alternativi con preprocessing proprio non sono più eseguiti. Per una
-run compatibile con la preparazione DDS corrente usa il suo control
-file con `--config`. Il ridisegno via `--input-npz` resta indipendente.
+Se mancano le osservazioni salvate o serve la mappa densa, chiedi
+esplicitamente la preparazione delle acquisizioni originali:
+
+```bash
+poetry run python -m lab_uw.analysis waveforms --results risultati.pkl \
+  --output analisi/onde --reconstruct-observed --config ~/run/dds.json \
+  --wave P --uw-basename 005_reload_ss_1_P --dense
+```
+
+La ricostruzione delle osservazioni riusa la preparazione del driver DDS.
+Polarizzazione e basename della mappa prevalgono sulla configurazione.
+Le sintetiche provengono sempre dai checkpoint. I percorsi di
+`--config` sono interpretati rispetto alla directory del documento.
+In assenza di `--config` vale il control file canonico del repository.
+`--main` può indicare il driver DDS come riferimento per il control file
+adiacente. Il driver indicato serve solo a risolvere il percorso.
 
 Nel driver il flag storico `diagnostic_plot_only=true` prepara il dato
 e crea le directory, poi salta l’intero workflow per file, comprese le

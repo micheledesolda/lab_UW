@@ -1,56 +1,25 @@
 #!/usr/bin/env python3
 """Confronta dati e simulazioni SALVATE e disegna il residuo simulazione-dato.
 
-Estrazione nel progetto originale:
-  python crea_mappa_simulazioni.py \
-      --results /percorso/005_reload_ss_1_P.pkl --output mappe_P
-
-Ridisegno senza progetto o pickle grande:
-  python crea_mappa_simulazioni.py --input-npz tracce_per_confronto.npz --output mappe
-
-Per iniziare le mappe da un tempo assoluto di acquisizione: --tmin 9299.095
-Il ritaglio riguarda solo gli assi delle figure; cache, CSV e scale colore restano completi.
-
-Nessun nuovo forward, inversione, fit di ampiezza o riallineamento delle onde.
+Run with python -m lab_uw.analysis waveforms.
+The default uses saved data and traces. Reading original acquisitions
+requires --reconstruct-observed. No synthetic is recomputed.
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import gzip
 import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
 import re
-import sys
 import warnings
 
 import numpy as np
 
 
-def pickle_rows(path):
-    import pickle
-    with path.open('rb') as probe:
-        compressed = probe.read(2) == b'\x1f\x8b'
-    with (gzip.open(path, 'rb') if compressed else path.open('rb')) as stream:
-        while stream.peek(1):
-            position = stream.tell()
-            try:
-                row = pickle.load(stream)
-            except Exception as exc:
-                raise ValueError(f'Pickle incompleto/non leggibile al byte {position}: {exc}') from exc
-            if isinstance(row, dict):
-                yield row
-            elif isinstance(row, (list, tuple)):
-                yield from (r for r in row if isinstance(r, dict))
-            else:
-                raise ValueError(f'Oggetto non riconosciuto al byte {position}: {type(row).__name__}.')
-
-
-def is_global(row):
-    return ((row.get('_analysis_export') or {}).get('record_kind') == 'global_reference'
-            or 'global_best_misfit' in row)
+from ._results import is_global, numeric, stream_rows
 
 
 def is_inverted(row):
@@ -208,7 +177,7 @@ def saved_synthetic(row):
 def read_traces(path):
     selected, metadata = {}, {}
     first_global, duplicates, fallback = None, 0, 0
-    for n, row in enumerate(pickle_rows(path), 1):
+    for n, row in enumerate(stream_rows(path), 1):
         if is_global(row):
             if first_global is None:
                 first_global = {k: row.get(k) for k in ('analysis_assembly', '_analysis_export', 'rec_n')}
@@ -218,14 +187,15 @@ def read_traces(path):
         rec, idx = int(row['rec_n']), int(row['idx_wave'])
         if rec in metadata:
             duplicates += 1
-        metadata[rec] = {'idx_wave': idx, 'time_saved_s': float(row['acquisition_time_s']), 'rec_n': rec}
+        metadata[rec] = {'idx_wave': idx, 'time_saved_s': float(row['acquisition_time_s']), 'rec_n': rec,
+                         'shear_stress_MPa': numeric(row.get('shear_stress_MPa'))}
         selected.pop(rec, None)  # nei restart prevale l'ultima occorrenza nel file
         if not is_inverted(row):
             continue
         trace = saved_synthetic(row)
         candidate = dict(metadata[rec], synthetic=trace,
                          misfit_window_specs=saved_window_specs(row),
-                         saved_misfit=float(row.get('misfit', np.nan)),
+                         saved_misfit=numeric(row.get('misfit')),
                          saved_relative_l2=float(row.get('relative_l2_misfit')
                                                  if row.get('relative_l2_misfit') is not None else np.nan))
         for name in ('observed_time', 'observed_waveform'):
@@ -302,21 +272,15 @@ def validate_arrays(acoustic_time, anchor_time, observed, synthetic, rec_n):
     return acoustic_time, anchor_time, observed, synthetic
 
 
-def save_figure(fig, output, stem, formats, dpi):
-    outputs = []
-    for extension in formats:
-        path = output / f'{stem}.{extension}'
-        buffer = BytesIO()
-        fig.savefig(buffer, format=extension, dpi=dpi, bbox_inches='tight', pad_inches=.14)
-        path.write_bytes(buffer.getvalue())
-        outputs.append(path.name)
-    return outputs
+def save_figure(fig, output, stem, dpi):
+    path = output / f'{stem}.png'
+    fig.savefig(path, dpi=dpi, bbox_inches='tight', pad_inches=.14)
+    return path.name
 
 
 def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
               dense_time=None, dense_observed=None, rec_n, mech_time=None, shear=None,
-              provenance=None, window_us=None, wave_label='', formats=('png', 'pdf', 'svg'),
-              dpi=300, display='hold', include_dense=False, dense_acoustic_time=None,
+              provenance=None, window_us=None, wave_label='', dpi=300, display='hold', include_dense=False, dense_acoustic_time=None,
               misfit_mask=None, full_window=False, include_common_residual=False,
               tmin=None):
     import matplotlib
@@ -351,8 +315,14 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
     shear = np.asarray([] if shear is None else shear, float)
     if mech_time.shape != shear.shape or (len(mech_time) and not np.isfinite([mech_time, shear]).all()):
         raise ValueError('Tempi e stress meccanici non corrispondono o non sono finiti.')
+    if np.any(np.diff(mech_time) < 0):
+        raise ValueError('I tempi meccanici devono essere non decrescenti.')
+    # Several UW records may share a mechanical sample. Keep the saved arrays
+    # in the cache and use the last stress at each time for plotting/interpolation.
+    stress_time, stress_values = mech_time, shear
     if len(mech_time) > 1:
-        edges(mech_time)
+        last_at_time = np.r_[mech_time[1:] != mech_time[:-1], True]
+        stress_time, stress_values = mech_time[last_at_time], shear[last_at_time]
     dense_time = np.asarray([] if dense_time is None else dense_time, float)
     display_end = max(float(anchor_time[-1]), float(dense_time[-1]) if len(dense_time) else float(anchor_time[-1]))
     if display not in ('hold', 'samples'):
@@ -403,12 +373,12 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
         return mesh
 
     def stress_panel(ax):
-        if len(mech_time):
+        if len(stress_time):
             if display == 'hold':
-                ax.plot(mech_time, shear, color='#304fa6', lw=1.)
+                ax.plot(stress_time, stress_values, color='#304fa6', lw=1.)
             else:
-                valid = (anchor_time >= mech_time[0]) & (anchor_time <= mech_time[-1])
-                ax.plot(np.flatnonzero(valid), np.interp(anchor_time[valid], mech_time, shear),
+                valid = (anchor_time >= stress_time[0]) & (anchor_time <= stress_time[-1])
+                ax.plot(np.flatnonzero(valid), np.interp(anchor_time[valid], stress_time, stress_values),
                         color='#304fa6', lw=1., marker='.', ms=2)
         ax.set(ylabel='Shear stress (MPa)', xlabel=xlabel)
         ax.grid(axis='x', color='#dfe5ed', lw=.6)
@@ -425,12 +395,11 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
                             Normalize(-max(common_limit, rmax), max(common_limit, rmax))))
     else:
         # Evita di lasciare una vecchia figura bianca accanto alle nuove uscite.
-        for ext in formats:
-            old = output / f'residuo_stessa_scala.{ext}'
-            if old.exists():
-                backup = output / 'figure_precedenti'
-                backup.mkdir(exist_ok=True)
-                old.replace(backup / old.name)
+        old = output / 'residuo_stessa_scala.png'
+        if old.exists():
+            backup = output / 'figure_precedenti'
+            backup.mkdir(exist_ok=True)
+            old.replace(backup / old.name)
     for stem, values, title, own in single_maps:
         fig, ax = plt.subplots(figsize=(14, 5.5), layout='constrained')
         mesh = panel(ax, values, title, own)
@@ -438,7 +407,7 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
         fig.colorbar(mesh, ax=ax, label='Amplitude (preprocessed data units)')
         fig.suptitle(f'{wave_label + " waves — " if wave_label else ""}{len(anchor_time)} matched records', fontsize=15)
         fig.supxlabel(description, fontsize=10)
-        outputs += save_figure(fig, output, stem, formats, dpi)
+        outputs.append(save_figure(fig, output, stem, dpi))
         plt.close(fig)
 
     fig = plt.figure(figsize=(14.5, 12.2), layout='constrained')
@@ -454,7 +423,7 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
     fig.suptitle(f'{wave_label + " waves: " if wave_label else ""}data, simulations and residual\n'
                  'Same samples; data/simulation share a scale, residual has its own scale', fontsize=16)
     fig.supxlabel(description, fontsize=10)
-    outputs += save_figure(fig, output, 'confronto_stesse_onde', formats, dpi)
+    outputs.append(save_figure(fig, output, 'confronto_stesse_onde', dpi))
     plt.close(fig)
 
     dense_cache = {}
@@ -484,7 +453,7 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
             ax.set_xlim(dense_start, dense_time[-1])
         ax.ticklabel_format(axis='x', style='plain', useOffset=False)
         fig.colorbar(mesh, ax=ax, label='Amplitude (preprocessed data units)')
-        outputs += save_figure(fig, output, 'mappa_dati_tutte_le_onde', formats, dpi)
+        outputs.append(save_figure(fig, output, 'mappa_dati_tutte_le_onde', dpi))
         plt.close(fig)
         dense_cache = {'dense_time_s': dense_time, 'dense_window_time_us': fast_dense[dense_mask],
                        'dense_observed_window': dense_values}
@@ -513,7 +482,7 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
                 temporal_interpolation_of_synthetics=False, display=display, display_description=description,
                 relative_squared_L2_window_median=float(np.nanmedian(J)) if np.isfinite(J).any() else None,
                 relative_squared_L2_window_max=float(np.nanmax(J)) if np.isfinite(J).any() else None,
-                outputs=outputs, formats=list(formats))
+                outputs=outputs, formats=['png'])
     buffer = BytesIO()
     saved_masks = {} if misfit_mask is None else {'misfit_mask': np.asarray(misfit_mask, bool)}
     np.savez_compressed(buffer, time_us=acoustic_time, acquisition_time_s=anchor_time, rec_n=rec_n,
@@ -610,13 +579,12 @@ def export_prepared(
     if checked_observed < len(selected) or checked_time < len(selected):
         print('Nota: non tutti i checkpoint contengono dato e asse acustico. '
               'Usare il principale con il preprocessing originale; i controlli disponibili sono registrati.', flush=True)
-    output = args.output or args.results.parent/(args.basename+'_mappe_simulazioni')
-    make_maps(output, acoustic_time=acoustic_time, anchor_time=anchor_time,
+    make_maps(args.output, acoustic_time=acoustic_time, anchor_time=anchor_time,
               observed=observed, synthetic=synthetic, dense_time=dense_time,
               dense_observed=np.asarray(data[all_idx], float) if args.dense else None,
               rec_n=np.asarray([r['rec_n'] for r in selected]),
               mech_time=mt[keep_mech], shear=shear[keep_mech], provenance=provenance,
-              window_us=args.window_us, wave_label=args.wave_label, formats=args.formats, dpi=args.dpi,
+              window_us=args.window_us, wave_label=args.wave_label, dpi=args.dpi,
               display=args.display, include_dense=args.dense, misfit_mask=misfit_masks,
               full_window=getattr(args, 'full_window', False),
               include_common_residual=getattr(args, 'include_common_residual', False),
@@ -639,12 +607,9 @@ def from_npz(path, args):
     info['redrawn_from_npz'] = str(path.resolve())
     misfit_masks = arrays.get('misfit_mask')
     if misfit_masks is None and args.window_us is None and not args.full_window:
-        original = args.window_results or info.get('results_path')
-        if original and Path(original).expanduser().is_file():
-            main_path = info.get('main_path')
-            if main_path:
-                sys.path.insert(0, str(Path(main_path).parent))
-            print('Recupero le finestre del misfit dal pickle originale indicato nella provenienza...', flush=True)
+        original = args.window_results
+        if original is not None:
+            print('Recupero le finestre del misfit dal pickle indicato con --window-results.', flush=True)
             saved, _, _ = read_traces(Path(original).expanduser())
             by_record = {r['rec_n']: r for r in saved}
             missing = [int(rec) for rec in arrays['rec_n'] if int(rec) not in by_record]
@@ -660,21 +625,70 @@ def from_npz(path, args):
                     raise ValueError('NPZ e pickle originale hanno assi acustici diversi.')
             misfit_masks, recovery = recover_misfit_masks(ordered, arrays['time_us'])
             info['misfit_window_recovery'] = recovery
-    output = args.output or path.parent/'mappe_ridisegnate'
+    if args.dense and ('dense_observed_window' not in arrays or not (
+        'dense_time_s' in arrays or 'dense_time_rescaled_s' in arrays
+    )):
+        raise ValueError('Il NPZ non contiene le acquisizioni dense.')
+    output = args.output
     make_maps(output, acoustic_time=arrays['time_us'], anchor_time=arrays[time_key],
               observed=arrays['observed'], synthetic=arrays['synthetic'], rec_n=arrays['rec_n'],
               dense_time=arrays.get('dense_time_s', arrays.get('dense_time_rescaled_s')),
               dense_observed=arrays.get('dense_observed_window'),
               dense_acoustic_time=arrays.get('dense_window_time_us'),
               mech_time=arrays.get('mechanical_time_s'), shear=arrays.get('shear_stress_MPa'), provenance=info,
-              window_us=args.window_us, wave_label=args.wave_label or info.get('wave_label', ''), formats=args.formats, dpi=args.dpi,
+              window_us=args.window_us, wave_label=args.wave_label or info.get('wave_label', ''), dpi=args.dpi,
               display=args.display, include_dense=args.dense, misfit_mask=misfit_masks,
               full_window=args.full_window, include_common_residual=args.include_common_residual,
               tmin=getattr(args, 'tmin', None))
 
 
+def from_saved_results(args):
+    selected, metadata, _ = read_traces(args.results)
+    missing = [row['rec_n'] for row in selected
+               if not {'observed_time', 'observed_waveform'} <= row.keys()]
+    if missing:
+        raise ValueError(
+            f'Asse o dato osservato non salvato per i record {missing[:5]}. '
+            'Usa --reconstruct-observed con gli ingressi originali.'
+        )
+    acoustic_time = selected[0]['observed_time']
+    if any(not np.array_equal(acoustic_time, row['observed_time'])
+           for row in selected[1:]):
+        raise ValueError('Assi acustici salvati incompatibili.')
+    masks, recovery = recover_misfit_masks(selected, acoustic_time)
+    shear = np.asarray([row['shear_stress_MPa'] for row in metadata])
+    times = np.asarray([row['time_saved_s'] for row in metadata])
+    valid = np.isfinite(shear)
+    basename = args.uw_basename or args.results.name.split('.')[0]
+    match = re.search(r'_([PS])$', basename, re.I)
+    wave = args.wave or (match.group(1).upper() if match else '')
+    return make_maps(
+        args.output, acoustic_time=acoustic_time,
+        anchor_time=np.asarray([row['time_saved_s'] for row in selected]),
+        observed=np.stack([row['observed_waveform'] for row in selected]),
+        synthetic=np.stack([row['synthetic'] for row in selected]),
+        rec_n=np.asarray([row['rec_n'] for row in selected]),
+        mech_time=times[valid], shear=shear[valid],
+        provenance={
+            'results_path': str(args.results),
+            'results_bytes': args.results.stat().st_size,
+            'anchor_idx_wave': [row['idx_wave'] for row in selected],
+            'saved_anchor_time_s': [row['time_saved_s'] for row in selected],
+            'saved_misfit': [row['saved_misfit'] for row in selected],
+            'saved_relative_l2': [row['saved_relative_l2'] for row in selected],
+            'source_of_observations': 'saved checkpoint arrays',
+            'source_of_synthetics': 'saved evaluated traces; no new forward',
+            'clock': 'saved acquisition_time_s; no time transformation',
+            'misfit_window_recovery': recovery,
+        },
+        window_us=args.window_us, wave_label=wave, dpi=args.dpi,
+        display=args.display, misfit_mask=masks, full_window=args.full_window,
+        include_common_residual=args.include_common_residual, tmin=args.tmin,
+    )
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog='python -m lab_uw.analysis waveforms', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         '--main', type=Path,
         help='percorso del driver DDS per trovare il control file adiacente. '
@@ -687,7 +701,9 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--results', type=Path, help='.pkl completo con tracce sintetiche nei checkpoint')
     source.add_argument('--input-npz', type=Path, help='ridisegna un tracce_per_confronto.npz gia esportato')
-    parser.add_argument('--output', type=Path)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--reconstruct-observed', action='store_true',
+                        help='prepare the original observed acquisitions using DDS inputs')
     parser.add_argument('--wave', choices=['P', 'S'], help='polarizzazione; altrimenti ricavata dal nome del pickle')
     parser.add_argument('--uw-basename', help='nome UW senza estensione, se il pickle e stato rinominato')
     window_options = parser.add_mutually_exclusive_group()
@@ -707,7 +723,6 @@ def main(argv=None):
                         help='inizio grafico in secondi di acquisizione; non modifica cache, CSV o scale colore; '
                              'in samples mostra le colonne con tempo >= tmin')
     parser.add_argument('--dense', action='store_true', help='aggiunge una mappa separata di tutti i dati registrati')
-    parser.add_argument('--formats', nargs='+', choices=['png', 'pdf', 'svg'], default=['png', 'pdf', 'svg'])
     parser.add_argument('--dpi', type=int, default=300)
     args = parser.parse_args(argv)
     if args.dpi <= 0:
@@ -718,14 +733,25 @@ def main(argv=None):
     if args.output:
         args.output = args.output.expanduser().resolve()
     if args.input_npz:
-        if args.config is not None or args.main is not None:
-            parser.error('--config e --main richiedono --results')
+        if args.config is not None or args.main is not None or args.reconstruct_observed:
+            parser.error('--config, --main e --reconstruct-observed richiedono --results')
         if args.clock != 'saved':
             parser.error('--clock sync-affine richiede i dati originali, non un NPZ gia esportato')
         from_npz(args.input_npz.expanduser().resolve(), args)
         return 0
+    if args.window_results is not None:
+        parser.error('--window-results richiede --input-npz')
+    args.results = args.results.expanduser().resolve()
+    if not args.results.is_file():
+        parser.error('Pickle dei risultati non trovato.')
+    if not args.reconstruct_observed:
+        if args.config or args.main or args.dense or args.clock != 'saved':
+            parser.error('--config, --main, --dense e --clock sync-affine '
+                         'richiedono --reconstruct-observed con --results')
+        from_saved_results(args)
+        return 0
     driver_name = 'local_optimization_FWI_velocity_1D.py'
-    canonical = Path(__file__).resolve().with_name(driver_name)
+    canonical = Path(__file__).resolve().parents[2] / driver_name
     args.main = (args.main or canonical).expanduser().resolve()
     if args.main.name != driver_name or not args.main.is_file():
         parser.error(
@@ -733,9 +759,6 @@ def main(argv=None):
             'Per una configurazione diversa usa --config. '
             'I principali storici con impostazioni interne non sono eseguiti.'
         )
-    args.results = args.results.expanduser().resolve()
-    if not args.results.is_file():
-        parser.error('Pickle dei risultati non trovato.')
     args.basename = args.uw_basename or args.results.name.split('.')[0]
     match = re.search(r'_([PS])$', args.basename, re.I)
     wave = args.wave or (match.group(1).upper() if match else None)
@@ -771,11 +794,3 @@ def main(argv=None):
         selected, metadata, args,
     )
     return 0
-
-
-if __name__ == '__main__':
-    try:
-        raise SystemExit(main())
-    except (ValueError, RuntimeError, OSError) as error:
-        print(f'ERRORE: {error}', file=sys.stderr)
-        raise SystemExit(2)

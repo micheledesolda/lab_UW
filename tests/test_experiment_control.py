@@ -456,10 +456,10 @@ def test_p2_window_reaches_backend(document, tmp_path, monkeypatch,
 def test_map_control_file_precedence(
     document, tmp_path, monkeypatch, capsys, case,
 ):
+    from lab_uw.analysis.__main__ import main as analysis_main
     from lab_uw.configuration import experiment
 
     root = DEFAULT_CONTROL_FILE.parents[2]
-    exporter = root / "crea_mappa_simulazioni.py"
     canonical_main = root / "local_optimization_FWI_velocity_1D.py"
     driver = canonical_main
     control = DEFAULT_CONTROL_FILE
@@ -497,7 +497,8 @@ def test_map_control_file_precedence(
                 rec_n=index, idx_wave=index, acquisition_time_s=float(index),
                 forward_evaluated=True, synthetic_waveform=[0., 1.],
             ), stream)
-    args += ["--results", str(results)]
+    args += ["--results", str(results), "--reconstruct-observed",
+             "--output", str(tmp_path / "maps")]
     loaded = []
     resolved = []
 
@@ -516,10 +517,9 @@ def test_map_control_file_precedence(
     monkeypatch.setattr(experiment, "read_control_file", read)
     monkeypatch.setattr(experiment, "resolve_experiment", resolve)
     monkeypatch.setattr(sys, "path", sys.path.copy())
-    monkeypatch.setattr(sys, "argv", [str(exporter), *args])
     if case == "missing":
         with pytest.raises(SystemExit) as exited:
-            runpy.run_path(str(exporter), run_name="__main__")
+            analysis_main(["waveforms", *args])
         assert exited.value.code == 2
         assert not resolved
         error = capsys.readouterr().err
@@ -527,7 +527,7 @@ def test_map_control_file_precedence(
         assert str(control) in error
     else:
         with pytest.raises(ReachedResolver):
-            runpy.run_path(str(exporter), run_name="__main__")
+            analysis_main(["waveforms", *args])
         result, = resolved
         assert result["control_file"] == control
         assert result["experiment_name"] == experiment_name

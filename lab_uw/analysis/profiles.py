@@ -20,11 +20,11 @@ import warnings
 import zipfile
 
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.colors import Normalize, SymLogNorm
-from matplotlib.ticker import MaxNLocator, FuncFormatter
+
+from ._results import (
+    is_global, native_values, numeric, profile_status, stream_rows,
+    thickness_candidates,
+)
 
 
 # PARAMETRI GRAFICI ESPLICITI. Non entrano nelle inversioni o nelle sottrazioni.
@@ -56,13 +56,6 @@ DEFAULT_MAPS = ("absolute", "first", "consecutive", "evaluated")
 DIFFERENCE_MAPS = ("consecutive", "evaluated", "interpolated")
 
 
-def number(value, default=np.nan):
-    try:
-        return float(value) if value is not None else default
-    except (TypeError, ValueError):
-        return default
-
-
 def save_npz(path, **arrays):
     """Completa l'archivio in memoria prima di scriverlo, anche su dischi sincronizzati."""
     buffer = BytesIO()
@@ -70,43 +63,13 @@ def save_npz(path, **arrays):
     path.write_bytes(buffer.getvalue())
 
 
-def stream_rows(path):
-    """Legge uno alla volta i pickle concatenati, anche se compressi gzip."""
-    from lab_uw.data_io.adaptive_results import (
-        iter_pickle_objects, open_pickle_stream,
-    )
-    from pickle import UnpicklingError
-
-    with open_pickle_stream(path) as stream:
-        try:
-            for obj in iter_pickle_objects(stream):
-                if isinstance(obj, dict):
-                    yield obj
-                elif isinstance(obj, (list, tuple)):
-                    yield from (row for row in obj if isinstance(row, dict))
-        except ModuleNotFoundError as exc:
-            raise ValueError(
-                f"Il pickle richiede il modulo {exc.name!r}. Usa lo stesso "
-                "ambiente dell'inversione, oppure --project-root "
-                "/percorso/lab_UW. I file .analysis.pkl.gz e i cache NPZ "
-                "normalmente non lo richiedono."
-            ) from exc
-        except (EOFError, UnpicklingError) as exc:
-            raise ValueError(
-                f"Pickle incompleto o non leggibile: {path}. "
-                "Se la run e ancora attiva, usa una copia del file dopo "
-                "un salvataggio completo."
-            ) from exc
-
-
 def native_profile(row, gouge):
     prefix = f"gouge_{gouge}"
-    c = row.get(prefix + "_velocity")
-    nu = row.get(prefix + "_damping")
-    xi = row.get(prefix + "_eta")  # eta qui e la coordinata normalizzata!
+    xi, c, nu = native_values(row, gouge)
     if c is None or nu is None:
         indices = row.get("idx_dict", {}).get(prefix)
-        if indices is None:
+        if indices is None or any(row.get(key) is None for key in
+                                  ("velocity_profile", "damping_profile", "x_axis_cm")):
             return None
         c = np.asarray(row["velocity_profile"])[indices]
         nu = np.asarray(row["damping_profile"])[indices]
@@ -146,31 +109,42 @@ def read_results(path, gouges):
         d.setdefault("misfit", np.full(n, np.nan))
         d.setdefault("evaluation_known", np.full(n, "forward_evaluated" in d))
         d.setdefault("forward_evaluated", np.zeros(n, bool))
+        d.setdefault("profile_status", np.where(
+            d["evaluation_known"],
+            np.where(d["forward_evaluated"], "estimated", "reused"), "unknown",
+        ))
         # Non usare displacement_mm dei vecchi cache: conteneva ec_disp_mm.
         return {stored_gouge: d}
 
     rows = {g: {} for g in gouges}
     duplicates = {g: 0 for g in gouges}
+    unavailable = {g: {} for g in gouges}
     for count, row in enumerate(stream_rows(path), 1):
-        if "global_best_misfit" in row or "rec_n" not in row:
+        if is_global(row) or "rec_n" not in row:
             continue
         rec = int(row["rec_n"])
         for g in gouges:
             native = native_profile(row, g)
             if native is None:
+                if rec not in rows[g]:
+                    unavailable[g][rec] = numeric(row.get("acquisition_time_s"))
                 continue
+            unavailable[g].pop(rec, None)
             if rec in rows[g]:
                 duplicates[g] += 1
             rows[g][rec] = {
                 "record": rec,
-                "time_s": number(row.get("acquisition_time_s")),
-                "shear_stress_MPa": number(row.get("shear_stress_MPa")),
-                "ob_disp_mm": number(row.get("ob_disp_mm", row.get("ob_disp"))),
-                "thickness_mm": number(row.get(f"gouge_thickness_{g}_cm",
-                                             row.get(f"gouge_{g}_thickness_cm"))) * 10,
-                "misfit": number(row.get("misfit")),
+                "time_s": numeric(row.get("acquisition_time_s")),
+                "shear_stress_MPa": numeric(row.get("shear_stress_MPa")),
+                "ob_disp_mm": numeric(row.get("ob_disp_mm", row.get("ob_disp"))),
+                "thickness_mm": numeric(next(
+                    (row[key] for key in thickness_candidates(g) if key in row),
+                    None,
+                )) * 10,
+                "misfit": numeric(row.get("misfit")),
                 "evaluation_known": row.get("forward_evaluated") is not None,
                 "forward_evaluated": bool(row.get("forward_evaluated", False)),
+                "profile_status": profile_status(row),
                 "native": native,
             }
         if count % 5000 == 0:
@@ -197,6 +171,8 @@ def read_results(path, gouges):
                 regridded.append(r["record"])
         d.update(xi=xi.copy(), velocity_m_s=np.stack(c_rows), damping_m2_s=np.stack(nu_rows),
                  gouge_index=np.array(g), native_offsets=np.asarray(native_offsets),
+                 unavailable_record=np.asarray(list(unavailable[g]), dtype=int),
+                 unavailable_time_s=np.asarray(list(unavailable[g].values()), float),
                  native_xi_flat=np.concatenate(native_x),
                  native_velocity_m_s_flat=np.concatenate(native_c),
                  native_damping_m2_s_flat=np.concatenate(native_nu))
@@ -234,8 +210,18 @@ def select_interval(d, tmin, tmax):
         raise ValueError("Occorrono almeno due profili nell'intervallo richiesto.")
     out = dict(d)
     for key in ("record", "time_s", "shear_stress_MPa", "ob_disp_mm", "thickness_mm",
-                "misfit", "evaluation_known", "forward_evaluated", "velocity_m_s", "damping_m2_s"):
+                "misfit", "evaluation_known", "forward_evaluated", "profile_status",
+                "velocity_m_s", "damping_m2_s"):
         out[key] = np.asarray(d[key])[keep].copy()
+    if "unavailable_time_s" in d:
+        unavailable_time = d["unavailable_time_s"]
+        missing = np.ones(len(unavailable_time), bool)
+        if tmin is not None:
+            missing &= (unavailable_time >= tmin) | ~np.isfinite(unavailable_time)
+        if tmax is not None:
+            missing &= (unavailable_time <= tmax) | ~np.isfinite(unavailable_time)
+        out["unavailable_time_s"] = unavailable_time[missing]
+        out["unavailable_record"] = d["unavailable_record"][missing]
     if "native_offsets" in d:
         offsets = d["native_offsets"]
         ids = np.flatnonzero(keep)
@@ -432,6 +418,8 @@ def nice_up(x):
 
 
 def norm_for(values, wave, field, kind, settings, linear, difference_decades=4.0):
+    from matplotlib.colors import Normalize, SymLogNorm
+
     minimum, maximum = float(values.min()), float(values.max())
     if kind == "absolute":
         key = "velocity_absolute" if field == "velocity" else "damping_absolute_" + wave
@@ -513,6 +501,9 @@ def mechanical_panel(ax, d):
 
 
 def make_figure(d, wave, gouge, kind, delta, args, settings):
+    from matplotlib import pyplot as plt
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+
     signed = kind != "absolute"
     if kind in DIFFERENCE_MAPS:
         edges = delta["time_edges_s"]
@@ -611,22 +602,17 @@ def make_figure(d, wave, gouge, kind, delta, args, settings):
         footer += " Grey: outside anchor coverage. Linear evolution assumed; no extrapolation."
     fig.text(.095, .022 if signed else .032, footer, fontsize=10, color=TEXT)
     name = f"gouge{gouge}_{wave}_{MAP_NAMES[kind][0]}"
-    outputs = []
-    for ext in args.formats:
-        path = args.output / f"{name}.{ext}"
-        buffer = BytesIO()
-        fig.savefig(buffer, format=ext, dpi=args.dpi, bbox_inches="tight", pad_inches=.15)
-        path.write_bytes(buffer.getvalue())
-        outputs.append(path.name)
+    path = args.output / f"{name}.png"
+    fig.savefig(path, dpi=args.dpi, bbox_inches="tight", pad_inches=.15)
     plt.close(fig)
-    return {"outputs": outputs, "colour_scales": meta,
+    return {"outputs": [path.name], "colour_scales": meta,
             **({"interpolation": json.loads(str(delta["interpolation_method_json"]))}
                if kind == "interpolated" else {})}
 
 
 def parser():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Esempio: python mappe_profili_fwi.py --p P.analysis.pkl.gz --s S.analysis.pkl.gz "
+    p = argparse.ArgumentParser(prog="python -m lab_uw.analysis profiles", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Esempio: python -m lab_uw.analysis profiles --p P.analysis.pkl.gz --s S.analysis.pkl.gz "
                "--mechanical dati_meccanici.zip --output mappe_nuove")
     p.add_argument("--p", type=Path, help="risultati P: .pkl, .pkl.gz oppure cache NPZ")
     p.add_argument("--s", type=Path, help="risultati S: .pkl, .pkl.gz oppure cache NPZ")
@@ -636,8 +622,7 @@ def parser():
     p.add_argument("--displacement-column", default="ob_disp")
     p.add_argument("--displacement-to-mm", type=float, default=1.0,
                    help="fattore del solo displacement verso mm; default 1, come concordato per ob_disp")
-    p.add_argument("--output", type=Path, default=Path("mappe_FWI"))
-    p.add_argument("--formats", nargs="+", choices=["png", "pdf", "svg"], default=["png", "pdf", "svg"])
+    p.add_argument("--output", required=True, type=Path)
     p.add_argument("--maps", nargs="+", choices=list(MAP_NAMES), default=list(DEFAULT_MAPS))
     p.add_argument("--interpolate-time", action="store_true",
                    help="aggiunge una mappa separata: profili interpolati linearmente fra valutazioni effettive, "
@@ -688,10 +673,16 @@ def main(argv=None):
                          args.displacement_to_mm, args.mechanical_member)
     settings = common_colour_settings(models, settings)
     args.output.mkdir(parents=True, exist_ok=True)
-    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 12, "axes.labelsize": 13,
-                         "axes.titlesize": 14, "axes.titleweight": "bold", "axes.edgecolor": "#78869a",
-                         "axes.linewidth": .9, "pdf.fonttype": 42, "svg.fonttype": "none",
-                         "figure.facecolor": "white", "savefig.facecolor": "white"})
+    if not args.no_plots:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from matplotlib import pyplot as plt
+
+        plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 12, "axes.labelsize": 13,
+                             "axes.titlesize": 14, "axes.titleweight": "bold", "axes.edgecolor": "#78869a",
+                             "axes.linewidth": .9, "pdf.fonttype": 42, "svg.fonttype": "none",
+                             "figure.facecolor": "white", "savefig.facecolor": "white"})
     report = {"method": {"units": "m/s, m^2/s, mm, MPa, s",
                           "differences": "current minus previous at equal normalized z/h; no division by dt",
                           "consecutive": "all consecutive saved records, including repeated models and zero changes",
@@ -719,6 +710,11 @@ def main(argv=None):
                 "time_range_s": [float(d["time_s"][0]), float(d["time_s"][-1])],
                 "evaluation_flags_known": bool(np.all(d["evaluation_known"])),
                 "evaluated_records": int(np.sum(d["forward_evaluated"])),
+                "profile_status_counts": {
+                    status: int(np.count_nonzero(d["profile_status"] == status))
+                    for status in ("estimated", "reused", "unknown")
+                },
+                "unavailable_records": d.get("unavailable_record", np.array([], int)).tolist(),
                 "cache": cache.name, "cache_size_bytes": cache.stat().st_size,
                 "lvdt_available": bool(np.isfinite(d["ob_disp_mm"]).all()), "maps": {}}
         if "source_metadata_json" in d:
@@ -748,11 +744,3 @@ def main(argv=None):
     (args.output / "colori_usati.json").write_text(json.dumps(settings, indent=2)+"\n", encoding="utf-8")
     print(f"Fatto: {args.output.resolve()}", flush=True)
     return 0
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except (ValueError, OSError, KeyError) as exc:
-        print(f"ERRORE: {exc}", file=sys.stderr)
-        raise SystemExit(2)
