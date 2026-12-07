@@ -59,11 +59,10 @@ class _FDPreparation(NamedTuple):
 
 
 class UltrasonicModeler:
-    """
-    Class for simulating ultrasonic wave propagation under different 1D
-    geometries:
-     - "dds": double-direct-shear geometry (two gouge layers)
-     - "block": single-block geometry
+    """Simulate ultrasonic propagation in one-dimensional geometries.
+
+    The DDS geometry has two gouge layers. The single-block geometry
+    represents one specimen between the transducers.
     """
 
     def __init__(self, plotter: Optional["Plotter"] = None):

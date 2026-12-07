@@ -243,7 +243,7 @@ def run(config_path, output, *, quick=False, compare=True, plot=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog="python -m lab_uw.validation.reference pzt-block",
+        prog="validate-reference pzt-block",
         description=__doc__,
     )
     parser.add_argument("--config", type=Path, required=True)

@@ -7,15 +7,7 @@ Submodules
 lab\_uw.data\_io module
 -----------------------
 
-.. automodule:: lab_uw.data_io
-   :members:
-   :undoc-members:
-   :show-inheritance:
-
-lab\_uw.database\_queries module
---------------------------------
-
-.. automodule:: lab_uw.database_queries
+.. automodule:: lab_uw.data_io.data_io
    :members:
    :undoc-members:
    :show-inheritance:
@@ -52,19 +44,14 @@ Ultrasonic inspection
    :undoc-members:
    :show-inheritance:
 
-lab\_uw.signal\_processing module
----------------------------------
+Signal processing
+-----------------
 
-.. automodule:: lab_uw.signal_processing
+.. automodule:: lab_uw.processing.filters
    :members:
-   :undoc-members:
-   :show-inheritance:
 
-
-
----------------
-
-.. automodule:: lab_uw
+.. automodule:: lab_uw.processing.spectra
    :members:
-   :undoc-members:
-   :show-inheritance:
+
+.. automodule:: lab_uw.processing.windows
+   :members:

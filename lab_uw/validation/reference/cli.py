@@ -77,10 +77,10 @@ DEFAULT_OPTIONS = {
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=(
-            "Run the 1D homogeneous reference model. Amplitude is fitted on "
-            "the direct packet only; reflections remain validation data."
-        )
+        prog="validate-reference",
+        description="Run the 1D homogeneous reference model. Fit the scale on "
+        "the direct packet and use reflections for validation.",
+        epilog="Use pzt-block --help for the coupled PZT block workflow.",
     )
     parser.add_argument(
         "--config",

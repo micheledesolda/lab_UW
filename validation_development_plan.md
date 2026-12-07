@@ -116,6 +116,14 @@ calibrazione fisica, trasferimento al DDS e V0 restano aperti.
 
 **Calibrazione C2.** Riproduci numericamente il riferimento con wavelet e operatori dichiarati: condizioni al contorno, quantità osservata e scala coerenti. Il prodotto è una rappresentazione calibrata riutilizzabile nel DDS. La separabilità delle risposte dei due PZT resta da verificare.
 
+Un'eventuale correzione residua resta separata dalla calibrazione fisica.
+Va motivata da un residuo ripetibile, dichiarata con il proprio dominio
+e verificata su durate o pacchetti esclusi dalla stima prima dell'uso.
+
+L'esportazione deve rendere espliciti
+sorgente, risposta del ricevitore e carichi dei due montaggi, con unità e
+orientamenti utilizzabili nel collegamento DDS.
+
 **DDS.** Ispezione e immagini standard autonome; selezione meccanica sincronizzata con le onde; ricerca globale dei parametri medi; inversione locale dei profili; associazione a tempi/meccanica; analisi e verifica di leggi di stress drop. Campionamento, scheduling e restart sono servizi di questi workflow.
 
 | Passaggio | Contratto essenziale |

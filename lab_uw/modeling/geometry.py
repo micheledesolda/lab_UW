@@ -131,11 +131,10 @@ class VelocityModel1DBase(ABC):
 
 
 class VelocityModel1D_SingleBlock(VelocityModel1DBase):
-    """
-    Single-block 1D velocity model:
-      PLA -> PZT -> BLOCK -> PZT -> PLA
-    with the 'apply_smoothing(region_from, region_to, n_smooth)'
-    approach.
+    """Represent a single block between PZT transducers and PLA layers.
+
+    The layer order is PLA, PZT, block, PZT, PLA.
+    Apply smoothing with ``apply_smoothing(region_from, region_to, n_smooth)``.
     """
 
     def __init__(
@@ -441,12 +440,10 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
             self.density_array[-1] = self.density_array[-2]
 
     def compute_layer_positions(self):
-        """
-        Calculate thicknesses for the 13 sub-layers:
-          [pla_1, pzt_1, side_block_1, groove_sb1, gouge_1,
-           groove_cb1, central_block, groove_cb2, gouge_2,
-           groove_sb2, side_block_2, pzt_2, pla_2]
-        Then compute their cumulative starts in `self.layer_starts`.
+        """Calculate thicknesses and store starts in ``self.layer_starts``.
+
+        The order is pla_1, pzt_1, side_block_1, groove_sb1, gouge_1, groove_cb1,
+        central_block, groove_cb2, gouge_2, groove_sb2, side_block_2, pzt_2, pla_2.
         """
         (
             side_block_1_total,

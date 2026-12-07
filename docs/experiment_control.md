@@ -1,6 +1,6 @@
-# Control file per esperimenti DDS
+# DDS experiment control file
 
-Dalla radice del checkout, dopo `poetry install`:
+From the repository root, after `poetry install`:
 
 ```bash
 poetry run python local_optimization_FWI_velocity_1D.py --validate-config
@@ -9,15 +9,14 @@ poetry run python local_optimization_FWI_velocity_1D.py --config ~/run/dds.json 
 poetry run python local_optimization_FWI_velocity_1D.py --config ~/run/dds.json
 ```
 
-Il default è [configs/experiments/dds.json](../configs/experiments/dds.json),
-un esempio completo e modificabile. Copiare il file per un nuovo esperimento.
-Per esempio, sostituire i campi corrispondenti nella copia con:
+Copy `configs/experiments/dds.json` for a new experiment.
+For example, replace the corresponding fields in the complete copy with:
 
 ```json
 {
   "experiment": {
     "wave_type": "_p",
-    "base_directory": "../laboratorio",
+    "base_directory": "../laboratory",
     "uw_files": ["005_reload_ss_1_P", "011_reload_ss_1_P"]
   },
   "record_selection": {
@@ -27,544 +26,414 @@ Per esempio, sostituire i campi corrispondenti nella copia con:
     }
   },
   "output": {
-    "outfolder_name": "prova_p"
+    "outfolder_name": "p_example"
   }
 }
 ```
 
-Il frammento va applicato ai campi della copia completa. Aggiornare anche
-i percorsi espliciti dei dati UW, della meccanica, dei blocchi, della STF
-e dell’output, che nel file distribuito puntano all’esempio incluso.
-La validazione risolve percorsi e griglie e controlla il contratto senza leggere forme
-d’onda, metadati sperimentali, matrici P2 o checkpoint, avviare solver,
-aprire finestre o creare cartelle dei risultati. Compatibilità con il
-contenuto dei file, geometria effettiva, Nyquist e copertura della finestra
-sono verificati dai consumatori quando i dati sono disponibili.
-Il filtro DDS richiede `0 < frequency_min_mhz < frequency_cutoff_mhz`.
+Update the explicit paths for the UW data, mechanical data, blocks, STF
+(source time function), and output. The distributed file points to the
+bundled example. Configuration validation resolves paths and grids without
+reading waveforms, experimental metadata, P2 matrices or checkpoints,
+starting solvers, opening windows, or creating output directories.
+Consumers check file contents, actual geometry, Nyquist and window
+coverage when data are available. The filter requires
+`0 < frequency_min_mhz < frequency_cutoff_mhz`.
 
-## Formati 2 e 1
+## Formats 2 and 1
 
-Il control file distribuito usa il formato 2. I file personali in
-formato 1 restano leggibili con i nomi e il comportamento precedenti.
-Il lettore accetta JSON con commenti su righe separate che iniziano
-con `//`. Le chiavi sconosciute e duplicate sono errori. I valori vengono copiati e convertiti
-in ingressi runtime. Il documento originale resta separato dai dati,
-dagli handler e dallo stato di continuazione.
+The distributed control file uses format 2. Format 1 files retain their
+original field names and behavior. JSON accepts comments on separate lines
+starting with `//`. Duplicate and unknown keys are errors. Runtime inputs
+are resolved from a copy of the document. The document remains separate
+from data, handlers, and continuation state.
 
-### Impostazioni per scegliere i record e proseguire
+### Record selection and continuation
 
-Nel formato 2 queste opzioni si trovano tutte in `record_selection`.
+Format 2 groups the following options under `record_selection`.
 
-| Gruppo | Modalità |
-|---|---|
-| `mechanical.mode` | `choose` apre il selettore, `reuse` richiede un intervallo salvato, `fixed` usa `interval_s`, `all` salta la selezione meccanica. |
-| `inspection.mode` | `off`, `save` per salvare le figure e proseguire, `save_only` per fermarsi dopo l’ispezione. |
-| `preselection.mode` | `off`, `save_only` per salvare l’NPZ e fermarsi, `run` per proseguire in memoria, `from_npz` per partire dall’NPZ. |
-| `consecutive_comparison.mode` | `off`, `report` per calcolare il confronto e proseguire, `report_only` per fermarsi dopo il confronto. |
-
-Con `mechanical.mode: reuse`, se il file dell’intervallo salvato manca, la CLI
-segnala un errore esplicito. Per riusare l’intervallo e avviare
-l’inversione scegliere `mechanical.mode: reuse`,
-`preselection.mode: run` e `inspection.mode: off` oppure `save`.
-`preselection.save_figures` e `consecutive_comparison.save_figures`
-controllano separatamente le figure. `adaptive_runner` conserva le
-impostazioni scientifiche e di esecuzione del runner adattivo.
-
-### Regole comuni
-
-- Con densità attiva, ogni blocco deve dichiarare `density_g_cm3`
-  nel file `experiment.blocks_metadata`. Il forward legge le densità
-  dei blocchi da lì e usa la densità del candidato per il gouge.
-  Per P2, la densità dichiarata deve coincidere con quella delle
-  matrici. `use_bank_metal_properties` agisce solo sulle velocità.
-- `experiment.wave_type` sceglie `_p` o `_s`. I valori espliciti di quel
-  profilo prevalgono su `profiles.common`, campo per campo anche dentro
-  `source`. Le griglie vengono sostituite interamente. Un campo assente
-  eredita il corrispondente valore comune o, per un’opzione facoltativa
-  senza valore comune, lascia la scelta al consumatore. I campi necessari
-  devono esistere dopo la fusione. `null` è accettato solo per campi che lo
-  supportano e prevale sul valore comune.
-- `experiment.uw_files` assente usa `profiles.*.uw_basename`, `null`
-  seleziona tutti i file e una lista seleziona i basename richiesti.
-  Il basename storico è la parte del nome precedente al primo punto.
-  L’indice di sincronizzazione si calcola sull’elenco completo dei file
-  della cartella pertinente alla polarizzazione, ordinato come prima.
-  Un sottoinsieme conserva indici e ordine. I numeri nel nome non sono
-  indici. Se si cambia `uw_directory`, indicare la **cartella completa**
-  corrispondente ai picchi meccanici, non una copia dei soli file scelti.
-- Solo i campi dichiarati come griglie, ad esempio
-  `velocity_values_cm_us`, accettano una lista numerica non vuota o
-  `{"start": 0.16, "stop": 0.26, "count": 10}`. La seconda forma usa
-  `np.linspace(start, stop, count)` con estremi inclusi e dtype float
-  come nella base. Intervalli e altre liste restano liste.
-- Le unità sono riportate nei nomi ove possibile. Il forward usa cm,
-  µs, MHz, cm/µs, cm²/µs e g/cm³. Gli intervalli di acquisizione meccanica
-  sono in secondi, gli offset dei diagnostici geometrici in mm e il
-  limite adattivo con suffisso `_m_s` in m/s. Punti per lunghezza d’onda,
-  passi conteggiati, gamma, taper e fattori di scala sono adimensionali.
-- Le stringhe nei campi percorso sono relative alla directory del control
-  file, oppure assolute, con `~` espanso. Per `experiment.base_directory`
-  assente o `null`, vale la precedenza storica `LAB_UW_BASE` e poi la
-  directory padre del cwd. I nomi logici dei file e delle sottocartelle
-  automatiche restano nomi, non percorsi relativi al documento.
-
-### Mappatura agli ingressi esistenti
-
-| Sezione | Destinazione runtime |
+| Group | Modes |
 | --- | --- |
-| `experiment` | macchina, esperimento, polarizzazione, area dati, lista UW, basename meccanico, chiavi dei tre blocchi |
-| `profiles.*` e `source` | profilo effettivo, STF HDF5 o sorgente calibrata e `source_receiver_config.source_amplitude` |
-| `profiles.*` scientifico | `velocity_initial_list`, `damping_initial_list`, griglie di impedenza, `min_velocity2simulate`, `max_velocity2simulate`, `maxtime2simulate`, `frequency_min`, `frequency_cutoff`, `misfit_duration_us`, `local_misfit_duration_us` |
-| `preprocessing`, `forward`, `global_search`, `local_inversion`, `diagnostics`, `restart`, `parallelism` | chiavi preesistenti di `params`, inclusi i dizionari annidati |
-| `record_selection` (formato 2) | Impostazioni di selezione, ispezione, preselezione, confronto consecutivo e runner adattivo |
-| `mechanical_selection` (formato 1) | `params.mechanical_selection` con `experiment_key` derivato da macchina ed esperimento |
-| `output` | politica di salvataggio e percorsi `outdir_path_l2norm` e `outdir_path_image` |
+| `mechanical.mode` | `choose` opens the selector, `reuse` requires a saved interval, `fixed` uses `interval_s`, and `all` skips mechanical selection. |
+| `inspection.mode` | `off`, `save` to save figures and continue, or `save_only` to stop after inspection. |
+| `preselection.mode` | `off`, `save_only` to write the NPZ and stop, `run` to continue in memory, or `from_npz` to start from a saved plan. |
+| `consecutive_comparison.mode` | `off`, `report` to compute the comparison and continue, or `report_only` to stop after the comparison. |
 
-Le convenzioni automatiche partono da
-`experiments_<machine_name>/<experiment_name>`: sottocartella
-`uw_data/data_tsv_files_p` o `_s`, `mechanical_data` con basename
-`<experiment_name>_data_rp`, metadati in `<base>/metadata/blocks_metadata.json`,
-intervallo in `data_analysis/inversion_mechanical_interval.json` e output
-in `data_analysis/<outfolder_name>` e `<outfolder_name>_images_and_movie`.
-Con `stf_h5_path: null`, la STF ordinaria viene cercata nell’analisi
-dell’esperimento STF, in `source_time_functions_p/stf.h5` o
-`source_time_functions_s/stf.h5`. Path espliciti prevalgono sulle
-convenzioni.
+A missing saved interval is an error with `mechanical.mode: reuse`.
+To reuse an interval and run the inversion, select `reuse`,
+`preselection.mode: run`, and `inspection.mode: off` or `save`.
+`preselection.save_figures` and `consecutive_comparison.save_figures`
+control their respective figures. `adaptive_runner` holds the scientific
+and execution settings for the adaptive runner. In format 1,
+`mechanical_selection.time_interval_s: null` lets the user reuse or choose
+the interval during execution.
 
-`calibrated_source_path: null` mantiene la STF ordinaria. Un percorso
-esplicito seleziona il riferimento calibrato e richiede guadagno unitario
-nel profilo. Il filtro calibrato conserva ordine e frequenze del riferimento,
-con la verifica dei metadati al caricamento. Troncamento STF, misfit
-globale e finestra locale restano indipendenti. Per la finestra locale
-`"stf"` usa la durata effettiva della STF, come prima.
-`diagnostics.source_gain_scan` abilita una diagnostica DDS separata in
-`lab_uw.workflows.source_gain_scan` che
-usa il backend FD con `source_amplitude: 1`. Con una STF HDF5
-ordinaria, il guadagno dello scan è espresso rispetto alla sua
-ampiezza nominale. Con una sorgente calibrata, è un moltiplicatore
-rispetto al guadagno già incorporato dal riferimento in acciaio.
-Le risposte di sorgente e ricevitore sono identificabili qui come
-risposta effettiva complessiva.
+### Shared rules
 
-### Ingressi di calibrazione
+- For active density, every block in `experiment.blocks_metadata` needs
+  `density_g_cm3`. The forward model uses these densities for the blocks
+  and the candidate density for the gouge. For a P2 bank, the declared
+  densities must match the matrices. `use_bank_metal_properties` applies
+  to velocity only.
+- `experiment.wave_type` selects `_p` or `_s`. Its explicit fields override
+  `profiles.common`, including nested `source` fields. Grids are replaced
+  in full. An omitted setting inherits the common value when available,
+  otherwise an optional setting is left to its consumer. Required fields
+  must exist after merging. Supported explicit `null` values override
+  common values.
+- Omit `experiment.uw_files` to use `profiles.*.uw_basename`, use `null`
+  for all files, or provide a list of basenames. A basename is the part
+  before the first dot. Synchronization indices come from the full
+  ordered list for the polarization, independent of the selected subset.
+  Numbers in filenames are unrelated to those indices. Point
+  `uw_directory` at the full directory associated with the mechanical triggers.
+- Grid fields such as `velocity_values_cm_us` accept a nonempty numeric
+  list or `{"start": 0.16, "stop": 0.26, "count": 10}`. The latter produces
+  an inclusive floating-point `np.linspace`. Intervals and other lists
+  keep their own representation.
+- Forward units are cm, µs, MHz, cm/µs, cm²/µs, and g/cm³. Mechanical
+  acquisition intervals are in seconds, geometry diagnostic offsets are
+  in mm, and the adaptive limit ending in `_m_s` is in m/s.
+  Points per wavelength, step counts, gamma, taper, and scales are dimensionless.
+- Explicit paths are absolute or relative to the control file directory.
+  `~` is expanded. If `experiment.base_directory` is omitted or null, the
+  fallback is `LAB_UW_BASE`, then the parent of the working directory.
+  Logical filenames and automatically named subdirectories remain names.
 
-| Ingresso | Dati richiesti | Prodotti e uso nel DDS | Scelte dell’utente |
-| --- | --- | --- | --- |
-| `identify_effective_source_wavelet.py` | Tracce B-scan del riferimento e metadati del blocco | Wavelet efficace in `stf.h5`, finestre e misure dei pacchetti in `*_reference_calibration.json`, figure. La preparazione è in `lab_uw.workflows.wavelet`. L’HDF5 può alimentare il percorso STF ordinario del DDS. | Esperimento, polarizzazione, filtro e impostazioni dei pacchetti nello script. Finestra iniziale del diretto con picking. |
-| `poetry run python -m lab_uw.validation.reference` | Traccia in acciaio, wavelet, JSON dei pacchetti e geometria del riferimento | Fit della scala sul diretto e verifica sulle riflessioni. Con `--source-duration-us` esporta il prodotto `*.source.npz` per `calibrated_source_path` del DDS. | Ingressi, polarizzazione, filtro, geometria e durata della sorgente tramite CLI. |
-| `poetry run python -m lab_uw.validation.reference pzt-block` | Profilo PZT e configurazione del blocco S da 50 mm | Rigenerazione del Green, tensione accoppiata e confronto numerico con le fixture. Calibrazione fisica e trasferimento al DDS restano aperti. | Caso e modalità di confronto nella [guida PZT](validation/pzt_instrumentation.rst). |
-| `run_local_stf_inversion` e `run_local_source_receiver_inversion` in `inversion/instrument_response.py` | Modello inizializzato, traccia osservata e finestra per il confronto | Calibrazione iterativa della forma della STF oppure dei pesi spaziali. Aggiornano il modello in memoria. | Iterazioni, vincoli e diagnostica tramite argomenti dell’API. |
+### Runtime mapping and default paths
 
-Per scegliere un prodotto HDF5 come STF ordinaria, imposta `stf_h5_path`
-e lo `stf_name` del profilo. Il percorso `calibrated_source_path` usa
-il prodotto NPZ con guadagno incorporato e identità verificabile.
+| Section | Runtime consumer |
+| --- | --- |
+| `experiment` | Machine, experiment, polarization, data directory, UW file list, mechanical basename, and block keys |
+| `profiles.*` and `source` | Effective profile, HDF5 STF or calibrated source, and `source_receiver_config.source_amplitude` |
+| Scientific profile fields | `velocity_initial_list`, `damping_initial_list`, impedance grids, `min_velocity2simulate`, `max_velocity2simulate`, `maxtime2simulate`, `frequency_min`, `frequency_cutoff`, `misfit_duration_us`, and `local_misfit_duration_us` |
+| `preprocessing`, `forward`, `global_search`, `local_inversion`, `diagnostics`, `restart`, `parallelism` | Existing `params` keys, including nested groups |
+| `record_selection` (format 2) | Selection, inspection, preselection, consecutive comparisons, and adaptive execution |
+| `mechanical_selection` (format 1) | `params.mechanical_selection` with `experiment_key` derived from machine and experiment |
+| `output` | Saving policy, `outdir_path_l2norm`, and `outdir_path_image` |
 
-La scansione seleziona `record_numbers` (`null` usa il primo record valido),
-propaga una volta per tripla velocità–damping–densità e valuta ogni
-`gain_values` sulla risposta unitaria scalata. Il minimo è diagnostico e
-non viene applicato alle inversioni successive. `window_us` prevale se
-esplicita. Da R026, `null` usa la finestra globale con
-`misfit_duration_us`, indipendente dalla durata della STF.
-`velocity_points` e `damping_points` sottocampionano le rispettive griglie
-di impedenza. Le griglie esplicite `velocity_values_cm_us`,
-`damping_values_cm2_us` e `density_values_g_cm3` possono sostituirle.
-`points_per_wavelength` prevale sulla risoluzione della ricerca di
-impedenza. `export_only` salva gli ingressi senza propagare.
-`plot_maps: false` conserva NPZ e tabelle e disattiva i grafici.
-Con più record, la cartella `common_gain_*` contiene
-`ranked_minima.csv`, ordinato per misfit medio a guadagno comune. Per
-ogni onda riporta velocità, damping e densità del vincitore e i flag
-di bordo. La colonna `all_interior_rank` classifica i guadagni che
-danno un vincitore interno su ogni onda. Con le mappe attive,
-`common_gain_minima.png` mostra misfit e materiali vincitori.
-Nella stessa cartella, `best_fits.csv` e i PNG per record confrontano
-i vincitori indipendenti di L2, Hellinger quadratica e della loro somma.
-Per Hellinger, il grafico temporale uguaglia gli RMS nella finestra.
-L’esempio run-in si riproduce con `--config configs/experiments/dds_runin_gain_scan.json` oppure con
-`configs/experiments/dds_runin_gain_scan_spectral.json` per `gamma = 1`.
-Un rilancio riusa i forward salvati quando gli ingressi coincidono.
-Le destinazioni di input e risultato includono un prefisso dell’identità
-registrata nell’NPZ. Per il risultato contano gli argomenti effettivi dei
-trial, inclusi materiali e limiti di velocità usati per spazio e tempo.
-Una richiesta di mappe distingue il relativo insieme di prodotti.
-Un NPZ con identità uguale viene riusato. Identità assente o diversa
-blocca la pubblicazione su un percorso occupato.
+Defaults are rooted at `experiments_<machine_name>/<experiment_name>`:
+`uw_data/data_tsv_files_p` or `_s`, `mechanical_data` with basename
+`<experiment_name>_data_rp`, and `data_analysis/inversion_mechanical_interval.json`.
+Block metadata live under `<base>/metadata/blocks_metadata.json`.
+Output goes to `data_analysis/<outfolder_name>` and the corresponding
+`<outfolder_name>_images_and_movie` directory. When `stf_h5_path` is null,
+the ordinary STF comes from `source_time_functions_p/stf.h5` or
+`source_time_functions_s/stf.h5` under the STF experiment's analysis
+directory. Explicit paths override these conventions.
 
-Nel formato 1, `mechanical_selection.time_interval_s: null` consente
-di riusare la selezione salvata o di sceglierla durante l’esecuzione.
+### Source inputs and gain scan
 
-### Opzioni alternative
+| Entry point | Inputs and products |
+| --- | --- |
+| `identify_effective_source_wavelet.py` | Uses the reference B-scan, block metadata, and interactive direct-arrival picking. `lab_uw.workflows.wavelet` prepares the data. Outputs include `stf.h5`, `*_reference_calibration.json`, and figures. |
+| `validate-reference` | Uses a steel trace, wavelet, packet JSON and geometry. Fits the scale on the direct arrival and checks reflections. `--source-duration-us` exports a `*.source.npz` usable as DDS `calibrated_source_path`. |
+| `validate-reference pzt-block` | Regenerates the Green response for the 50 mm steel block, calculates coupled voltage, and compares with fixtures. The [PZT guide](validation/pzt_instrumentation.rst) describes the case, numerical checks, and scientific limits. |
+| `run_local_stf_inversion` and `run_local_source_receiver_inversion` in `lab_uw.inversion.instrument_response` | Use an initialized model, observation and comparison window. Their API controls iterations, constraints, and diagnostics for in-memory updates of the STF shape or spatial weights. |
 
-Lo schema mantiene i controlli per contrasto di velocità, ridistribuzione
-dello spessore, ricerca cinematica congiunta, diagnostica di densità,
-ricerca elastica, banco P2 e P2 continuo, scansione del guadagno e
-preselezione adattiva. L’esempio canonico mantiene gli stessi rami attivi
-della base. I gruppi e le chiavi ammessi sono dichiarati in
-[`_schema.py`](../lab_uw/configuration/_schema.py).
+The installed reference command and `python -m lab_uw.validation.reference`
+share the same argument dispatch. Select an ordinary wavelet with
+`stf_h5_path` and `stf_name`. A `calibrated_source_path` selects the NPZ
+with its verified identity and embedded gain and requires unit gain in
+the profile. Calibrated filter order and frequencies are checked on load.
+STF truncation, global misfit and local misfit windows remain independent.
+The local value `"stf"` uses the effective STF duration.
 
-- Per P2 globale disabilitare inversione locale e modalità adattiva,
-  selezionare un solo backend P2 e conservare gli operatori
-  `free/body_force/velocity`.
-  Il banco risolve le matrici da `teeth_bank.directory`, da
-  `LAB_UW_TEETH_BANK` oppure dal percorso storico accanto al checkout.
-  Il continuo accetta `teeth_continuous.model_directory` o
-  `LAB_UW_TEETH_CONTINUOUS`, e in assenza di entrambi usa i modelli
-  predefiniti del provider. Si possono fornire assi o materiali espliciti.
-  Per entrambi i backend, omettere `misfit_interval_us` o impostarlo a
-  `null` per usare la finestra automatica. Un intervallo esplicito
-  contiene due estremi crescenti in µs.
-- La locale materiale DDS richiede `effective_surface`, gli operatori
-  accoppiati e L-BFGS abilitato. Il forward globale e le calibrazioni
-  conservano i propri requisiti.
-- Con la modalità adattiva attiva, `output_subdirectory` accetta un
-  singolo nome di cartella relativo oppure `null`. Nella modalità
-  indipendente, omettere `local_inversion_workers` o impostarlo a
-  `null` usa il conteggio automatico esistente, che tiene conto delle
-  CPU riservate e del numero di job.
-- La scansione del guadagno richiede la sorgente calibrata e il forward
-  FD. La preselezione può esportare e terminare oppure proseguire verso
-  la modalità indipendente o la scansione del guadagno.
-- Nella preselezione adattiva `signal_window_us` prevale se esplicito.
-  Con `null` e `signal_window_source: "local"`, l’arrivo viene calcolato
-  sulla geometria del primo record che supera l’SNR. Si usano le
-  velocità dei gouge già disponibili. Per ciascuna chiave assente o
-  con valore `None`, la mediana della griglia omogenea della
-  polarizzazione attiva è una nuova scelta preliminare, usata soltanto
-  per il gate prima del fit. La durata segue
-  `local_misfit_duration_us`, incluso il valore esplicito `"stf"`.
-  Il runner indipendente usa le maschere di questo piano congelato.
-  La finestra della successiva inversione locale è risolta dal solutore.
-- Per una continuazione sulla stessa onda, usare
-  `restart.local_restart.enabled` e impostare
-  `local_inversion.reduce_factor` secondo la run che si intende
-  continuare. `pickle_path: null` usa il pickle del file corrente
-  nella directory risultati effettiva. `output_directory: null`
-  usa `local_continuations` accanto al pickle sorgente.
-  Se omesso, `additional_iterations` vale 200. Usare solo
-  checkpoint di fiducia. Il formato dei checkpoint resta invariato.
-- L’ispezione meccanica usa la stessa API del programma autonomo e
-  riceve il dato già preprocessato e i record sincronizzati.
-  `diagnostics.mechanical_selection_inspection.script_path` è ritirata,
-  anche se valeva `null`. `only: true` termina il workflow dopo
-  l’ispezione. `spectrum_max_mhz` limita i prodotti spettrali in MHz.
-  Se omesso usa la frequenza di taglio DDS, mentre `null` usa
-  Nyquist. I valori superiori a Nyquist vengono limitati a Nyquist.
-  Il control file canonico imposta 8 MHz per riprodurre la vista
-  precedente. Quest’opzione è indipendente dal filtro e dalla finestra.
-  Per i soli spettri dell’ispezione DDS, `spectral_remove_mean`,
-  `spectral_taper_fraction` e `spectral_zero_padding_factor` controllano
-  la rimozione della media, la frazione Tukey in [0, 1] e il fattore
-  intero positivo di zero padding. Se omessi valgono `true`, 0,10 e 4.
+`diagnostics.source_gain_scan` runs the separate DDS gain diagnostic in
+`lab_uw.workflows.source_gain_scan` with the FD backend and a unit source
+amplitude. Its gains are relative to the nominal HDF5 amplitude or to
+the embedded gain of the calibrated source. The effective source and
+receiver response is identified jointly in this diagnostic.
 
-Per ispezionare nuove acquisizioni, modifica il blocco
-`USER CONFIGURATION` in `visual_ispection_standard.py` e avvia
-`poetry run python visual_ispection_standard.py`. Il blocco contiene
-finestre per canale, filtro, limite spettrale, esempi, categorie e
-opzioni di memoria ed esportazione. Le finestre sono espresse in µs,
-le frequenze in MHz e i tempi di acquisizione sono convertiti in secondi.
+The scan selects `record_numbers` (null selects the first valid record),
+runs one propagation per velocity, damping, and density triple, then
+evaluates the scaled unit response for each `gain_values` entry. The best
+gain is diagnostic. An explicit `window_us` wins. A null value uses the
+global `misfit_duration_us`, independent of STF duration.
+`velocity_points` and `damping_points` subsample the impedance grids.
+Use the explicit `velocity_values_cm_us`, `damping_values_cm2_us` and
+`density_values_g_cm3` to override them. An explicit
+`points_per_wavelength` overrides the impedance search resolution.
+`export_only` saves inputs without propagation. `plot_maps: false`
+retains tables and NPZ arrays.
 
-## API e salvataggio
+With multiple records, `common_gain_*/ranked_minima.csv` ranks gains by
+mean misfit and records each waveform's winning materials and boundary
+flags. `all_interior_rank` ranks gains whose winners are interior for
+every waveform. `common_gain_minima.png` plots misfit and the winning
+materials. `best_fits.csv` and the per-record PNGs compare independent
+winners for L2, squared Hellinger and their sum. The Hellinger time plot
+matches RMS in the window. Run-in examples are
+`configs/experiments/dds_runin_gain_scan.json` and
+`configs/experiments/dds_runin_gain_scan_spectral.json` (gamma 1).
 
-`lab_uw.configuration.experiment.read_control_file(path)` legge il
-documento. `resolve_experiment(document, control_path=path)` accetta lo
-stesso oggetto in memoria per risolverlo e validarlo. Il percorso fornisce
-la directory di riferimento e può essere il percorso previsto di un
-documento non ancora salvato. `load_experiment(path)` compone le due
-operazioni. `select_uw_files(paths, selection)` restituisce le coppie
-`(indice_sync, percorso)` dopo avere indicizzato l’elenco completo.
+Runs reuse saved forward responses only for matching effective inputs.
+The NPZ identity covers effective arguments, including materials and the
+velocity limits used for spatial and temporal discretization. Output
+names carry an identity prefix and map products are distinguished.
+Missing or different identity prevents publishing over an occupied path.
 
-Durante l’avvio reale il workflow salva
-`<basename>.effective-config.<id>.json` nella directory effettiva dei
-risultati, incluso l’eventuale sottolivello adattivo o batch di restart.
-Registra profilo, percorsi risolti, valori runtime, indice di
-sincronizzazione e, ove risolto dalla selezione meccanica, il suo
-intervallo. Il riferimento al control file include un hash del documento
-JSON normalizzato. Il file effettivo è un artefatto di provenienza e usa
-un nome nuovo per ogni esecuzione. La configurazione utente e i risultati
-precedenti non vengono sostituiti da questo salvataggio.
-Nel restart l’artefatto descrive gli ingressi risolti del control file.
-La scala e la finestra ripristinate provengono dal checkpoint. Per un
-checkpoint storico privo della finestra, il runner la ricostruisce o usa
-l’intervallo esplicito previsto dal percorso di continuazione.
+### Alternative modes and inspection
 
-Per analizzare risultati DDS salvati, usa l'ingresso comune:
+- For global P2, disable local inversion and adaptive execution, select
+  one P2 backend, and retain `free/body_force/velocity`. The bank resolves
+  matrices via `teeth_bank.directory`, `LAB_UW_TEETH_BANK`, then the
+  historical path next to the repository. The continuous model uses
+  `teeth_continuous.model_directory`, `LAB_UW_TEETH_CONTINUOUS` or the
+  provider defaults. Both take optional axes or materials. With an absent
+  or null `misfit_interval_us`, use the automatic window. Explicit windows
+  contain two increasing endpoints in µs.
+- Local DDS material inversion requires `effective_surface`, the coupled
+  operators, and L-BFGS. Global and calibration modes have their own
+  requirements.
+- Adaptive `output_subdirectory` is a single relative directory name or
+  null. An omitted or null `local_inversion_workers` selects the existing
+  automatic worker count for independent execution.
+- In adaptive preselection, an explicit `signal_window_us` wins.
+  With null and `signal_window_source: "local"`, the arrival uses the
+  geometry of the first acquisition passing SNR and the available gouge
+  velocities. For absent or null velocity fields it uses the median
+  homogeneous velocity for the active polarization, for the gate only.
+  Duration follows `local_misfit_duration_us`, including `"stf"`.
+  The independent runner uses the frozen masks. The solver resolves the
+  window for the subsequent local inversion.
+- For same-waveform continuation, enable `restart.local_restart.enabled`
+  and use the original `local_inversion.reduce_factor`. A null
+  `pickle_path` uses the current result pickle. A null `output_directory`
+  uses `local_continuations` beside it. The default is 200
+  `additional_iterations`. Open only trusted checkpoints.
+- Mechanical inspection uses the same API as the standalone program and
+  receives the preprocessed, synchronized data. Remove the retired key
+  `diagnostics.mechanical_selection_inspection.script_path` from old files.
+  `only: true` stops after inspection for this diagnostic.
+  `spectrum_max_mhz` defaults to the DDS cutoff. Null selects Nyquist and
+  values above Nyquist are capped. The distributed file uses 8 MHz.
+  `spectral_remove_mean`, `spectral_taper_fraction` and
+  `spectral_zero_padding_factor` control this diagnostic only and default
+  to true, 0.10 and 4. The taper is in [0, 1] and padding is a positive integer.
+
+For new acquisitions, edit `USER CONFIGURATION` in
+`visual_ispection_standard.py` and run
+`poetry run python visual_ispection_standard.py`. This section contains
+per-channel windows, filter, spectral limit, examples, categories, and
+memory and export settings. Windows are in µs, frequency in MHz and
+acquisition clocks are converted to seconds.
+
+The driver's historical `diagnostic_plot_only=true` prepares data and
+creates directories, then skips the entire per-file workflow.
+Diagnostic modes with their own `only` settings have separate behavior.
+
+## Configuration API and provenance
+
+`lab_uw.configuration.experiment.read_control_file(path)` reads a
+document. `resolve_experiment(document, control_path=path)` validates
+and resolves the in-memory document relative to the given path, which
+may name an unsaved file. `load_experiment(path)` combines these steps.
+`select_uw_files(paths, selection)` returns synchronization-index
+and path pairs after indexing the entire list.
+
+Each real run saves a new `<basename>.effective-config.<id>.json` alongside
+the results, including the adaptive or restart subdirectory when used.
+It records the effective profile, paths, runtime inputs, sync index,
+resolved mechanical interval and normalized control-document hash.
+On restart it records resolved control inputs. The restored scale and
+window come from the checkpoint. For historical checkpoints without a
+window, the runner reconstructs it or uses the explicit continuation
+interval.
+
+## Analyze saved DDS results
 
 ```bash
-poetry run python -m lab_uw.analysis export risultati.pkl copia.analysis.pkl.gz
-poetry run python -m lab_uw.analysis waveforms --results risultati_P.pkl --output analisi/onde
-poetry run python -m lab_uw.analysis profiles --p risultati_P.pkl --gouge both --output analisi/profili
-poetry run python -m lab_uw.analysis pca risultati.pkl --all-times --output analisi/pca
-poetry run python -m lab_uw.analysis mechanics risultati.pkl --output analisi/meccanica
+poetry run python -m lab_uw.analysis export results.pkl compact.analysis.pkl.gz
+poetry run python -m lab_uw.analysis waveforms --results results_P.pkl --output analysis/waveforms
+poetry run python -m lab_uw.analysis profiles --p results_P.pkl --gouge both --output analysis/profiles
+poetry run python -m lab_uw.analysis pca results.pkl --all-times --output analysis/pca
+poetry run python -m lab_uw.analysis mechanics results.pkl --output analysis/mechanics
 ```
 
-Usa pickle attendibili e a scrittura conclusa. L'export compatto conserva
-i dati di analisi e scarta lo stato necessario alla ripresa. Per le mappe
-d'onda usa il risultato completo. Sono disponibili cache numeriche e
-figure PNG. I profili preservano coordinate native, spessori e distinzione
-fra stima, riuso, indisponibilità e provenienza storica ignota. Per le
-mappe puoi anche fornire un file meccanico con `--mechanical`.
-La PCA mantiene il taglio storico a 11000 s salvo scelta esplicita di
-`--t-start-s` o `--all-times`. La meccanica usa il modulo
-normalizzato per densità `V²`, gli spessori salvati e lo spostamento
-salvato. In assenza dello spostamento, indica esplicitamente
-`--loading-rate-cm-s` per imporre una rampa. La scansione storica di
-rigidezza è limitata a questa diagnostica e si può sostituire con
-`--stiffness-mpa-per-cm`.
+Use trusted, complete pickle streams. Compact exports discard restart
+state. Use complete results for waveform maps. Profiles preserve native
+coordinates and thicknesses and distinguish estimated, reused, missing
+and historically unknown profiles. Use `--mechanical` for a separate
+mechanical input. The PCA default cut is 11000 s. Override it with
+`--t-start-s` or `--all-times`. Mechanics uses the density-normalized
+modulus `V²`, saved thicknesses and saved displacement. Specify
+`--loading-rate-cm-s` explicitly to impose a ramp. To supply stiffness
+instead of estimating it in this diagnostic, use `--stiffness-mpa-per-cm`.
+Figures are PNG.
 
-`waveforms` usa per default asse, osservazioni, sintetiche già scalate e
-finestre dei checkpoint. Il ridisegno via `--input-npz` usa la cache.
-Per recuperare le finestre da un pickle quando mancano nel vecchio NPZ,
-indicalo con `--window-results`. Puoi anche scegliere `--window-us`
-oppure richiedere l'intero asse con `--full-window`.
-
-Se mancano le osservazioni salvate o serve la mappa densa, chiedi
-esplicitamente la preparazione delle acquisizioni originali:
+Waveform maps use saved observations, axes, scaled synthetic traces and
+checkpoint windows. `--input-npz` redraws a cache. For old caches with
+missing windows use `--window-results`, or specify `--window-us` or
+`--full-window`. To reconstruct missing observations or build a dense
+map, explicitly prepare the original acquisitions:
 
 ```bash
-poetry run python -m lab_uw.analysis waveforms --results risultati.pkl \
-  --output analisi/onde --reconstruct-observed --config ~/run/dds.json \
+poetry run python -m lab_uw.analysis waveforms --results results.pkl \
+  --output analysis/waveforms --reconstruct-observed --config ~/run/dds.json \
   --wave P --uw-basename 005_reload_ss_1_P --dense
 ```
 
-La ricostruzione delle osservazioni riusa la preparazione del driver DDS.
-Polarizzazione e basename della mappa prevalgono sulla configurazione.
-Le sintetiche provengono sempre dai checkpoint. I percorsi di
-`--config` sono interpretati rispetto alla directory del documento.
-In assenza di `--config` vale il control file canonico del repository.
-`--main` può indicare il driver DDS come riferimento per il control file
-adiacente. Il driver indicato serve solo a risolvere il percorso.
+Polarization and basename override the control file. The synthetics
+still come from checkpoints. The control file resolves its relative
+paths from its own directory. If omitted, the repository default applies.
+`--main` can locate a control file beside a DDS driver without executing it.
 
-Nel driver il flag storico `diagnostic_plot_only=true` prepara il dato
-e crea le directory, poi salta l’intero workflow per file, comprese le
-diagnostiche. R029 conserva questo comportamento. Le modalità
-diagnostiche con `only` restano gestite dalle rispettive opzioni.
+### Material search and restart
 
-### Esecuzione adattiva DDS
-
-Il blocco adaptive_inversion contiene finestre e criteri del gate,
-conferma del cambiamento e budget di iterazioni. Il modo sequenziale
-continua dal modello accettato. Il modo indipendente parte dallo
-stesso modello omogeneo o dalla prima stima locale, secondo initial_model.
-
-L’ottimizzatore materiale gestisce convergenza e ripartenza. Sono ritirate
-le chiavi del monitor sostituito: noise_stop_factor, plateau_noise_fraction,
-block_accepted_updates, patience_blocks, update_block_accepted_updates,
-update_patience_blocks, update_plateau_noise_fraction e probe_factors.
-
-Il riuso eredita il modello con la sua provenienza. Il misfit del record
-saltato resta non valutato e il riuso non esegue una propagazione.
-
-La ripartenza adattiva usa l’identità versione 2. Se è attiva la
-preselezione, l’identità include le tracce considerate, anche quando
-scartate dal gate, e le associazioni meccaniche ordinate. Budget e flag
-grafici del gate restano modificabili. I checkpoint precedenti richiedono
-di rigenerare la run in una nuova cartella.
-
-L’NPZ salva anche la propria identità di esportazione. La geometria
-effettivamente esportata concorre a determinarla, insieme ai metadati e
-ai risultati del piano. Se il percorso esiste già, il workflow verifica
-l’identità salvata prima di riusare il prodotto.
-
-`plot_gate_updates` e `plot_gate_reused_records` controllano le
-figure del confronto del gate.
-
-### Ricerche materiali e geometriche DDS
-
-In `global_search.global_material_mode` scegliere una modalità primaria.
-
-| Modalità | Assi cercati | Valori fissati |
+| `global_search.global_material_mode` | Search axes | Fixed properties |
 | --- | --- | --- |
-| `kelvin_voigt_fixed_density` | Velocità e damping | Densità fisica del gouge da `fixed_gouge_density_g_cm3`. |
-| `elastic` | Velocità e densità | Damping esattamente zero. |
-| `kelvin_voigt_variable_density` | Velocità, damping e densità | Densità dei blocchi dalla configurazione forward. |
+| `kelvin_voigt_fixed_density` | Velocity and damping | `fixed_gouge_density_g_cm3` |
+| `elastic` | Velocity and density | Zero damping |
+| `kelvin_voigt_variable_density` | Velocity, damping and density | Block densities from the forward configuration |
 
-Il motore materiale usa gli assi `impedance_*_values` del profilo P/S e
-`impedance_points_per_wavelength`. I valori di velocità sono in cm/µs,
-il damping cinematico in cm²/µs e la densità in g/cm³. Ogni famiglia
-seleziona il minimo campionato di (J_\gamma). Per una primaria KV,
-`compare_elastic_material` esegue una ricerca elastica diagnostica
-separata. Il confronto lascia invariati griglia KV e seed locale. Nel
-profilo DDS fornito resta selezionato KV a densità variabile.
+The search uses P/S `impedance_*_values` and
+`impedance_points_per_wavelength`. Velocity is in cm/µs, kinematic
+damping in cm²/µs, and density in g/cm³. Each family selects the
+sampled minimum of its objective. For a primary KV search,
+`compare_elastic_material` adds a diagnostic elastic search without
+changing the KV grid or local seed. The distributed DDS profile uses
+variable-density KV.
 
-| Fase opzionale | Parametri esplorati e vincoli |
+| Optional stage | Search |
 | --- | --- |
-| `velocity_contrast_search_enabled` | Contrasto tra le velocità a tempo gouge e groove costante, spessori e damping fissi. |
-| `gouge_thickness_search_enabled` | Trasferimento di spessore tra strati a totale costante, velocità comune e damping fissi. |
-| `joint_kinematic_search_enabled` | Contrasto e trasferimento insieme a tempo gouge e groove costante. Gli assi congiunti possono usare quelli delle ricerche singole. |
-| `density_search_enabled` | Ricerca diagnostica della densità comune a velocità e damping fissati, con propagazione a densità fisica. |
-| `post_impedance_thickness_search_enabled` | Trasferimento di spessore dopo la primaria KV, con le proprietà materiali selezionate. |
+| `velocity_contrast_search_enabled` | Velocity contrast at constant gouge/groove travel time and fixed thickness and damping |
+| `gouge_thickness_search_enabled` | Thickness redistribution at constant total thickness and fixed common velocity and damping |
+| `joint_kinematic_search_enabled` | Joint redistribution and contrast at constant travel time. Axes can inherit individual search axes. |
+| `density_search_enabled` | Common density diagnostic with fixed velocity and damping in physical-density propagation |
+| `post_impedance_thickness_search_enabled` | Thickness redistribution with the selected KV properties |
 
-Le fasi di contrasto, spessore preliminare e densità comune usano il
-seed omogeneo storico a densità normalizzata. La globale fisica ordinaria
-salta questa griglia quando tali fasi sono disabilitate. La convenzione
-normalizzata e quella a densità fisica prescritta descrivono operatori
-diversi. Il checkpoint registra gli assi effettivi delle fasi opzionali,
-inclusi gli assi ereditati di contrasto e spessore quando quelli
-congiunti sono omessi. Registra anche la discretizzazione effettiva e
-la tolleranza di parità dello spessore.
+Contrast, preliminary thickness and common-density analysis use the
+historical homogeneous seed calculated at normalized density. The
+ordinary physical global path skips this grid when those stages are
+disabled. The operators for normalized and prescribed physical density
+differ. The checkpoint records the effective optional axes, including
+inherited joint axes, discretization and thickness parity tolerance.
 
-`local_inversion.local_material_mode` usa gli stessi tre nomi e dichiara
-i parametri fisici attivi indipendentemente dal seed. In KV a densità
-fissa si conserva il profilo di densità del seed. Nei due modi a densità
-attiva soltanto i nodi puri dei gouge possono cambiare densità.
-La locale elastica richiede un seed elastico e mantiene il damping
-vincolato a zero. `local_optimizer.parameterization` sceglie le
-coordinate `velocity_damping` oppure `modulus_viscosity`.
-`density_bounds_g_cm3` può dichiarare limiti espliciti. Con `null` e
-densità attiva i limiti sono quelli dell’asse d’impedenza configurato.
+`local_inversion.local_material_mode` uses the same three modes. In
+fixed-density KV the seed density profile is retained. Where density is
+active, only pure gouge nodes can vary it. Local elastic inversion
+requires an elastic seed and zero damping.
+`local_optimizer.parameterization` selects `velocity_damping` or
+`modulus_viscosity`. `density_bounds_g_cm3` gives explicit bounds.
+With null, active density uses the configured impedance-axis bounds.
 
-I risultati salvano l’obiettivo globale in `global_objective_list` e
-registrano gli assi, la famiglia primaria e la selezione locale. Il
-checkpoint locale include policy, limiti effettivi, profili e scala.
-Per la ripresa ordinaria la riga globale salva anche gamma, taper e la
-definizione della finestra locale di arrivo diretto, con padding, sorgente
-della durata e durata effettiva. La durata può essere prescritta o
-derivata dall’asse della STF. La finestra globale resta indipendente.
-Un contratto mancante o diverso blocca la ripresa prima della locale e
-della scrittura dei risultati.
-`local_restart` apre un nuovo batch L-BFGS sullo stesso record, con policy
-e limiti verificati e con la convenzione di ampiezza salvata. La memoria
-L-BFGS del batch completato resta distinta dalla ripresa di un job
-adattivo pendente. I checkpoint privi del contratto R035 richiedono
-rigenerazione. Il controllo di output `l2norm_plot` conserva il nome
-storico per le immagini del seed omogeneo.
+`global_objective_list` stores the global objective. Results include
+the axes, primary family and local selection. Local checkpoints save
+policy, bounds, profiles and amplitude scale. Ordinary continuation
+also requires the saved global row with gamma, taper, and direct-arrival
+local window contract, including padding and the origin and value of its
+duration. The global window remains independent. Missing or incompatible
+contracts stop restart before writing. `local_restart` opens a new
+L-BFGS batch on the same record using the verified policy and scale.
+This differs from resuming a pending adaptive job. Checkpoints without
+the R035 contract must be regenerated.
 
-Le mappe delle ricerche salvate sono accessibili con
-`poetry run python -m lab_uw.visualization.material_maps --help`.
+### Figures from saved searches and inversions
 
-### Figure DDS e rigenerazione
-
-Nel gruppo `output`, `plot_objective_maps` attiva le mappe campionate e
-`plot_candidate_waveforms` controlla separatamente le figure per
-candidato. `plot_constitutive_maps` controlla i prodotti costitutivi
-esistenti, inclusi i prodotti diagnostici spettrali. Le minimizzazioni
-costitutive sono prodotti distinti dalle sezioni campionate. Nel
-workflow DDS tutte le sezioni della ricerca primaria sono riunite in
-`global_objective.png`, nella cartella `joint_impedance_material_search`
-o `elastic_material_search` del record.
+In `output`, `plot_objective_maps` enables sampled maps,
+`plot_candidate_waveforms` sets per-candidate figures, and
+`plot_constitutive_maps` enables constitutive and spectral diagnostics.
+DDS writes the primary sections together to `global_objective.png`
+under `joint_impedance_material_search` or `elastic_material_search`.
 `plot_waveform_comparisons`, `plot_material_profiles`,
-`plot_local_convergence` e `plot_local_summary` selezionano i rispettivi
-prodotti. La cadenza per record resta `plot_save_interval`; le diagnostiche
-di ispezione, gate e calibrazione mantengono i propri interruttori.
-`l2norm_plot` fornisce il valore storico quando manca
-`plot_objective_maps`, anche nelle fasi di contrasto, spessore
-(inclusa quella successiva alla ricerca dei materiali), cinematica congiunta
-e densità comune. I flag di fase `*_plot_all` restringono
-ulteriormente le figure dei candidati opzionali.
+`plot_local_convergence`, and `plot_local_summary` select their
+respective products. `plot_save_interval` sets their cadence. Inspection,
+gate and calibration diagnostics have separate switches. The historical
+`l2norm_plot` supplies the fallback for absent `plot_objective_maps`
+and retains the homogeneous seed figures. Optional `*_plot_all` flags
+further limit per-candidate figures.
 
-`objective_map_levels` contiene soglie finite e strettamente crescenti.
-La scala condivisa usa intervalli discreti, celle ai punti medi fra
-campioni, triangoli per valori sotto la prima soglia o a partire
-dall’ultima, grigio per campioni mancanti, croci per campioni falliti e
-stelle per minimi campionati. Il vincitore complessivo della griglia 3D
-è cerchiato nella relativa sezione. Nessuna interpolazione delle mappe.
-A coordinate ripetute, esiti equivalenti occupano una sola cella. Un
-rombo indica punteggi finiti diversi o una combinazione di esiti validi
-e falliti. La cella mostra il minimo valido. La figura distingue il numero
-di valutazioni da quello delle coordinate uniche. Candidati, ordine,
-punteggi e selezione della ricerca restano invariati.
-
-Da un pickle DDS salvato si possono rigenerare figure senza driver o
-solver, ad esempio:
+`objective_map_levels` gives finite, strictly increasing color thresholds.
+Cells meet at sample midpoints. Out-of-range values are triangles,
+missing samples gray, failures crosses and minima stars. The 3D winner
+is circled in its section. At repeated coordinates the cell shows the
+lowest valid score. Diamonds identify differing scores or a mixture of
+success and failure. Maps report both evaluations and unique coordinates
+and do not interpolate the grid.
 
 ```sh
 poetry run python -m lab_uw.visualization.material_maps results.pkl \
   --record 42 --phase both --output figures
 ```
 
-Per i pannelli P/S, aggiungere `--paired-input results_s.pkl
---paired-record 91`. La coppia richiede polarizzazioni opposte, stessa
-fase e tempi UW effettivi compatibili con `--pair-time-tolerance-s`
-(default zero). Le righe salvano `uw_acquisition_time_s` sulla scala
-temporale sincronizzata, in secondi, e `mechanical_sample_time_s` per il
-campione meccanico associato. Il campo storico `acquisition_time_s`
-mantiene il significato meccanico per report e ripartenze. Se manca il
-tempo UW effettivo, anche nei risultati precedenti a questa modifica,
-la coppia è dichiarata non verificabile (codice d’uscita 2). Per le
-mappe appaiate devono coincidere anche modalità e gamma. `--products` limita i prodotti e
-`--levels` permette di scegliere i livelli del ridisegno senza modificare
-il contratto scientifico. Gli ingressi CSV/NPZ della CLI continuano a
-generare i prodotti costitutivi. I pickle vanno aperti da fonti fidate.
-Se si richiede `convergence` in fase locale e la cronologia è assente o
-vuota, la CLI segnala il prodotto indisponibile, salva gli altri grafici
-richiesti disponibili e termina con codice 0, come per gli altri prodotti
-indisponibili.
+For paired P/S figures add `--paired-input results_s.pkl --paired-record 91`.
+The pair needs opposite polarizations, the same search phase,
+compatible actual UW times within `--pair-time-tolerance-s` (default
+zero), and matching material mode and gamma for paired maps. Results
+store the synchronized `uw_acquisition_time_s` and the associated
+`mechanical_sample_time_s` in seconds. The historical field
+`acquisition_time_s` remains the mechanical time for reports and restart.
+Without actual UW times the pair is unverifiable (exit code 2).
+Use `--products` and `--levels` to control rendering. CSV and NPZ inputs
+continue to support constitutive figures. If local convergence history
+is missing, the CLI reports the unavailable product and writes the
+other requested, available figures (exit code 0).
 
-Il confronto temporale usa le ampiezze effettive salvate. Gli spettri
-usano la stessa finestra per osservato e simulato, con rimozione della
-media, taper Tukey 10% e padding di quattro volte la prossima potenza
-di 2, minimo 256 campioni, secondo la diagnostica esistente.
-La normalizzazione al picco è grafica. La figura usa la banda diagnostica
-salvata se disponibile e indica (D_f) solo quando è salvato. Il valore
-di (J_\gamma) viene dal risultato. Finestre, assi, geometrie e
-contrazioni provengono dal checkpoint. Risultati incompleti, riusati o
-diagnostici dei dentini riportano i prodotti indisponibili.
+Time comparisons use the saved amplitudes. Both spectra use the same
+window, mean removal, a 10% Tukey taper and padding to four times the
+next power of two, with at least 256 samples. Peak normalization is for
+display. The figure uses the saved diagnostic band when available
+and displays spectral distance and objective from the result.
+Incomplete, reused, or teeth-only results can lack some products.
 
-### Preselezione adattiva e sequenziale (R037)
+### Adaptive execution and preselection
 
-Con `record_selection.preselection.mode: save_only` il comando termina
-dopo l’esportazione. Con `mode: run` e
-`record_selection.adaptive_runner.mode: sequential` prosegue con la
-ricerca globale e il runner sequenziale. La prima onda selezionata
-fornisce il seed globale e il primo riferimento locale. Il sequenziale
-inverte tutte le onde del piano in ordine e parte dall’ultimo modello
-accettato per ciascuna inversione successiva. Lo stesso criterio vale
-con `from_npz`. La matrice completa resta in memoria con gli indici UW
-originari durante il percorso `run`. Il percorso indipendente in memoria
-conserva il contratto esistente.
+`adaptive_inversion` holds gate windows, thresholds, confirmation and
+iteration budgets. Sequential execution starts from the last accepted
+model. Independent execution starts from the homogeneous model or
+the first local estimate according to `initial_model`. A reused record
+inherits the model and provenance without a new forward evaluation.
+The replaced optimizer monitor keys (`noise_stop_factor`,
+`plateau_noise_fraction`, `block_accepted_updates`, `patience_blocks`,
+`update_block_accepted_updates`, `update_patience_blocks`,
+`update_plateau_noise_fraction` and `probe_factors`) are retired.
 
-`all_gate_decisions.csv` registra le associazioni, gli esiti SNR, il
-riferimento effettivo, le metriche del confronto tra dati e le soglie
-applicate, il motivo della decisione e le finestre congelate. La riga
-globale salva il piano e la sua provenienza. Il gate sequenziale decide
-eventuali riusi nelle esecuzioni senza preselezione. I confronti iniziali
-non producono un obiettivo di inversione. Per reinvertire una vecchia run
-in cui il sequenziale ha riusato onde preselezionate, usare una nuova
-directory di output. Un prefisso già invertito e coerente può essere
-ripreso nella nuova directory.
+With `record_selection.preselection.mode: save_only` the runner stops
+after export. For `run` with `adaptive_runner.mode: sequential`, the
+first selected waveform supplies the global seed and first local
+reference. All selected waves are inverted in plan order, using the
+previous accepted model. The same applies with `from_npz`. In-memory
+execution keeps the full matrix and original UW indices. Without a
+preselection plan, the sequential gate can select reuse.
+`all_gate_decisions.csv` records associations, SNR, references, metrics,
+thresholds, decision reasons and frozen windows, including rejections.
+These comparisons do not supply inversion objectives. To rerun an old
+sequence that reused preselected waves, select a new output directory.
+A consistent already-inverted prefix can be resumed there.
 
-`record_selection.preselection.save_figures` controlla le immagini del
-piano per le sole onde selezionate dopo il riferimento iniziale. Il CSV
-continua a riportare anche gli scarti. L'export usa la sottocartella con
-il nome del dataset sotto `adaptive_noise_preselection`. A parità di
-ingressi e contratto scientifico riusa la preselezione già salvata,
-anche da una precedente sottocartella con suffisso identificativo.
-Se la cartella standard contiene una preselezione valida con ingressi
-diversi, il nuovo archivio usa una sottocartella con suffisso.
-`record_selection.consecutive_comparison.save_figures` controlla quelle
-del confronto distinto fra acquisizioni consecutive. Entrambe le opzioni
-lasciano invariati calcolo e riepiloghi numerici. I flag sequenziali
-`plot_gate_updates` e `plot_gate_reused_records` controllano anche la
-visualizzazione dei confronti in attesa di conferma secondo il loro esito.
+`preselection.save_figures` controls figures for selected acquisitions
+after the first reference. `consecutive_comparison.save_figures` controls
+the separate consecutive comparison. `plot_gate_updates` and
+`plot_gate_reused_records` control gate figures, including pending
+comparisons according to their outcomes. Figure switches leave the
+numerical outputs unchanged. The workflow reuses matching preselection
+products under `adaptive_noise_preselection/<dataset>`, including a
+previously suffixed directory. It uses a new suffixed directory when
+the standard destination contains a valid plan for different inputs.
 
-Per proseguire in un secondo processo, impostare
-`record_selection.preselection.mode` a `from_npz` e `input_npz`
-sul file `P_adaptive_selected.npz` o `S_adaptive_selected.npz` prodotto dal
-workflow. Il percorso è relativo al control file. Sono necessari il
-sequenziale attivo e l’ispezione disattivata. Il DDS usa
-i campioni, gli assi (µs), i tempi UW e meccanici (s), la sorgente,
-la geometria e la selezione dell’archivio. Conserva `uw_idx` e usa una
-posizione separata per accedere alla matrice compatta. Il nome dello
-stream deriva dal nome dell’ingresso originale registrato nell’NPZ.
-Per riprendere uno stream, usare la stessa directory di risultati.
+To continue in a second process, select `from_npz` with the generated
+`P_adaptive_selected.npz` or `S_adaptive_selected.npz`. The path is relative
+to the control file. Enable sequential execution and disable inspection.
+The saved samples, axes (µs), clocks (s), source, geometry and selection
+are inputs. The compact array position is distinct from the original
+`uw_idx`. The result stream inherits the saved original input name.
+Use the same result directory when resuming an existing stream.
+NPZ input is separate from manual restart, gain scans, inspection and
+independent execution.
 
-L’NPZ schema 2 verifica un SHA-256 di array e metadati, inclusi le
-associazioni, le finestre, la sorgente e il digest di provenienza.
-Quest’ultimo copre i campioni dei record abbinati considerati dalla
-preselezione, inclusi gli scarti del gate, e i metadati delle associazioni
-senza match. I campioni delle tracce senza match sono fuori dal perimetro
-del pianificatore e del digest. Viene verificato il payload disponibile,
-senza ricalcolare la provenienza sui soli record selezionati.
+Schema 2 verifies a SHA-256 digest of the arrays and metadata, including
+associations, windows, source, and provenance. Provenance covers all
+matched records considered during preselection, including gate
+rejections, and metadata for unmatched associations. Samples from
+unmatched traces are outside the digest. The loader verifies the
+available payload without reconstructing provenance from selected
+records alone. Export and load require finite samples inside the plan
+windows. Samples outside the windows remain intact. The runner
+checks the samples in its own windows.
 
-Export e caricamento richiedono campioni finiti nelle finestre del piano.
-I campioni esterni alle finestre rimangono intatti. Il runner applica i
-controlli delle proprie finestre ai campioni che usa effettivamente.
-Le annotazioni diagnostiche restano fuori dall’impronta scientifica
-della ripresa, che conserva la compatibilità con i checkpoint indipendenti
-R036 equivalenti.
-
-I vecchi export schema 1 richiedono una nuova preparazione. Le
-impostazioni scientifiche effettive devono coincidere. Restano
-modificabili i budget e le preferenze grafiche previsti dal runner.
-L’ingresso NPZ non usa restart manuale, scansione del guadagno,
-ispezione della selezione o runner indipendente.
+Adaptive restart uses identity version 2. Scientific settings,
+effective geometry, and inputs must match. Diagnostic annotations,
+allowed iteration budgets and figure switches can change. Independent
+R036 checkpoints remain compatible when equivalent. Schema 1 exports
+and older incompatible checkpoints require a fresh preparation or run.

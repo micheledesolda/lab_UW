@@ -1,4 +1,4 @@
-.. lab_uw documentation master file, created by
+lab_uw documentation master file, created by
    sphinx-quickstart on Thu Nov 21 11:03:46 2024.
    You can adapt this file completely to your liking, but it should at least
    contain the root `toctree` directive.
@@ -10,6 +10,8 @@ lab_uw documentation
    :maxdepth: 2
    :caption: Contents:
 
+   experiment_control
+   source/modules
    validation/s10938_method
    validation/s_calibration_replay
    validation/pzt_instrumentation

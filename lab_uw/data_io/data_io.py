@@ -402,7 +402,7 @@ class UltrasonicDataHandler:
         taper_fraction: float = 0.0,
         nfft: Optional[int] = None,
     ) -> tuple:
-        """Return unnormalized |rFFT| and phase, with frequency in MHz.
+        """Return unnormalized rFFT magnitude and phase, with frequency in MHz.
 
         Defaults preserve the original transform. ``taper_fraction`` is the
         total Tukey fraction (alpha), shared by both ends, not per end.

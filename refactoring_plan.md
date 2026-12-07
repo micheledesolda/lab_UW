@@ -199,7 +199,7 @@ Conserva calibrazioni e relativo aggiunto legacy, densità opzionale, confronto 
 - Validatori e piano di selezione indipendenti dai runner. Sostituisci progressivamente globals/callback testuali con dipendenze esplicite.
 - visualization riceve dati o quantità già definite; workflows compone le fasi. Evita nuovi contenitori utils, registri dinamici o import wildcard.
 - Import espliciti, nomi chiari, codice disteso, una definizione effettiva per funzione. Documenta unità, shape, mutazioni e risultati dei confini modificati.
-- Conserva Poetry, pytest e gli strumenti configurati. La policy attuale usa pycodestyle 2.11.1, setup.cfg con 79 colonne per codice e 72 per documentazione, e tools/check_changed_style.py. Per file nuovi applica il controllo completo; per file esistenti distingui righe modificate e problemi preesistenti.
+- Usa l’ingresso condiviso con la CI, `poetry run python tools/check.py`. Ruff e la baseline tecnica applicano la policy progressiva descritta nella scheda dell’intervento 36.
 - Nel principale sono motivate due eccezioni E402: import di typing e processing.windows dopo la configurazione dell’ambiente. Mantieni la sequenza di inizializzazione; le eccezioni non si estendono ai moduli estratti.
 - Mantieni i nomi canonici e una sola implementazione; niente copie updated/patched/vN. Il nome storico dello script sorgente/ricevitore non autorizza a crearne un’altra copia.
 
@@ -867,3 +867,57 @@ dieci test della correzione, il confronto PCA con la base e le evidenze
 precedenti di equivalenza numerica e grafica dei percorsi invariati.
 Le fixture sintetiche documentano l'equivalenza software. Le misure di
 laboratorio e le inversioni complete restano fuori dalla verifica.
+
+## 36. Controlli di sviluppo riproducibili
+
+Base `21eaa5e819bfe411c316de615f2016419205baa2`. Un ingresso Poetry
+esegue lint, import, formato Ruff a 88 colonne, C901 e misure AST delle
+soglie 80/400/3. Le righe fisiche di funzione comprendono decoratori,
+firma e docstring. L’annidamento conta le istruzioni di controllo e
+tratta `elif` allo stesso livello del relativo `if`. La baseline
+registra misure eccedenti per simbolo e impronte delle singole differenze
+di lint o formato, con molteplicità. Sono ammessi solo i rilievi già
+misurati sulla base. La CI verifica anche che la baseline non cresca.
+Il controllo non aggiorna la baseline. Rimossi `setup.cfg` e
+`tools/check_changed_style.py`. Test ordinari e build Sphinx completa
+con `-E -a -W` usano lo stesso ingresso. Le campagne restano esplicite.
+
+**Priorità successive.** Il driver DDS misura 3.022 righe e
+`process_uw_file` ha complessità 36. Prima ridurre la composizione
+residua del driver e del restart usando i confini già esistenti.
+`execution/sequential.py` e `execution/independent.py` iniziano da
+`build_checkpoint_row` ma compongono separatamente metadati adattivi
+comuni, fra cui origine del modello e diagnostica di arresto. Verificare
+l'equivalenza di questi campi prima di condividere la costruzione,
+preservando le diverse transizioni dei runner. La priorità numerica
+successiva è circoscrivere le responsabilità reali di
+`run_medium_properties_inversion` (1.223 righe, C901 93), con equivalenze
+di obiettivo, gradiente, arresto e ripresa prima di estrarre logica.
+Nessuna suddivisione basata sulla sola lunghezza.
+
+**Verifiche.** Nella copia pulita del candidato, 453 test ordinari passati
+e build HTML completa con `-E -a -W`. Dieci casi del gate verificano un
+ingresso conforme, violazioni nuove e crescita oltre la baseline.
+Verificato che la wheel installata fuori dal checkout esegue lo stesso
+dispatch via console e `python -m`, con gli stessi help, errori e codici
+di uscita. Il controllo qualità segnala sei differenze di formato nella
+personalizzazione locale di `visual_ispection_standard.py`, preservata
+senza aggiungere deroghe. CI remota e campagne scientifiche fuori prova.
+
+**Correzione del gate dopo revisione.** Il formato usa file, simbolo
+qualificato e contenuto del diff, senza numeri di riga nell'impronta.
+I001 usa l'intero blocco segnalato. Il gate individua il checkout dal
+proprio percorso e invoca Ruff 0.15.12 dall'ambiente Poetry con il
+`pyproject.toml` assoluto. Rigenerata la baseline dalla stessa base,
+con verifica che le nuove chiavi non aumentino le tolleranze originarie.
+Passati 13 test del gate, inclusi i casi di difetto spostato, import
+sostituito, configurazione estranea e soli spostamenti di riga.
+Qualità superata nella copia pulita, anche da fuori checkout. Le sei
+differenze locali di formato restano segnalate. Riutilizzate le evidenze
+precedenti per i percorsi numerici invariati.
+
+**Chiusura software.** La revisione conclusiva ha rieseguito 13 test
+del gate, tutti passati. Ha consultato separatamente le evidenze
+precedenti dei 453 test ordinari, della build Sphinx e della wheel.
+La baseline è stata rimisurata dalla base e le nuove impronte
+conservano le tolleranze già approvate. CI remota non eseguita.
