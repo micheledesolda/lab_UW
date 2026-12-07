@@ -3,14 +3,23 @@
 from math import ceil
 
 import numpy as np
+from pandas import DataFrame
 
 from lab_uw.configuration.experiment import select_uw_files
 from lab_uw.data_io.calibrated_source import load_source
 from lab_uw.data_io.data_io import (
-    BlockMetadataHandler, MechanicalDataHandler, UltrasonicDataHandler,
+    BlockMetadataHandler,
+    MechanicalDataHandler,
+    UltrasonicDataHandler,
 )
 from lab_uw.data_io.paths import ProjectPaths
-from lab_uw.execution.selection import preprocessing_waveform_count
+from lab_uw.execution.selection import (
+    build_time_paired_waveform_mech_table as pair_with_mechanics,
+)
+from lab_uw.execution.selection import (
+    preprocessing_waveform_count,
+    update_assembly_dict_with_mech_data,
+)
 from lab_uw.modeling.geometry import compute_dds_travel_time
 
 
@@ -118,6 +127,46 @@ def iter_dds_files(
         if source_calibration is None:
             traces.bandpass(**band)
         yield index, path, traces, segment
+
+
+def load_dds_preselection(
+    params: dict, assembly: dict, configuration: dict | None
+) -> dict | None:
+    """Load an explicitly selected preselection archive with its frozen inputs."""
+    from lab_uw.workflows.adaptive_preselection import load_preselection
+
+    path = params.get("adaptive_noise_preselection", {}).get("input_npz")
+    if not path:
+        return None
+
+    wave = configuration["wave_type"] if configuration else assembly["wave_type"]
+    saved = load_preselection(
+        path,
+        params,
+        wave,
+        update_assembly_dict_with_mech_data,
+        configuration=configuration,
+    )
+    print(
+        f"Loaded saved adaptive preselection: {path} "
+        f"({len(saved['paired'])} selected waves). Starting sequential "
+        "inversion or resuming saved results.",
+        flush=True,
+    )
+    return saved
+
+
+def pair_dds_waveforms(
+    handler: UltrasonicDataHandler, mechanical_dataframe: DataFrame
+) -> tuple[np.ndarray, dict, DataFrame]:
+    """Pair prepared waveforms with mechanics and return their original arrays."""
+    waveforms, metadata = handler.waveform_data, handler.metadata
+    paired = pair_with_mechanics(
+        observed_waveform_data=waveforms,
+        waveform_metadata=metadata,
+        mechanical_dataframe=mechanical_dataframe,
+    )
+    return waveforms, metadata, paired
 
 
 def optional_search_ppw(params, stage):

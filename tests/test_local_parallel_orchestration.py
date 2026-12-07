@@ -1,15 +1,12 @@
 from types import SimpleNamespace
 
-from local_optimization_FWI_velocity_1D import (
-    _build_local_inversion_lanes,
-    resolve_worker_count,
-)
+from lab_uw.execution.local import build_local_inversion_lanes, resolve_worker_count
 
 
 def test_interlaced_lanes_cover_each_record_once():
     rows = [SimpleNamespace(Index=float(index)) for index in range(31)]
 
-    lanes = _build_local_inversion_lanes(
+    lanes = build_local_inversion_lanes(
         paired_rows=rows,
         remaining_positions=list(range(1, 31)),
         anchor_stride=10,
@@ -31,7 +28,7 @@ def test_invalid_mechanical_matches_are_not_scheduled():
         SimpleNamespace(Index=3.0),
     ]
 
-    lanes = _build_local_inversion_lanes(
+    lanes = build_local_inversion_lanes(
         paired_rows=rows,
         remaining_positions=[1, 2, 3],
         anchor_stride=2,

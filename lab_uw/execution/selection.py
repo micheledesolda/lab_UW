@@ -877,7 +877,7 @@ def _interval(value):
     return start, end
 
 
-def _write_json(path, payload):
+def write_json(path, payload):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
@@ -892,10 +892,10 @@ def _paired_interval_mask(paired, start, end):
     return paired["uw_time_s"].between(start, end) & paired["time_s"].notna()
 
 
-def resolve_mechanical_interval(mechanical, paired, settings, chooser=None):
-    """Resolve once per execution and persist absolute mechanical
-    seconds for P and S.
-    """
+def resolve_mechanical_interval(
+    mechanical, paired, settings, chooser=None, *, write=write_json
+):
+    """Resolve the absolute mechanical interval in seconds for P and S."""
     if "_resolved_interval_s" in settings:
         return _interval(settings["_resolved_interval_s"])
     path = Path(settings["selection_file"])
@@ -934,7 +934,7 @@ def resolve_mechanical_interval(mechanical, paired, settings, chooser=None):
         else:
             selected = chooser(mechanical, paired)
         interval = _interval(selected)
-    _write_json(
+    write(
         path,
         {
             "schema": 1,
@@ -949,7 +949,7 @@ def resolve_mechanical_interval(mechanical, paired, settings, chooser=None):
 
 
 def select_mechanical_records(
-    paired, mechanical, params, infile_path, chooser=None
+    paired, mechanical, params, infile_path, chooser=None, *, write=write_json
 ):
     """Filter already paired rows; keep original uw_idx, mechanical
     Index and times.
@@ -958,7 +958,7 @@ def select_mechanical_records(
     if not settings.get("enabled", False):
         return paired
     start, end = resolve_mechanical_interval(
-        mechanical, paired, settings, chooser=chooser
+        mechanical, paired, settings, chooser=chooser, write=write
     )
     valid = _paired_interval_mask(paired, start, end)
     if "Index" in paired:
@@ -1017,5 +1017,5 @@ def select_mechanical_records(
                 "documentata. "
                 "Per questa selezione usa una nuova cartella di output."
             )
-    _write_json(manifest, signature)
+    write(manifest, signature)
     return selected

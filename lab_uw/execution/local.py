@@ -1,5 +1,7 @@
 """Prepare and execute one local inversion from an accepted model."""
 
+from collections import Counter
+from collections.abc import Callable, Sequence
 from multiprocessing import cpu_count
 from pathlib import Path
 from typing import Any, Dict, Union
@@ -30,6 +32,27 @@ def resolve_worker_count(
             max(1, int(requested_workers)),
         )
     return min(available_workers, number_of_tasks)
+
+
+def build_local_inversion_lanes(
+    paired_rows: Sequence,
+    remaining_positions: list[int],
+    anchor_stride: int,
+) -> list[list[int]]:
+    """Split valid records into interlaced chains separated by a fixed stride."""
+
+    if anchor_stride < 1:
+        raise ValueError("local_anchor_stride must be at least 1")
+
+    valid_positions = [
+        position
+        for position in remaining_positions
+        if np.isfinite(getattr(paired_rows[position], "Index", np.nan))
+    ]
+    return [
+        valid_positions[offset::anchor_stride]
+        for offset in range(min(anchor_stride, len(valid_positions)))
+    ]
 
 
 def local_refine_waveform(
@@ -162,3 +185,154 @@ def local_refine_waveform(
         "local_spectral_diagnostics": local_spectral_result,
         "simulation_handler": simulation
     }
+
+
+def adaptive_dispatch(run_workers: Callable, params: dict) -> tuple[Callable, Callable]:
+    """Bind the existing scheduler only for independent adaptive jobs."""
+    from functools import partial
+
+    from . import independent, sequential
+    from .selection import is_independent
+
+    if is_independent(params):
+        return (
+            partial(independent.run_sequence, run_workers=run_workers),
+            partial(independent.resume_file, run_workers=run_workers),
+        )
+    return sequential.run_sequence, sequential.resume_file
+
+
+def _paired_position_lookup(paired_rows) -> dict[int, int]:
+    """Map the persisted waveform index to its current paired-row position."""
+
+    lookup = {}
+    for position, row in enumerate(paired_rows):
+        if not np.isfinite(getattr(row, "Index", np.nan)):
+            continue
+        waveform_index = int(row.uw_idx)
+        if waveform_index in lookup:
+            raise RuntimeError(
+                f"paired table contains duplicate uw_idx={waveform_index}"
+            )
+        lookup[waveform_index] = position
+    return lookup
+
+
+def _infer_resume_anchor_stride(
+    checkpoints: dict[int, dict],
+    configured_stride: int,
+) -> int:
+    """Recover the scientific lane stride used by a legacy pickle."""
+
+    stored_values = {
+        int(row["local_anchor_stride"])
+        for row in checkpoints.values()
+        if row.get("local_anchor_stride") is not None
+    }
+    if len(stored_values) > 1:
+        raise RuntimeError(
+            "pickle contains incompatible local_anchor_stride values: "
+            f"{sorted(stored_values)}"
+        )
+    if stored_values:
+        return stored_values.pop()
+
+    positions = list(checkpoints)
+    positive_steps = [b - a for a, b in zip(positions, positions[1:]) if b > a]
+    if not positive_steps:
+        return configured_stride
+
+    counts = Counter(positive_steps)
+    inferred_stride, occurrences = counts.most_common(1)[0]
+    # A single positive jump may merely be the boundary between asynchronously
+    # returned lanes.  Require repeated evidence before overriding the config.
+    if occurrences < 2:
+        return configured_stride
+    return int(inferred_stride)
+
+
+def _positioned_checkpoints(global_row, local_rows, lookup):
+    global_index = int(global_row["idx_wave"])
+    if global_index not in lookup:
+        raise RuntimeError(
+            "global pickle row does not belong to the current input data: "
+            f"idx_wave={global_index}"
+        )
+
+    by_position = {}
+    for row in local_rows:
+        index = int(row["idx_wave"])
+        if index not in lookup:
+            raise RuntimeError(
+                "local pickle row does not belong to the current input data: "
+                f"idx_wave={index}"
+            )
+        position = lookup[index]
+        if position in by_position:
+            raise RuntimeError(
+                "pickle contains duplicate local inversion for paired "
+                f"position {position}, idx_wave={index}"
+            )
+        by_position[position] = row
+    return lookup[global_index], by_position
+
+
+def _plan_resume_lanes(lanes, completed, anchor_position):
+    """Validate lane prefixes and identify the checkpoints required to continue."""
+    specs = []
+    expected = {anchor_position}
+    for lane_id, lane in enumerate(lanes):
+        expected.update(lane)
+        prefix = next(
+            (index for index, position in enumerate(lane) if position not in completed),
+            len(lane),
+        )
+        after_gap = [position for position in lane[prefix:] if position in completed]
+        if after_gap:
+            raise RuntimeError(
+                "pickle has a gap inside continuation lane "
+                f"{lane_id + 1}: completed positions after the gap are "
+                f"{after_gap[:10]}"
+            )
+        if prefix == len(lane):
+            continue
+        predecessor = lane[prefix - 1] if prefix else anchor_position
+        specs.append(
+            {
+                "lane_id": lane_id,
+                "positions": lane[prefix:],
+                "predecessor": predecessor,
+            }
+        )
+
+    unexpected = set(completed) - expected
+    if unexpected:
+        raise RuntimeError(
+            "pickle contains local rows outside the reconstructed lanes: "
+            f"{sorted(unexpected)[:10]}"
+        )
+    return specs, len(expected)
+
+
+def plan_saved_lanes(
+    global_row: dict, local_rows: list[dict], paired_rows: Sequence, params: dict
+) -> tuple[int, dict[int, dict], list[dict], int, dict]:
+    """Resolve saved positions, missing lane suffixes and their seed positions."""
+    lookup = _paired_position_lookup(paired_rows)
+    anchor, completed = _positioned_checkpoints(global_row, local_rows, lookup)
+    stride = int(params.get("local_anchor_stride", 10))
+    resume_stride = _infer_resume_anchor_stride(completed, stride)
+    if resume_stride != stride:
+        print(
+            "resume: existing pickle was generated with "
+            f"local_anchor_stride={resume_stride}; overriding the current "
+            f"value {stride} only for this file",
+            flush=True,
+        )
+    resume_params = dict(params, local_anchor_stride=resume_stride)
+
+    lanes = build_local_inversion_lanes(
+        paired_rows, list(range(anchor + 1, len(paired_rows))), resume_stride
+    )
+    lane_specs, total = _plan_resume_lanes(lanes, completed, anchor)
+    return anchor, completed, lane_specs, total, resume_params

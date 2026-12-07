@@ -948,3 +948,82 @@ il cambio di valori e del numero di nodi della griglia. I 50 test
 della consegna sono evidenze consultate separatamente. La costruzione
 dei metadati comuni dei checkpoint è centralizzata in
 `data_io.adaptive_checkpoint`. Saldo applicativo +37 righe.
+
+## 38. Preparazione per file e ripresa ordinaria DDS
+
+Base `a199baa08931b8c6edfb0678e5e4a3aff24c08b3`. `workflows.dds`
+risolve gli ingressi della preselezione e abbina le forme d'onda in
+memoria. `execution.local` possiede l'interlacciamento delle corsie
+e il collegamento al runner adattivo. `workflows.ordinary_resume`
+valida il contratto prima della selezione, individua i checkpoint
+delle corsie e aggiunge solo i record mancanti. Usa la ricostruzione
+esistente in `workflows.continuation`. Il batch manuale e i job
+adattivi pendenti conservano i propri ingressi e stati. Il driver
+conserva l'ordine delle fasi e il ciclo numerico locale.
+
+Il driver passa da 3.022 a 2.629 righe. `process_uw_file` passa da
+453 a 411 righe e da C901 36 a 33. La composizione della ripresa
+passa da 220 righe e C901 17 a 79 righe e C901 5. Il workflow
+ordinario occupa 345 righe e le altre responsabilità trasferite
+aggiungono 49 righe a `workflows.dds` e 37 a `execution.local`.
+Saldo applicativo +38 righe. Nessuna estensione della baseline.
+
+Passati 66 test pertinenti. Sui casi DDS sintetici ordinari con uno
+o due worker, prima e dopo coincidono tracce, obiettivi, modelli,
+cronologie e array salvati. Per due worker il confronto usa il
+record come chiave, dato che l'ordine di arrivo delle corsie può
+variare. Verificati appending con prefisso intatto e sei rifiuti
+del contratto dell'obiettivo senza modifica del file. Identico il
+risultato di `--validate-config`, import del pacchetto senza il driver
+e qualità superata nella copia pulita. Le sei segnalazioni locali
+dell'ispezione restano separate. Nessuna prova su campagne estese.
+
+**Correzione dopo revisione.** Il codice ereditato poteva completare
+e salvare l'ancora locale mancante prima di rifiutare la policy di un
+checkpoint successivo. Il preflight verifica ora policy e runtime di
+tutti i checkpoint locali, confrontando traccia e asse con gli array
+in memoria. La pianificazione dei prefissi e dei semi delle corsie
+precede la ricostruzione. Il ripristino usa i dati già verificati.
+
+Le nuove prove coprono il 41 mancante con policy incompatibile sul 47
+per uno e due worker, e sul 52 nella seconda corsia. Nessun solver,
+worker o scrittura parte e i file rimangono identici byte per byte.
+Una prova distinta rifiuta una traccia salvata incompatibile. Per i
+casi validi con uno e due worker vengono aggiunti solo i record mancanti
+e una seconda ripresa lascia lo stream intatto. Le equivalenze di
+tracce, obiettivi e modelli della consegna restano evidenze distinte.
+
+**Seconda correzione della ripresa ordinaria.** Il ripristino ereditato
+poteva rifiutare una sorgente calibrata incompatibile dopo aver già
+salvato l'ancora mancante. Il primo preflight aveva inoltre esteso
+l'obbligo del runtime ai record completati che non servivano a ripartire.
+Ora la pianificazione distingue record presenti, suffissi mancanti
+e semi effettivi. Prima di ogni ricostruzione e scrittura verifica per
+i semi i contratti del ripristino, inclusi identità della sorgente nel
+record e nello stato, policy, traccia, asse temporale e domini dei
+profili salvati. Il ripristino riceve la geometria già preparata.
+La CLI attende il preflight prima di creare le directory di output.
+Uno stream completo lascia i file intatti e ammette record inutilizzati
+privi di runtime.
+
+Le regressioni controllano il 41 mancante con semi incompatibili
+sul 47 e sul 52, uno e due worker, il runtime assente su un seme
+e su un record inutilizzato, l'integrità dei file e l'idempotenza
+della ripresa. Superati 70 test pertinenti e un controllo separato
+sulla selezione meccanica. Il log precedente dei 78 test e le
+equivalenze numeriche restano evidenze consultate. Qualità superata
+nella copia isolata, baseline invariata e sei rilievi locali separati.
+
+**Chiusura software.** Il riordino separa nel driver la preparazione
+dagli array in memoria, il dispatch e la ripresa ordinaria. La
+correzione anticipa il rifiuto dei checkpoint incompatibili, che nel
+codice ereditato poteva avvenire dopo il salvataggio del 41.
+Il runtime è obbligatorio per i soli checkpoint usati per ripartire.
+
+Rieseguite 15 prove mirate con uno e due worker. Confermati i rifiuti
+sul 47 e sul 52 prima di calcoli o scritture, l'accettazione dello
+stream completo con runtime inutilizzato assente, l'aggiunta dei
+soli record mancanti e l'idempotenza. Consultati separatamente i 70
+test della consegna e le equivalenze precedenti sui casi sintetici.
+Qualità superata nella copia pulita, baseline invariata. Il delta
+cumulativo aggiunge 265 righe applicative nette.

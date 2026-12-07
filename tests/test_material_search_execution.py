@@ -181,24 +181,26 @@ def test_physical_modes_with_dds_forward_and_restart(
     mode, coordinates, calibrated, request, tmp_path, monkeypatch,
 ):
     import pickle
+    from functools import partial
     from unittest.mock import Mock
 
     import pandas as pd
+    from test_effective_surface_modeler import _STF, _assembly
 
     from lab_uw.data_io.adaptive_results import (
-        build_global_result_row, build_local_result_row,
-        restore_checkpoint_runtime, restore_local_continuation_state,
+        build_global_result_row,
+        build_local_result_row,
+        load_pickle_stream,
+        restore_checkpoint_runtime,
+        restore_local_continuation_state,
     )
     from lab_uw.execution.local import local_refine_waveform
     from lab_uw.inversion.parameters import (
-        pure_gouge_indices, require_checkpoint_policy,
+        pure_gouge_indices,
+        require_checkpoint_policy,
     )
     from lab_uw.modeling.geometry import extended_dds_velocity_limits
-    from lab_uw.workflows.continuation import (
-        continue_saved_waveform, rebuild_saved_model,
-    )
-    from lab_uw.workflows.dds import run_dds_forward
-    from test_effective_surface_modeler import _assembly, _STF
+    from lab_uw.workflows import continuation, dds
 
     params = load_experiment()["params"]
     params.update(
@@ -222,6 +224,10 @@ def test_physical_modes_with_dds_forward_and_restart(
         plot_save_interval=999, movie_save_interval=999,
         outdir_path_image=tmp_path, outdir_path_l2norm=tmp_path,
         local_spectral_diagnostics_enabled=False,
+        mechanical_selection={"enabled": False},
+        mechanical_selection_inspection={"enabled": False},
+        wave_difference_diagnostic={"enabled": False},
+        plot_local_summary=False,
     )
     params["adaptive_inversion"]["enabled"] = False
     params["adaptive_noise_preselection"]["enabled"] = False
@@ -262,7 +268,7 @@ def test_physical_modes_with_dds_forward_and_restart(
     window = driver.global_direct_window(
         time, assembly, params, driver.predict_event_windows,
     )
-    truth = run_dds_forward(
+    truth = dds.run_dds_forward(
         target, np.zeros_like(time), time, stf, window, params,
         velocity_limits=extended_dds_velocity_limits(params, target),
         maximum_damping=damping, points_per_wavelength=8,
@@ -389,7 +395,7 @@ def test_physical_modes_with_dds_forward_and_restart(
             require_checkpoint_policy(
                 dict(saved, damping_array=bad_damping), params,
             )
-    _, rebuilt = rebuild_saved_model(**rebuild_inputs)
+    _, rebuilt = continuation.rebuild_saved_model(**rebuild_inputs)
     restore_local_continuation_state(rebuilt, saved)
     assert restore_checkpoint_runtime(rebuilt, saved, observed, time)
     np.testing.assert_array_equal(
@@ -397,29 +403,30 @@ def test_physical_modes_with_dds_forward_and_restart(
     )
     incompatible = dict(params, impedance_velocity_values_cm_us=[.31, .35])
     with pytest.raises(ValueError, match="Global material contract differs"):
-        rebuild_saved_model(**dict(rebuild_inputs, params=incompatible))
+        continuation.rebuild_saved_model(**dict(rebuild_inputs, params=incompatible))
 
     if mode.endswith("fixed_density"):
         ordinary = tmp_path / "ordinary.pkl"
         with ordinary.open("wb") as stream:
             pickle.dump(global_row, stream)
-        driver._resume_local_inversions_from_pickle(
-            existing_rows=[global_row], results_pkl=ordinary,
-            paired_rows=[pair], observed_waveform_data=data,
-            waveform_metadata=metadata, outfile_name="ordinary", params=params,
-            assembly_dict=base, stf_handler=stf,
-        )
-        from lab_uw.data_io.adaptive_results import load_pickle_stream
 
+        resume = partial(
+            driver.process_uw_file,
+            ordinary.with_suffix(".tsv"),
+            mechanical_dataframe=paired,
+            stf_handler=stf,
+            params=dict(params, local_inversion_workers=1),
+            assembly_dict=base,
+        )
+        monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
+        resume(SimpleNamespace(waveform_data=data, metadata=metadata))
         _, resumed_local = load_pickle_stream(ordinary)
         assert resumed_local["misfit"] == local_row["misfit"]
         np.testing.assert_array_equal(
             resumed_local["density_profile"], local_row["density_profile"],
         )
 
-        next_pair = pair._replace(
-            Index=1, records_na=43, uw_idx=2, time_s=12.,
-        )
+        next_pair = pair._replace(Index=1, records_na=43, uw_idx=2, time_s=12.0)
         next_data = np.vstack([data, observed])
         cases = [
             ("gamma", {"local_spectral_gamma": .75}),
@@ -437,10 +444,9 @@ def test_physical_modes_with_dds_forward_and_restart(
             )
             patch.setattr(driver, "select_mechanical_records", selection)
             patch.setattr(
-                driver, "build_time_paired_waveform_mech_table",
-                lambda **_: pd.DataFrame(
-                    [pair._asdict(), next_pair._asdict()]
-                ),
+                dds,
+                "pair_with_mechanics",
+                lambda **_: pd.DataFrame([pair._asdict(), next_pair._asdict()]),
             )
             for case, changes in cases:
                 global_checkpoint = dict(global_row)
@@ -468,16 +474,10 @@ def test_physical_modes_with_dds_forward_and_restart(
                 assert rejected.read_bytes() == original
             solver.assert_not_called()
             selection.assert_not_called()
-
         original = ordinary.read_bytes()
-        driver._resume_local_inversions_from_pickle(
-            existing_rows=[global_row, resumed_local], results_pkl=ordinary,
-            paired_rows=[pair, next_pair],
-            observed_waveform_data=next_data, waveform_metadata=metadata,
-            outfile_name="ordinary", params=dict(
-                params, local_inversion_workers=1,
-            ), assembly_dict=base, stf_handler=stf,
-        )
+        next_table = pd.DataFrame([pair._asdict(), next_pair._asdict()])
+        monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: next_table)
+        resume(SimpleNamespace(waveform_data=next_data, metadata=metadata))
         assert ordinary.read_bytes().startswith(original)
         _, first, second = load_pickle_stream(ordinary)
         assert second["rec_n"] == 43
@@ -491,7 +491,7 @@ def test_physical_modes_with_dds_forward_and_restart(
     params["local_restart"] = dict(
         enabled=True, pickle_path=path, additional_iterations=1,
     )
-    continued = continue_saved_waveform(
+    continued = continuation.continue_saved_waveform(
         paired=paired, observed_waveform_data=data, waveform_metadata=metadata,
         stf_handler=stf, params=params, base_assembly=base,
         infile_path=tmp_path / "synthetic.tsv",

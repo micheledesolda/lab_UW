@@ -54,28 +54,18 @@ def _interpolate_saved_model_profile(
     target_axis: np.ndarray,
     *,
     quantity: str,
+    check_domain: bool = True,
 ) -> np.ndarray:
     """Transfer a saved nodal profile to an equivalent rebuilt grid."""
 
     saved_axis = np.asarray(saved_axis, dtype=float).reshape(-1)
     saved_profile = np.asarray(saved_profile, dtype=float).reshape(-1)
     target_axis = np.asarray(target_axis, dtype=float).reshape(-1)
-    if saved_axis.size != saved_profile.size or saved_axis.size < 2:
-        raise RuntimeError(
-            f"saved {quantity} profile is inconsistent with its spatial axis"
-        )
-    if not np.all(np.diff(saved_axis) > 0.0):
-        raise RuntimeError("saved spatial axis is not strictly increasing")
+    from lab_uw.data_io.adaptive_checkpoint import require_profile_domain
 
-    span = max(float(saved_axis[-1] - saved_axis[0]), 1.0e-15)
-    endpoint_error = max(
-        abs(float(target_axis[0] - saved_axis[0])),
-        abs(float(target_axis[-1] - saved_axis[-1])),
-    )
-    if endpoint_error > 0.02 * span:
-        raise RuntimeError(
-            f"cannot resume {quantity}: rebuilt and saved domains differ by "
-            f"{endpoint_error:.6g} cm"
+    if check_domain:
+        require_profile_domain(
+            saved_axis, saved_profile, target_axis[[0, -1]], quantity
         )
     if (
         saved_axis.size == target_axis.size
@@ -131,38 +121,8 @@ def require_global_material(row, params):
         )
 
 
-def require_ordinary_local_objective(row, stf_handler, params):
-    if "global_material_mode" not in params:
-        return
-    from lab_uw.processing.windows import local_objective_settings
-
-    saved = row.get("ordinary_local_objective")
-    if saved != local_objective_settings(stf_handler, params):
-        raise ValueError(
-            "Ordinary local objective contract differs or is missing; "
-            "use the original settings or regenerate the checkpoint."
-        )
-
-
-def rebuild_saved_model(
-    *,
-    saved_row: Dict[str, Any],
-    global_row: Dict[str, Any],
-    paired_row,
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
-    params: Dict[str, Any],
-    base_assembly: Dict[str, Any],
-) -> tuple[Dict[str, Any], UltrasonicModeler]:
-    """Rebuild the model and inject saved profiles and scalar metadata.
-
-    Callers continuing a local run restore the runtime checkpoint after
-    this initialization and verify the source and the observed record.
-    """
-    require_saved_source(global_row, stf_handler)
-    require_saved_source(saved_row, stf_handler)
-
+def require_rebuildable_reference(global_row: dict) -> None:
+    """Reject reference operators the ordinary local solver cannot restore."""
     if (
         global_row.get("teeth_bank_metadata") is not None
         or global_row.get("teeth_continuous_metadata") is not None
@@ -173,7 +133,11 @@ def rebuild_saved_model(
             "legacy FD inversion."
         )
 
-    require_global_material(global_row, params)
+
+def assemble_saved_dds(
+    saved_row: dict, global_row: dict, paired_row, params: dict, base_assembly: dict
+) -> dict:
+    """Prepare the saved DDS geometry and layer means without propagation."""
     assembly = deepcopy(base_assembly)
     update_assembly_dict_with_mech_data(assembly, paired_row)
 
@@ -233,6 +197,37 @@ def rebuild_saved_model(
                 float(gouge_density),
             )
         )
+    return assembly
+
+
+def rebuild_saved_model(
+    *,
+    saved_row: Dict[str, Any],
+    global_row: Dict[str, Any],
+    paired_row,
+    observed_waveform_data: np.ndarray,
+    waveform_metadata: Dict[str, Any],
+    stf_handler: UltrasonicDataHandler,
+    params: Dict[str, Any],
+    base_assembly: Dict[str, Any],
+    prepared_assembly: dict | None = None,
+) -> tuple[Dict[str, Any], UltrasonicModeler]:
+    """Rebuild the model and inject saved profiles and scalar metadata.
+
+    Callers continuing a local run restore the runtime checkpoint after
+    this initialization and verify the source and the observed record.
+    """
+    if prepared_assembly is None:
+        require_saved_source(global_row, stf_handler)
+        require_saved_source(saved_row, stf_handler)
+
+        require_rebuildable_reference(global_row)
+        require_global_material(global_row, params)
+    assembly = (
+        assemble_saved_dds(saved_row, global_row, paired_row, params, base_assembly)
+        if prepared_assembly is None
+        else prepared_assembly
+    )
 
     observed_time = np.asarray(
         waveform_metadata["time_ax_waveform"],
@@ -278,21 +273,19 @@ def rebuild_saved_model(
 
     saved_axis = np.asarray(saved_row["x_axis_cm"], dtype=float)
     target_axis = simulation.grid_handler.spatial_axis
-    simulation.velocity_model_handler.velocity_array = (
-        _interpolate_saved_model_profile(
-            saved_axis,
-            saved_row["velocity_profile"],
-            target_axis,
-            quantity="velocity",
-        )
+    simulation.velocity_model_handler.velocity_array = _interpolate_saved_model_profile(
+        saved_axis,
+        saved_row["velocity_profile"],
+        target_axis,
+        quantity="velocity",
+        check_domain=prepared_assembly is None,
     )
-    simulation.velocity_model_handler.damping_array = (
-        _interpolate_saved_model_profile(
-            saved_axis,
-            saved_row["damping_profile"],
-            target_axis,
-            quantity="damping",
-        )
+    simulation.velocity_model_handler.damping_array = _interpolate_saved_model_profile(
+        saved_axis,
+        saved_row["damping_profile"],
+        target_axis,
+        quantity="damping",
+        check_domain=prepared_assembly is None,
     )
     if saved_row.get("density_profile") is not None:
         simulation.velocity_model_handler.density_array = (
@@ -301,6 +294,7 @@ def rebuild_saved_model(
                 saved_row["density_profile"],
                 target_axis,
                 quantity="density",
+                check_domain=prepared_assembly is None,
             )
         )
 

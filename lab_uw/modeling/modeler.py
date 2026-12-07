@@ -1,7 +1,7 @@
 """Stateful 1D simulation and inversion entry points."""
 
-from copy import deepcopy
 import pathlib
+from copy import deepcopy
 from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -19,7 +19,7 @@ from lab_uw.modeling.geometry import (
     VelocityModel1D_DDS,
     VelocityModel1D_SingleBlock,
 )
-from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.grid import Grid1D, SimulationTime, model_grid_length
 from lab_uw.modeling.operators import Receiver1D, Source1D
 from lab_uw.processing.spectra import compare_arrival_spectra
 from lab_uw.processing.windows import sample_interval_mask
@@ -439,7 +439,6 @@ class UltrasonicModeler:
         )
         self.receiver_position = assembly_dict.get("receiver_position", 0.0)
 
-        # For either "dds" or "block", we retrieve pzt and pla widths:
         if self.geometry_type.lower() == "dds":
             # Double-Direct-Shear geometry
             side1_params = assembly_dict["side1_params"]
@@ -461,11 +460,12 @@ class UltrasonicModeler:
 
         else:
             raise ValueError(f"Unknown geometry_type: {self.geometry_type}.")
-
-        # Include explicit transducer layers in the legacy grid.
-        total_length = float(np.sum(self.sample_dimensions))
-        if self.embedding_mode == "legacy_stack":
-            total_length += 2 * pla_layer_width + 2 * pzt_layer_width
+        total_length = model_grid_length(
+            self.sample_dimensions,
+            self.embedding_mode,
+            pla_layer_width,
+            pzt_layer_width,
+        )
         grid_handler = Grid1D(
             cmin=minimum_velocity,
             fmax=frequency_cutoff,

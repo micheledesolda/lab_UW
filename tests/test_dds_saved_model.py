@@ -210,6 +210,7 @@ def test_elastic_global_row_published_before_local(
     import local_optimization_FWI_velocity_1D as driver
     from lab_uw.configuration.experiment import load_experiment
     from lab_uw.visualization import material_maps
+    from lab_uw.workflows import dds
 
     result, assembly, stf = global_winner
     result.update(
@@ -247,9 +248,7 @@ def test_elastic_global_row_published_before_local(
         "source_gain_scan", "wave_difference_diagnostic",
     ):
         params[key]["enabled"] = False
-    monkeypatch.setattr(
-        driver, "build_time_paired_waveform_mech_table", lambda **_: paired,
-    )
+    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
     monkeypatch.setattr(
         driver, "global_search_homogeneus", lambda **_: result,
     )

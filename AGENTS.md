@@ -1,15 +1,48 @@
-# Istruzioni per lab_UW
+# lab_UW — sviluppo continuo
 
-- Controlla lo stato Git e consulta `refactoring_plan.md` per il refactoring o `validation_development_plan.md` per la validazione numerica. Preserva le modifiche preesistenti e affronta un solo intervento circoscritto alla volta.
-- Mantieni Python leggibile, dipendenze esplicite e una sola implementazione per operazione. Evita copie `updated`, `patched` o `vN`.
-- Tieni gli helper privati nel modulo che li usa. Estrai un modulo separato quando serve a un riuso effettivo o a un confine di dipendenza concreto.
-- Da R021, il perimetro di compatibilità è il repository corrente. I pickle storici possono essere rigenerati. Dopo la migrazione dei chiamanti interni elimina i moduli originari completamente trasferiti, incluse le facciate usate solo per compatibilità storica.
-- A ogni consegna elenca i file originari eliminati e indica quanti dei 35 moduli censiti restano nella radice di `lab_uw`.
-- Mantieni in `visual_ispection_standard.py` un unico blocco `USER CONFIGURATION` con le opzioni operative e di esportazione. Il workflow DDS passa le proprie opzioni all’API condivisa.
-- Conserva le funzionalità disabilitate o senza chiamanti interni, salvo una decisione esplicita sulla loro rimozione.
-- Preserva forward, aggiunto, L-BFGS e relative salvaguardie, risultati e checkpoint.
-- Mantieni `gamma=0` come L2 quadratico relativo e preserva il gradiente di `0.5*J_gamma`.
-- Mantieni indipendenti STF, finestra globale e finestra locale. Evita nuove rinormalizzazioni implicite.
-- Preserva l’ispezione del dato effettivamente invertito.
-- Conserva `run_local_source_receiver_inversion` e `run_local_stf_inversion` senza assumere la separabilità PZT.
-- Usa Poetry e controlli pertinenti. Registra esiti e limiti nel piano dell’intervento. I contratti scientifici e i workflow sono riportati in entrambi i piani.
+## Ambito delle modifiche
+
+- Verifica Git; preserva modifiche locali, indice e stash. Un intervento verificabile alla volta; commit solo se autorizzati.
+- Usa solo `refactoring_plan.md` e `validation_development_plan.md`, secondo il compito. Aggiorna la scheda pertinente; niente piani, audit o inventari paralleli.
+- Il refactoring conserva comportamento e prodotti. Cambi scientifici o dei contratti sono espliciti e verificati separatamente.
+
+## Architettura e contenimento della crescita
+
+- Ogni operazione ha una sola implementazione. Riusa il proprietario esistente. Nuovi moduli richiedono responsabilità distinte, riuso concreto o separazione di dipendenze: la lunghezza, da sola, non basta.
+- I kernel numerici non dipendono da CLI, workflow, lettori o grafica. I workflow compongono API; gli ingressi utente gestiscono configurazione. La grafica riceve risultati espliciti.
+- Nessuna lettura applicativa, grafica, processo o modifica globale all'import. Il calcolo senza figure non inizializza la grafica.
+- Usa funzioni per calcoli senza stato, classi per stato e invarianti coesi. Preferisci composizione; evita gerarchie profonde, classi contenitore e deleghe senza responsabilità propria.
+- Gli helper di un solo modulo restano privati. Riusa lettura, preparazione e renderer; non duplicare percorsi per aggiungere opzioni.
+- Migra i chiamanti e rimuovi implementazioni sostituite e facciate storiche. Niente copie `updated`, `patched`, `vN` o codice commentato. La sola assenza di chiamanti interni non autorizza il ritiro di funzionalità utente.
+
+## Stile e contratti Python
+
+- PEP 8 e PEP 257; identificatori, docstring e documentazione d'uso in inglese. Un formatter: Ruff, 88 caratteri. Non riformattare file estranei al delta.
+- Nomi descrittivi e type hint sulle API pubbliche. Documenta contratto, unità, forme degli array e ipotesi; commenta le scelte, senza ripetere il codice.
+- Riduci duplicazioni e ramificazioni, non la leggibilità: niente istruzioni compresse, abbreviazioni criptiche o wrapper per aggirare metriche.
+- Valida al confine responsabile, secondo l'operazione. Niente vincoli condivisi più restrittivi del necessario, fallback scientifici silenziosi, `except BaseException` o errori soppressi. Una correzione risolve la causa; non nasconde il difetto con valori predefiniti.
+
+## Soglie e applicazione progressiva
+
+Le seguenti sono soglie di progetto per le nuove unità di produzione:
+
+| Misura | Soglia |
+|---|---:|
+| Funzione o metodo | 80 righe fisiche, firma e docstring incluse |
+| Modulo | 400 righe fisiche |
+| Complessità ciclomatica per funzione | 10, regola Ruff C901 |
+| Annidamento di controllo | 3 livelli all'interno della funzione |
+
+- Le deroghe identificano simbolo, motivo e verifica nella scheda esistente. Niente suddivisioni artificiali, esclusioni globali o soppressioni immotivate.
+- Le eccedenze esistenti non peggiorano senza motivazione puntuale; le nuove funzioni rispettano le soglie. Niente riscritture estranee al compito.
+- Oltre 15 metodi pubblici o 25 totali riesamina la classe. Nessun tetto rigido di 100 righe: non creare classi di sola delega.
+- Centralizza configurazione in `pyproject.toml`; usa gli stessi controlli locali e in CI. Misura le eccedenze pregresse per file/simbolo e blocca nuovi peggioramenti; non azzerare la base. Non dichiarare automatici controlli ancora assenti.
+
+## Invarianti scientifiche e verifiche
+
+- Preserva forward, aggiunto, L-BFGS, salvaguardie, risultati e ripartenze. `gamma=0`: L2 quadratica relativa; gradiente di `0.5*J_gamma`.
+- STF e finestre globale/locale restano indipendenti. Niente normalizzazioni, guadagni, ritardi, segni o unità cambiati implicitamente. L'ispezione usa il dato effettivamente invertito.
+- Conserva `run_local_source_receiver_inversion` e `run_local_stf_inversion` nei rispettivi contratti. Tx e Rx non sono assunti separabili; entrambi esercitano reazione meccanica.
+- `visual_ispection_standard.py` mantiene un solo blocco `USER CONFIGURATION`; il DDS usa la stessa API di ispezione.
+- Usa Poetry: controlli di qualità disponibili, test pertinenti e `git diff --check`. Verifica equivalenza nel refactoring e coerenza numerica se cambia la derivata. Equivalenza software e validazione fisica restano distinte.
+- Riepilogo breve: cambi, rimozioni, saldo delle righe applicative con motivo della crescita, verifiche ed evidenze riusate, limiti. Nessun test speculare all'implementazione o campagna sui percorsi invariati. Il censimento dei 35 moduli resta nello storico.

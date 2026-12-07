@@ -7,38 +7,36 @@ if __name__ == "__main__":
     os.environ["MPLBACKEND"] = "Agg"
     os.environ["NUMBA_THREADING_LAYER"] = "workqueue"
 
-from pathlib import Path
-from copy import deepcopy
-from collections import Counter, deque
 import pickle
 import queue
 import time as tm
 import traceback
-import numpy as np
-from multiprocessing import Pool, get_context
-from typing import Any, Dict, Optional, Tuple, Union
+from collections import deque
+from copy import deepcopy
 from itertools import product
-import matplotlib.pyplot as plt
+from multiprocessing import Pool, get_context
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple, Union
 
+import matplotlib.pyplot as plt
+import numpy as np
+
+from lab_uw.data_io.adaptive_results import (  # noqa: E402
+    apply_checkpoint_runtime,
+    build_global_result_row,
+    build_local_result_row,
+    capture_local_continuation_state,
+    restore_local_continuation_state,
+)
 from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
-from lab_uw.modeling.geometry import (  # noqa: E402
-    block_density_from_metadata, compute_dds_travel_time, extended_dds_velocity_limits,
-    legacy_dds_velocity_limits, predict_event_windows,
-    with_common_gouge_density, with_dds_gouge_thicknesses,
+from lab_uw.execution.local import (  # noqa: E402
+    build_local_inversion_lanes,
+    local_refine_waveform,
+    resolve_worker_count,
 )
-from lab_uw.workflows.continuation import (  # noqa: E402
-    rebuild_saved_model, require_global_material,
-    require_ordinary_local_objective,
-)
-from lab_uw.workflows.dds import (  # noqa: E402
-    optional_search_inputs, optional_search_ppw, run_dds_forward,
-)
-from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
-from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.processing.windows import (  # noqa: E402
-    evaluate_snr,
-    global_direct_window,
-    sample_interval_mask,
+from lab_uw.execution.selection import (  # noqa: E402
+    select_mechanical_records,
+    update_assembly_dict_with_mech_data,
 )
 from lab_uw.inversion.candidates import (  # noqa: E402
     build_constant_time_contrast_candidates,
@@ -47,27 +45,33 @@ from lab_uw.inversion.candidates import (  # noqa: E402
     material_candidates,
     select_thickness_minimum,
 )
+from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.inversion.search_profiles import joint_misfit_grid  # noqa: E402
+from lab_uw.modeling.geometry import (  # noqa: E402
+    block_density_from_metadata,
+    compute_dds_travel_time,
+    extended_dds_velocity_limits,
+    legacy_dds_velocity_limits,
+    predict_event_windows,
+    with_common_gouge_density,
+    with_dds_gouge_thicknesses,
+)
+from lab_uw.modeling.modeler import UltrasonicModeler  # noqa: E402
+from lab_uw.processing.windows import (  # noqa: E402
+    evaluate_snr,
+    global_direct_window,
+    sample_interval_mask,
+)
 from lab_uw.visualization.material_maps import (  # noqa: E402
     plot_density_search,
     plot_gouge_thickness_search,
     plot_joint_kinematic_search,
     plot_velocity_contrast_search,
 )
-
-from lab_uw.data_io.adaptive_results import (  # noqa: E402
-    build_global_result_row, build_local_result_row,
-    capture_local_continuation_state, is_global_result_row,
-    load_pickle_stream,
-    apply_checkpoint_runtime, restore_checkpoint_runtime,
-    restore_local_continuation_state,
-)
-from lab_uw.execution.selection import (  # noqa: E402
-    build_time_paired_waveform_mech_table,
-    select_mechanical_records, update_assembly_dict_with_mech_data,
-)
-from lab_uw.execution.local import (  # noqa: E402
-    local_refine_waveform, resolve_worker_count,
+from lab_uw.workflows.dds import (  # noqa: E402
+    optional_search_inputs,
+    optional_search_ppw,
+    run_dds_forward,
 )
 
 
@@ -331,28 +335,6 @@ def _run_local_inversion_chunk_process(
     result_queue.close()
     result_queue.join_thread()
 
-def _build_local_inversion_lanes(
-    paired_rows,
-    remaining_positions: list[int],
-    anchor_stride: int,
-) -> list[list[int]]:
-    """Split valid records into interlaced chains separated by a fixed stride."""
-
-    if anchor_stride < 1:
-        raise ValueError("local_anchor_stride must be at least 1")
-
-    valid_positions = [
-        position
-        for position in remaining_positions
-        if np.isfinite(getattr(paired_rows[position], "Index", np.nan))
-    ]
-    return [
-        valid_positions[offset::anchor_stride]
-        for offset in range(min(anchor_stride, len(valid_positions)))
-        if valid_positions[offset::anchor_stride]
-    ]
-
-
 def _chunk_local_inversion_lane(
     row_positions: list[int],
     records_per_worker: int,
@@ -389,7 +371,7 @@ def _run_parallel_local_inversions(
     records_per_worker = int(params.get("local_records_per_worker", 3))
 
     if lane_specs is None:
-        lanes = _build_local_inversion_lanes(
+        lanes = build_local_inversion_lanes(
             paired_rows,
             remaining_positions,
             anchor_stride,
@@ -617,339 +599,6 @@ def _run_parallel_local_inversions(
         result_queue.join_thread()
 
 
-def _paired_position_lookup(paired_rows) -> Dict[int, int]:
-    """Map the persisted waveform index to its current paired-row position."""
-
-    lookup = {}
-    for position, row in enumerate(paired_rows):
-        if not np.isfinite(getattr(row, "Index", np.nan)):
-            continue
-        waveform_index = int(row.uw_idx)
-        if waveform_index in lookup:
-            raise RuntimeError(
-                f"paired table contains duplicate uw_idx={waveform_index}"
-            )
-        lookup[waveform_index] = position
-    return lookup
-
-
-def _infer_resume_anchor_stride(
-    local_rows_in_stream: list[Dict[str, Any]],
-    position_by_waveform_index: Dict[int, int],
-    configured_stride: int,
-) -> int:
-    """Recover the scientific lane stride used by a legacy pickle."""
-
-    stored_values = {
-        int(row["local_anchor_stride"])
-        for row in local_rows_in_stream
-        if row.get("local_anchor_stride") is not None
-    }
-    if len(stored_values) > 1:
-        raise RuntimeError(
-            "pickle contains incompatible local_anchor_stride values: "
-            f"{sorted(stored_values)}"
-        )
-    if stored_values:
-        return stored_values.pop()
-
-    positions = []
-    for row in local_rows_in_stream:
-        waveform_index = int(row["idx_wave"])
-        if waveform_index not in position_by_waveform_index:
-            raise RuntimeError(
-                "saved waveform is absent from the current paired table: "
-                f"idx_wave={waveform_index}"
-            )
-        positions.append(position_by_waveform_index[waveform_index])
-
-    positive_steps = [
-        following - previous
-        for previous, following in zip(positions, positions[1:])
-        if following > previous
-    ]
-    if not positive_steps:
-        return configured_stride
-
-    counts = Counter(positive_steps)
-    inferred_stride, occurrences = counts.most_common(1)[0]
-    # A single positive jump may merely be the boundary between asynchronously
-    # returned lanes.  Require repeated evidence before overriding the config.
-    if occurrences < 2:
-        return configured_stride
-    return int(inferred_stride)
-
-
-def _resume_checkpoint_state(
-    *,
-    saved_row: Dict[str, Any],
-    global_row: Dict[str, Any],
-    paired_row,
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
-    params: Dict[str, Any],
-    base_assembly: Dict[str, Any],
-) -> tuple[Dict[str, Any], UltrasonicModeler, Dict[str, Any]]:
-    assembly, simulation = rebuild_saved_model(
-        saved_row=saved_row,
-        global_row=global_row,
-        paired_row=paired_row,
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
-        params=params,
-        base_assembly=base_assembly,
-    )
-    stored_state = saved_row.get("local_continuation_state")
-    if stored_state is None:
-        stored_state = saved_row.get("global_continuation_state")
-    if params.get("global_material_mode"):
-        if stored_state is None or "restart_runtime" not in stored_state:
-            raise ValueError(
-                "DDS material resume requires a complete runtime checkpoint"
-            )
-        if not is_global_result_row(saved_row):
-            from lab_uw.inversion.parameters import require_checkpoint_policy
-
-            require_checkpoint_policy(stored_state, params)
-        assembly = restore_local_continuation_state(simulation, stored_state)
-        restore_checkpoint_runtime(
-            simulation, stored_state,
-            observed_waveform_data[int(paired_row.uw_idx)],
-            waveform_metadata["time_ax_waveform"],
-        )
-    continuation_state = (
-        deepcopy(stored_state)
-        if stored_state is not None
-        else capture_local_continuation_state(assembly, simulation)
-    )
-    return assembly, simulation, continuation_state
-
-
-def _resume_local_inversions_from_pickle(
-    *,
-    existing_rows: list[Dict[str, Any]],
-    results_pkl: Path,
-    paired_rows,
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    outfile_name: str,
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
-) -> None:
-    """Append only the local inversions missing from an existing stream."""
-
-    global_rows = [row for row in existing_rows if is_global_result_row(row)]
-    if len(global_rows) != 1:
-        raise RuntimeError(
-            "resume requires exactly one global-search row; found "
-            f"{len(global_rows)}"
-        )
-    global_row = global_rows[0]
-    require_ordinary_local_objective(global_row, stf_handler, params)
-    local_rows_in_stream = [
-        row for row in existing_rows if not is_global_result_row(row)
-    ]
-    position_by_waveform_index = _paired_position_lookup(paired_rows)
-
-    global_waveform_index = int(global_row["idx_wave"])
-    if global_waveform_index not in position_by_waveform_index:
-        raise RuntimeError(
-            "global pickle row does not belong to the current input data: "
-            f"idx_wave={global_waveform_index}"
-        )
-    anchor_position = position_by_waveform_index[global_waveform_index]
-
-    local_row_by_position = {}
-    for row in local_rows_in_stream:
-        waveform_index = int(row["idx_wave"])
-        if waveform_index not in position_by_waveform_index:
-            raise RuntimeError(
-                "local pickle row does not belong to the current input data: "
-                f"idx_wave={waveform_index}"
-            )
-        position = position_by_waveform_index[waveform_index]
-        if position in local_row_by_position:
-            raise RuntimeError(
-                "pickle contains duplicate local inversion for paired "
-                f"position {position}, idx_wave={waveform_index}"
-            )
-        local_row_by_position[position] = row
-
-    configured_stride = int(params.get("local_anchor_stride", 10))
-    resume_stride = _infer_resume_anchor_stride(
-        local_rows_in_stream,
-        position_by_waveform_index,
-        configured_stride,
-    )
-    if resume_stride != configured_stride:
-        print(
-            "resume: existing pickle was generated with "
-            f"local_anchor_stride={resume_stride}; overriding the current "
-            f"value {configured_stride} only for this file",
-            flush=True,
-        )
-    resume_params = dict(params)
-    resume_params["local_anchor_stride"] = resume_stride
-
-    anchor_saved_row = local_row_by_position.get(
-        anchor_position,
-        global_row,
-    )
-    (
-        anchor_assembly,
-        anchor_simulation,
-        anchor_state,
-    ) = _resume_checkpoint_state(
-        saved_row=anchor_saved_row,
-        global_row=global_row,
-        paired_row=paired_rows[anchor_position],
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
-        params=resume_params,
-        base_assembly=assembly_dict,
-    )
-
-    # If the interruption happened after the global search but before the
-    # anchor's local refinement, finish and checkpoint that record first.
-    if anchor_position not in local_row_by_position:
-        anchor_rec_n = int(anchor_assembly["rec_n"])
-        result_local = local_refine_waveform(
-            outfile_name=outfile_name + f"_rec_n_{anchor_rec_n}",
-            params=resume_params,
-            assembly_dict=anchor_assembly,
-            simulation=anchor_simulation,
-            stf_handler=stf_handler,
-        )
-        anchor_simulation = result_local.get("simulation_handler")
-        if anchor_simulation is None:
-            raise RuntimeError("resume could not refine the anchor waveform")
-        anchor_local_row = build_local_result_row(
-            rec_n=anchor_rec_n,
-            assembly_dict=anchor_assembly,
-            simulation=anchor_simulation,
-            result_local=result_local,
-        )
-        anchor_local_row["local_anchor_stride"] = resume_stride
-        anchor_local_row["local_records_per_worker"] = int(
-            resume_params.get("local_records_per_worker", 3)
-        )
-        with open(results_pkl, "ab") as stream:
-            pickle.dump(
-                anchor_local_row,
-                stream,
-                protocol=pickle.HIGHEST_PROTOCOL,
-            )
-            stream.flush()
-        local_row_by_position[anchor_position] = anchor_local_row
-        anchor_state = deepcopy(
-            anchor_local_row["local_continuation_state"]
-        )
-
-    all_lanes = _build_local_inversion_lanes(
-        paired_rows,
-        list(range(anchor_position + 1, len(paired_rows))),
-        resume_stride,
-    )
-    lane_specs = []
-    state_cache = {anchor_position: anchor_state}
-    completed_positions = set(local_row_by_position)
-    expected_positions = {anchor_position}
-
-    for lane_id, lane in enumerate(all_lanes):
-        expected_positions.update(lane)
-        prefix_length = 0
-        while (
-            prefix_length < len(lane)
-            and lane[prefix_length] in completed_positions
-        ):
-            prefix_length += 1
-        completed_after_gap = [
-            position
-            for position in lane[prefix_length:]
-            if position in completed_positions
-        ]
-        if completed_after_gap:
-            raise RuntimeError(
-                "pickle has a gap inside continuation lane "
-                f"{lane_id + 1}: completed positions after the gap are "
-                f"{completed_after_gap[:10]}"
-            )
-        if prefix_length == len(lane):
-            continue
-
-        checkpoint_position = (
-            lane[prefix_length - 1]
-            if prefix_length > 0
-            else anchor_position
-        )
-        if checkpoint_position not in state_cache:
-            checkpoint_row = local_row_by_position[checkpoint_position]
-            _, _, checkpoint_state = _resume_checkpoint_state(
-                saved_row=checkpoint_row,
-                global_row=global_row,
-                paired_row=paired_rows[checkpoint_position],
-                observed_waveform_data=observed_waveform_data,
-                waveform_metadata=waveform_metadata,
-                stf_handler=stf_handler,
-                params=resume_params,
-                base_assembly=assembly_dict,
-            )
-            state_cache[checkpoint_position] = checkpoint_state
-
-        lane_specs.append(
-            {
-                "lane_id": lane_id,
-                "positions": lane[prefix_length:],
-                "continuation_state": state_cache[checkpoint_position],
-            }
-        )
-
-    unexpected = completed_positions - expected_positions
-    if unexpected:
-        raise RuntimeError(
-            "pickle contains local rows outside the reconstructed lanes: "
-            f"{sorted(unexpected)[:10]}"
-        )
-
-    completed_local = len(local_row_by_position)
-    total_local = len(expected_positions)
-    missing_local = total_local - completed_local
-    print(
-        "resume: "
-        f"{completed_local}/{total_local} local inversions already saved; "
-        f"continuing {missing_local} missing records in "
-        f"{len(lane_specs)} active lanes",
-        flush=True,
-    )
-    if not lane_specs:
-        return
-
-    parallel_rows = _run_parallel_local_inversions(
-        paired_rows=paired_rows,
-        remaining_positions=[],
-        observed_waveform_data=observed_waveform_data,
-        outfile_name=outfile_name,
-        params=resume_params,
-        assembly_seed=anchor_assembly,
-        simulation_seed=anchor_simulation,
-        stf_handler=stf_handler,
-        lane_specs=lane_specs,
-    )
-    with open(results_pkl, "ab") as stream:
-        for _, resumed_row in parallel_rows:
-            pickle.dump(
-                resumed_row,
-                stream,
-                protocol=pickle.HIGHEST_PROTOCOL,
-            )
-            stream.flush()
-
-
-# Function Definitions
 def process_uw_file(
     infile_path: Path,
     uw_data_handler: UltrasonicDataHandler,
@@ -969,55 +618,41 @@ def process_uw_file(
     """
 
     from lab_uw.configuration.experiment import (
-        validate_global_search, validate_preselection_entry,
+        validate_global_search,
+        validate_preselection_entry,
     )
-    from lab_uw.workflows.adaptive_preselection import (
-        load_preselection, select_and_export,
-    )
-    from lab_uw.workflows.local_report import write_local_summary
-    from lab_uw.execution import independent, sequential
+    from lab_uw.execution.local import adaptive_dispatch
     from lab_uw.execution.selection import (
-        annotate_global, enabled, is_independent, prepare_params, trace_index,
+        annotate_global,
+        enabled,
+        is_independent,
+        prepare_params,
+        trace_index,
+        write_json,
+    )
+    from lab_uw.workflows.adaptive_preselection import select_and_export
+    from lab_uw.workflows.dds import load_dds_preselection, pair_dds_waveforms
+    from lab_uw.workflows.local_report import write_local_summary
+    from lab_uw.workflows.ordinary_resume import (
+        plan_ordinary_resume,
+        read_ordinary_checkpoint,
+        resume_ordinary_local_inversions,
     )
 
     validate_global_search(params)
     validate_preselection_entry(params)
-    saved = None
-    npz = params.get("adaptive_noise_preselection", {}).get("input_npz")
-    if npz:
-        wave = configuration["wave_type"] if configuration else assembly_dict[
-            "wave_type"
-        ]
-        saved = load_preselection(
-            npz, params, wave, update_assembly_dict_with_mech_data,
-            configuration=configuration,
-        )
-        print(
-            f"Loaded saved adaptive preselection: {npz} "
-            f"({len(saved['paired'])} selected waves). Starting sequential "
-            "inversion or resuming saved results.",
-            flush=True,
-        )
+    saved = load_dds_preselection(params, assembly_dict, configuration)
+    if saved is not None:
         infile_path = saved["input_file"]
         stf_handler = saved["stf"]
         assembly_dict = saved["assembly"]
-    if configuration is not None:
-        configuration = {**configuration, "input_file": infile_path}
+    configuration = (
+        None if configuration is None else {**configuration, "input_file": infile_path}
+    )
 
-    if is_independent(params):
-        from functools import partial
-
-        run_sequence = partial(
-            independent.run_sequence,
-            run_workers=_run_parallel_local_inversions,
-        )
-        resume_file = partial(
-            independent.resume_file,
-            run_workers=_run_parallel_local_inversions,
-        )
-    else:
-        run_sequence = sequential.run_sequence
-        resume_file = sequential.resume_file
+    run_sequence, resume_file = adaptive_dispatch(
+        _run_parallel_local_inversions, params
+    )
     params = prepare_params(params)
     params = dict(
         params, plot_objective_maps=_plot_objective_maps_enabled(params),
@@ -1030,12 +665,8 @@ def process_uw_file(
     last_good_result = {"simulation_handler": None}
 
     if saved is None:
-        observed_waveform_data = uw_data_handler.waveform_data
-        waveform_metadata = uw_data_handler.metadata
-        paired = build_time_paired_waveform_mech_table(
-            observed_waveform_data=observed_waveform_data,
-            waveform_metadata=waveform_metadata,
-            mechanical_dataframe=mechanical_dataframe,
+        observed_waveform_data, waveform_metadata, paired = pair_dds_waveforms(
+            uw_data_handler, mechanical_dataframe
         )
     else:
         observed_waveform_data = saved["waveforms"]
@@ -1057,33 +688,36 @@ def process_uw_file(
         )
         return
     results_pkl = outfile_path.with_suffix(".pkl")
-    existing_rows = []
-    if (
-        not enabled(params)
-        and not params.get("source_gain_scan", {}).get("enabled")
-        and not any(
-            params.get(key, {}).get("enabled")
-            and params[key].get("only")
-            for key in (
-                "mechanical_selection_inspection",
-                "wave_difference_diagnostic",
-            )
-        )
-        and params.get("resume_from_pickle", True)
-        and params.get("run_local_inversion", True)
-        and results_pkl.exists()
-        and results_pkl.stat().st_size > 0
-    ):
-        existing_rows = load_pickle_stream(results_pkl)
-        global_rows = [r for r in existing_rows if is_global_result_row(r)]
-        if len(global_rows) != 1:
-            raise ValueError("Ordinary resume requires one global checkpoint")
-        require_global_material(global_rows[0], params)
-        require_ordinary_local_objective(global_rows[0], stf_handler, params)
+    ordinary_checkpoint = read_ordinary_checkpoint(results_pkl, params, stf_handler)
+    pending_selection = []
+
+    def queue_selection(path, payload):
+        pending_selection.append((path, payload))
+
     if saved is None:
         paired = select_mechanical_records(
-            paired, mechanical_dataframe, params, infile_path,
+            paired,
+            mechanical_dataframe,
+            params,
+            infile_path,
+            write=write_json if ordinary_checkpoint is None else queue_selection,
         )
+    ordinary_plan = None
+    if ordinary_checkpoint is not None and not paired.empty:
+        paired_rows = list(paired.itertuples(index=False))
+        ordinary_plan = plan_ordinary_resume(
+            ordinary_checkpoint,
+            paired_rows,
+            params,
+            observed_waveform_data,
+            waveform_metadata["time_ax_waveform"],
+            stf_handler,
+            assembly_dict,
+        )
+        if not ordinary_plan.seed_assemblies:
+            return
+    for path, payload in pending_selection:
+        write_json(path, payload)
     if saved is not None:
         outdir_path_l2norm.mkdir(parents=True, exist_ok=True)
     if configuration is not None:
@@ -1091,6 +725,8 @@ def process_uw_file(
             save_effective_configuration,
         )
 
+        outdir_path_l2norm.mkdir(parents=True, exist_ok=True)
+        params["outdir_path_image"].mkdir(parents=True, exist_ok=True)
         save_effective_configuration(
             outdir_path_l2norm, configuration, params
         )
@@ -1187,7 +823,9 @@ def process_uw_file(
     ):
         return
 
-    paired_rows = list(paired.itertuples(index=False))
+    paired_rows = (
+        list(paired.itertuples(index=False)) if ordinary_plan is None else paired_rows
+    )
 
 
     # plt.plot(paired["uw_time_s"], paired['normal_stress_MPa'])
@@ -1208,24 +846,23 @@ def process_uw_file(
         )
         write_local_summary(results_pkl, params)
         return
-    if existing_rows:
+    if ordinary_plan is not None:
         print(
-            f"resume: found {len(existing_rows)} complete rows in "
+            f"resume: found {1 + len(ordinary_checkpoint[1])} complete rows in "
             f"{results_pkl}",
             flush=True,
         )
-        _resume_local_inversions_from_pickle(
-            existing_rows=existing_rows,
+        resume_ordinary_local_inversions(
+            plan=ordinary_plan,
             results_pkl=results_pkl,
             paired_rows=paired_rows,
             observed_waveform_data=observed_waveform_data,
             waveform_metadata=waveform_metadata,
             outfile_name=outfile_name,
-            params=params,
-            assembly_dict=assembly_dict,
             stf_handler=stf_handler,
+            run_workers=_run_parallel_local_inversions,
         )
-        del existing_rows
+        del ordinary_checkpoint
         write_local_summary(results_pkl, params)
         print(
             f"--- {tm.time() - start_time:.2f} seconds for resuming "
@@ -2997,8 +2634,6 @@ def main():
     ):
         results = configuration["outdir_path_l2norm"]
         images = configuration["outdir_path_image"]
-        results.mkdir(parents=True, exist_ok=True)
-        images.mkdir(parents=True, exist_ok=True)
         params["outdir_path_l2norm"] = results
         params["outdir_path_image"] = images
 
@@ -3016,6 +2651,9 @@ def main():
                     "sync_index": sync_index,
                 },
             )
+        else:
+            results.mkdir(parents=True, exist_ok=True)
+            images.mkdir(parents=True, exist_ok=True)
 
 
 if __name__ == "__main__":

@@ -143,17 +143,20 @@ def annotate_source(row, handler):
 
 
 def require_saved_source(row, handler):
-    meta = validate_handler(handler)
-    current = meta['id'] if meta else None
-    if row.get('source_calibration_id') != current:
+    require_saved_source_identity(row, validate_handler(handler))
+
+
+def require_saved_source_identity(row: dict, calibration: dict | None) -> None:
+    """Check a result row against the verified source metadata."""
+    if row.get("source_calibration_id") != (calibration or {}).get("id"):
         raise ValueError(
-            'La sorgente calibrata è cambiata rispetto ai '
-            'risultati salvati: usare una nuova cartella di analisi.'
+            "La sorgente calibrata è cambiata rispetto ai "
+            "risultati salvati: usare una nuova cartella di analisi."
         )
 
 
-def require_checkpoint_source(model, state):
-    saved = state['simulation_attributes'].get('source_calibration')
-    current = getattr(model, 'source_calibration', None)
-    if (saved or {}).get('id') != (current or {}).get('id'):
-        raise ValueError('Checkpoint e sorgente calibrata non corrispondono.')
+def require_checkpoint_source(state: dict, calibration: dict | None) -> None:
+    """Check the runtime source identity before restoring model attributes."""
+    saved = state["simulation_attributes"].get("source_calibration")
+    if (saved or {}).get("id") != (calibration or {}).get("id"):
+        raise ValueError("Checkpoint e sorgente calibrata non corrispondono.")

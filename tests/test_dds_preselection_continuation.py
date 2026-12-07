@@ -117,9 +117,7 @@ def test_sequential_preselection_memory_npz_and_resume(
     if unused_nan:
         traces.waveform_data[6, -1] = np.nan
     paired_reader = Mock(return_value=paired)
-    monkeypatch.setattr(
-        driver, "build_time_paired_waveform_mech_table", paired_reader,
-    )
+    monkeypatch.setattr(dds, "pair_with_mechanics", paired_reader)
     digest = Mock(wraps=selection.update_array_digest)
     monkeypatch.setattr(selection, "update_array_digest", digest)
     path = tmp_path / "input.tsv"
@@ -179,9 +177,8 @@ def test_sequential_preselection_memory_npz_and_resume(
     forbidden = Mock(side_effect=AssertionError("Original input reread"))
     for name in ("load_dds_source", "read_dds_mechanics", "iter_dds_files"):
         monkeypatch.setattr(dds, name, forbidden)
-    for name in ("build_time_paired_waveform_mech_table",
-                 "select_mechanical_records"):
-        monkeypatch.setattr(driver, name, forbidden)
+    monkeypatch.setattr(dds, "pair_with_mechanics", forbidden)
+    monkeypatch.setattr(driver, "select_mechanical_records", forbidden)
     monkeypatch.setattr(adaptive_preselection, "select_and_export", forbidden)
     monkeypatch.setattr(selection, "update_array_digest", forbidden)
     monkeypatch.setattr(dds.UltrasonicDataHandler, "bandpass", forbidden)
@@ -430,9 +427,7 @@ def test_awaiting_confirmation_without_plot(
     traces = _trace_fixture(params, base, paired, time, stf)
     paired = paired.iloc[[0, -1]]
     params["adaptive_noise_preselection"]["enabled"] = False
-    monkeypatch.setattr(
-        driver, "build_time_paired_waveform_mech_table", lambda **_: paired,
-    )
+    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
     monkeypatch.setattr(
         sequential, "gate_decision", lambda *args: (
             False, dict(data_reference_misfit=.15, noise_pair_misfit=.01,
@@ -467,9 +462,7 @@ def test_preselection_rejects_nonfinite_required_samples(
     traces = _trace_fixture(params, base, paired, time, stf)
     traces.waveform_data[6, np.argmin(abs(time - at_us))] = np.nan
     params.update(outdir_path_l2norm=tmp_path, outdir_path_image=tmp_path)
-    monkeypatch.setattr(
-        driver, "build_time_paired_waveform_mech_table", lambda **_: paired,
-    )
+    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
     solver = Mock(side_effect=AssertionError("Solver started"))
     monkeypatch.setattr(driver, "global_search_homogeneus", solver)
     with pytest.raises(ValueError, match=reason):

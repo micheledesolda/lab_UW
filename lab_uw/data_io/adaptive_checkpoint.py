@@ -39,3 +39,42 @@ def reuse_stop_reason(gate_status: str | None) -> str:
     if gate_status == "awaiting_confirmation":
         return "model_reused_pending_change_confirmation"
     return "model_reused_noise_compatible"
+
+
+def require_checkpoint_observations(
+    runtime: Mapping[str, Any], observed: np.ndarray, observed_time: np.ndarray
+) -> None:
+    """Check that the checkpoint used the same prepared trace and clock."""
+    saved = runtime["simulation"]
+    if not np.array_equal(observed_time, saved["observed_time"]) or not np.array_equal(
+        observed,
+        saved["observed_waveform"],
+        equal_nan=True,
+    ):
+        raise ValueError(
+            "Dato o preprocessing diversi da quelli del checkpoint: non "
+            "è la stessa inversione."
+        )
+
+
+def require_profile_domain(saved_axis, saved_profile, endpoints, quantity: str) -> None:
+    """Check a saved nodal profile against the rebuilt spatial domain."""
+    saved_axis = np.asarray(saved_axis, dtype=float).reshape(-1)
+    saved_profile = np.asarray(saved_profile, dtype=float).reshape(-1)
+    if saved_axis.size != saved_profile.size or saved_axis.size < 2:
+        raise RuntimeError(
+            f"saved {quantity} profile is inconsistent with its spatial axis"
+        )
+    if not np.all(np.diff(saved_axis) > 0.0):
+        raise RuntimeError("saved spatial axis is not strictly increasing")
+
+    span = max(float(saved_axis[-1] - saved_axis[0]), 1.0e-15)
+    endpoint_error = max(
+        abs(float(endpoints[0] - saved_axis[0])),
+        abs(float(endpoints[1] - saved_axis[-1])),
+    )
+    if endpoint_error > 0.02 * span:
+        raise RuntimeError(
+            f"cannot resume {quantity}: rebuilt and saved domains differ by "
+            f"{endpoint_error:.6g} cm"
+        )

@@ -890,19 +890,12 @@ def merge_iteration_history(previous, current):
 
 
 def restore_checkpoint_runtime(simulation, state, observed, observed_time):
+    from lab_uw.data_io.adaptive_checkpoint import require_checkpoint_observations
+
     runtime = state.get("restart_runtime")
     if runtime is None:
         return False
-    saved = runtime["simulation"]
-    if not np.array_equal(
-        observed_time, saved["observed_time"]
-    ) or not np.array_equal(
-        observed, saved["observed_waveform"], equal_nan=True,
-    ):
-        raise ValueError(
-            "Dato o preprocessing diversi da quelli del checkpoint: non "
-            "è la stessa inversione."
-        )
+    require_checkpoint_observations(runtime, observed, observed_time)
     apply_checkpoint_runtime(simulation, runtime)
     return True
 
@@ -1001,14 +994,16 @@ def capture_local_continuation_state(
 def restore_local_continuation_state(
     simulation: UltrasonicModeler,
     continuation_state: Dict[str, Any],
+    *,
+    source_checked: bool = False,
 ) -> Dict[str, Any]:
-    """Restore a compact lane checkpoint into a fresh worker-local
-    model.
-    """
+    """Restore a lane state, checking its source unless preflight did so."""
+    if not source_checked:
+        from lab_uw.data_io.calibrated_source import require_checkpoint_source
 
-    from lab_uw.data_io.calibrated_source import require_checkpoint_source
-
-    require_checkpoint_source(simulation, continuation_state)
+        require_checkpoint_source(
+            continuation_state, getattr(simulation, "source_calibration", None)
+        )
 
     simulation.grid_handler.spatial_axis = continuation_state[
         "grid_spatial_axis"
