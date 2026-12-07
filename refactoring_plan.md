@@ -921,3 +921,30 @@ del gate, tutti passati. Ha consultato separatamente le evidenze
 precedenti dei 453 test ordinari, della build Sphinx e della wheel.
 La baseline è stata rimisurata dalla base e le nuove impronte
 conservano le tolleranze già approvate. CI remota non eseguita.
+
+## 37. Metadati comuni dei checkpoint adattivi
+
+Base `5bf00768c290fba26aebc6a26f8e4e5c99ada51d`. Il modulo
+`data_io.adaptive_checkpoint` possiede la serializzazione comune degli
+identificatori del riferimento, del cambio di griglia, della decisione
+e dell'arresto. I runner conservano la provenienza dei valori, la
+gestione del riferimento e il contratto di ripresa. La copia della
+decisione resta propria del runner indipendente, che condivide anche
+la costruzione del proprio contesto fra stima e riuso. Nessun nuovo
+default per chiavi assenti o valori nulli. Saldo applicativo +37 righe.
+
+Prima e dopo, sul caso sintetico DDS già disponibile, confrontati
+sequenziale e indipendente con riferimento invertito, riuso, aggiornamento,
+arresto per budget e ripresa del checkpoint pendente. Identici chiavi,
+ordine, valori e byte degli array, escluso soltanto il campo volatile
+`adaptive_independent.worker_pid`. Passati 50 test pertinenti e il
+controllo qualità nella copia pulita, con baseline invariata. Rimangono
+separati i sei rilievi della configurazione locale di ispezione.
+
+**Chiusura software.** La revisione ha rieseguito le riprese dei
+checkpoint pendenti dei due runner. Le riprese complete confrontate
+mantenevano la stessa griglia. Prove dirette distinte hanno verificato
+il cambio di valori e del numero di nodi della griglia. I 50 test
+della consegna sono evidenze consultate separatamente. La costruzione
+dei metadati comuni dei checkpoint è centralizzata in
+`data_io.adaptive_checkpoint`. Saldo applicativo +37 righe.

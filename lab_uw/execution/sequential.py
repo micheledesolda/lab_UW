@@ -102,6 +102,8 @@ def _write_row(
     decision,
     grid_before,
 ):
+    from lab_uw.data_io import adaptive_checkpoint
+
     row = build_checkpoint_row(assembly, simulation, result)
     stopping = getattr(simulation, "local_stop_diagnostics", None) or {}
     if stopping and stopping.get("initial_misfit") is not None:
@@ -121,17 +123,15 @@ def _write_row(
     row["adaptive_inversion"] = {
         "schema": 1,
         "action": action,
-        "model_origin_rec_n": int(state["reference_rec_n"]),
-        "reference_idx_wave": int(state["reference_idx_wave"]),
-        "reference_position": int(state["reference_position"]),
+        **adaptive_checkpoint.reference_fields(
+            int(state["reference_rec_n"]),
+            int(state["reference_idx_wave"]),
+            int(state["reference_position"]),
+        ),
         "reference_stop_reason": state.get("reference_stop_reason"),
         "reference_ready": state.get("reference_ready", True),
         "stop_reason": (
-            (
-                "model_reused_pending_change_confirmation"
-                if decision.get("gate_status") == "awaiting_confirmation"
-                else "model_reused_noise_compatible"
-            )
+            adaptive_checkpoint.reuse_stop_reason(decision.get("gate_status"))
             if action == "reused"
             else (simulation.local_stop_diagnostics or {}).get(
                 "reason", "budget_exhausted"
@@ -139,12 +139,12 @@ def _write_row(
         ),
         "optimized": action != "reused",
         "selection_source": state.get("selection_source", "sequential_gate"),
-        "geometry_grid_changed": not np.array_equal(
-            grid_before, simulation.grid_handler.spatial_axis
-        ),
-        "decision": decision,
-        "local_stopping": deepcopy(
-            getattr(simulation, "local_stop_diagnostics", None)
+        **adaptive_checkpoint.decision_fields(
+            grid_before,
+            simulation.grid_handler.spatial_axis,
+            decision,
+            getattr(simulation, "local_stop_diagnostics", None),
+            copy_decision=False,
         ),
     }
     pickle.dump(row, stream, protocol=pickle.HIGHEST_PROTOCOL)

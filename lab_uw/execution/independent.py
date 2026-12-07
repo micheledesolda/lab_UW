@@ -217,6 +217,22 @@ def _check_job(row, manifest, position, *, seed_kind, seed_hash):
         )
 
 
+def _checkpoint_with_context(assembly, simulation, result, manifest, params):
+    row = build_checkpoint_row(assembly, simulation, result)
+    row["adaptive_state"] = {
+        "schema": SCHEMA,
+        "fingerprint": manifest["fingerprint"],
+        "independent": True,
+    }
+    row["effective_configuration"] = {
+        "adaptive_inversion": selection.settings(params),
+        "local_optimizer": optimizer_settings(params),
+        "local_misfit_duration_us": params["local_misfit_duration_us"],
+        "local_update_strategy": "material_search",
+    }
+    return row
+
+
 def _run_one(
     context,
     position,
@@ -322,18 +338,9 @@ def _run_one(
     )
     complete = ready or not s["require_verified_reference"]
     entry = manifest["plan"][position]
-    row = build_checkpoint_row(assembly, simulation, result)
-    row["adaptive_state"] = {
-        "schema": SCHEMA,
-        "fingerprint": manifest["fingerprint"],
-        "independent": True,
-    }
-    row["effective_configuration"] = {
-        "adaptive_inversion": selection.settings(params),
-        "local_optimizer": optimizer_settings(params),
-        "local_misfit_duration_us": params["local_misfit_duration_us"],
-        "local_update_strategy": "material_search",
-    }
+    from lab_uw.data_io import adaptive_checkpoint
+
+    row = _checkpoint_with_context(assembly, simulation, result, manifest, params)
     row["adaptive_independent"] = {
         "schema": SCHEMA,
         "fingerprint": manifest["fingerprint"],
@@ -364,18 +371,20 @@ def _run_one(
             )
             + ("" if complete else "_pending")
         ),
-        "model_origin_rec_n": int(assembly["rec_n"]),
-        "reference_idx_wave": int(pair.uw_idx),
-        "reference_position": position,
+        **adaptive_checkpoint.reference_fields(
+            int(assembly["rec_n"]), int(pair.uw_idx), position
+        ),
         "reference_ready": ready,
         "reference_stop_reason": stopping.get("reason"),
         "stop_reason": stopping.get("reason", "budget_exhausted"),
         "optimized": True,
-        "geometry_grid_changed": not np.array_equal(
-            grid_before, simulation.grid_handler.spatial_axis
+        **adaptive_checkpoint.decision_fields(
+            grid_before,
+            simulation.grid_handler.spatial_axis,
+            entry["decision"],
+            stopping,
+            copy_decision=True,
         ),
-        "decision": deepcopy(entry["decision"]),
-        "local_stopping": deepcopy(stopping),
         "initial_model_kind": seed_kind,
         "initial_model_rec_n": manifest["reference_rec_n"],
     }
@@ -495,18 +504,9 @@ def _reuse_row(context, manifest, position, reference):
         stf_handler=context["stf_handler"],
     )
     simulation = result["simulation_handler"]
-    row = build_checkpoint_row(assembly, simulation, result)
-    row["adaptive_state"] = {
-        "schema": SCHEMA,
-        "fingerprint": manifest["fingerprint"],
-        "independent": True,
-    }
-    row["effective_configuration"] = {
-        "adaptive_inversion": selection.settings(p),
-        "local_optimizer": optimizer_settings(p),
-        "local_misfit_duration_us": p["local_misfit_duration_us"],
-        "local_update_strategy": "material_search",
-    }
+    from lab_uw.data_io import adaptive_checkpoint
+
+    row = _checkpoint_with_context(assembly, simulation, result, manifest, p)
     row["adaptive_independent"] = {
         "schema": SCHEMA,
         "fingerprint": manifest["fingerprint"],
@@ -525,29 +525,25 @@ def _reuse_row(context, manifest, position, reference):
         "schema": SCHEMA,
         "mode": "independent",
         "action": "reused",
-        "model_origin_rec_n": origin,
-        "reference_idx_wave": reference["adaptive_inversion"][
-            "reference_idx_wave"
-        ],
-        "reference_position": reference["adaptive_inversion"][
-            "reference_position"
-        ],
+        **adaptive_checkpoint.reference_fields(
+            origin,
+            reference["adaptive_inversion"]["reference_idx_wave"],
+            reference["adaptive_inversion"]["reference_position"],
+        ),
         "reference_ready": True,
         "reference_stop_reason": reference["adaptive_inversion"][
             "reference_stop_reason"
         ],
-        "stop_reason": (
-            "model_reused_pending_change_confirmation"
-            if entry["decision"]["gate_status"] == "awaiting_confirmation"
-            else "model_reused_noise_compatible"
+        "stop_reason": adaptive_checkpoint.reuse_stop_reason(
+            entry["decision"]["gate_status"]
         ),
         "optimized": False,
-        "geometry_grid_changed": not np.array_equal(
-            grid_before, simulation.grid_handler.spatial_axis
-        ),
-        "decision": deepcopy(entry["decision"]),
-        "local_stopping": deepcopy(
-            getattr(simulation, "local_stop_diagnostics", None)
+        **adaptive_checkpoint.decision_fields(
+            grid_before,
+            simulation.grid_handler.spatial_axis,
+            entry["decision"],
+            getattr(simulation, "local_stop_diagnostics", None),
+            copy_decision=True,
         ),
     }
     return row
