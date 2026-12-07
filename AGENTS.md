@@ -12,6 +12,10 @@
 - I kernel numerici non dipendono da CLI, workflow, lettori o grafica. I workflow compongono API; gli ingressi utente gestiscono configurazione. La grafica riceve risultati espliciti.
 - Nessuna lettura applicativa, grafica, processo o modifica globale all'import. Il calcolo senza figure non inizializza la grafica.
 - Usa funzioni per calcoli senza stato, classi per stato e invarianti coesi. Preferisci composizione; evita gerarchie profonde, classi contenitore e deleghe senza responsabilità propria.
+- Define functions at module scope and methods at class scope.
+  Do not define functions inside functions or methods. Make their
+  dependencies explicit. Do not substitute lambdas or generic state
+  containers merely to bypass this rule.
 - Gli helper di un solo modulo restano privati. Riusa lettura, preparazione e renderer; non duplicare percorsi per aggiungere opzioni.
 - Migra i chiamanti e rimuovi implementazioni sostituite e facciate storiche. Niente copie `updated`, `patched`, `vN` o codice commentato. La sola assenza di chiamanti interni non autorizza il ritiro di funzionalità utente.
 

@@ -1069,3 +1069,65 @@ consegna. Qualità superata nella copia pulita, baseline invariata.
 Rieseguite le prove isolate sui limiti del blocco legacy. Il caso
 integrato si arresta su entrambe le versioni alla stessa validazione
 preesistente degli indici di gouge.
+
+## 40. Valutazione del modello nell'inversione locale
+
+Base `d6065cdfb73adbaa8cb31a43733355cc09114aab`. Il modello
+iniziale e le proposte a campo completo condividono propagazione e
+campionamento. I due percorsi condividono interpolazione e impostazioni
+dell'obiettivo. La valutazione a sola traccia conserva il proprio kernel.
+La scala iniziale mantiene l'ordine del confronto adattivo. Il gradiente
+usa il campo e la traccia già accettati, attraverso gli aggiunti esistenti,
+e rilascia le temporanee prima della proposta. Il ciclo conserva direzione,
+ricerca del passo, accettazione, arresto e persistenza. Cache delle prove
+e gestione delle proposte non valide restano nell'ottimizzatore.
+
+`run_medium_properties_inversion` passa da 1.055 a 1.007 righe, con
+C901 73 invariata. Il modulo passa da 1.429 a 1.382 righe, saldo
+applicativo −47. Nessun nuovo modulo o ampliamento della baseline.
+
+Confrontati nove casi DDS sintetici per versione, a gamma 0 e 1,
+con scala ordinaria o calibrata, densità fissa o attiva e coordinate
+fisiche o costitutive. Coincidono esattamente 976 array e 5.277
+scalari, inclusi tracce, obiettivi, gradienti, proposte e stati
+di ripresa. Esclusi quattro percorsi temporanei di pickle.
+Per entrambi i gamma una prova con cinque proposte, una accettata,
+ricalcola il gradiente soltanto due volte. Una prova separata
+inietta una proposta instabile e verifica che la ricerca prosegua.
+Il blocco legacy resta fuori dal perimetro.
+Una prova aggiuntiva Kelvin–Voigt a densità fissa verifica anche
+la ripresa con gamma 1. Coincidono 210 array e 1.135 scalari,
+con la sola esclusione del percorso temporaneo del pickle.
+Superati 84 test pertinenti e il controllo qualità nella copia
+pulita. Le sei segnalazioni della personalizzazione locale restano
+separate. `git diff --check` superato.
+
+**Helper a livello di modulo.** Le cinque definizioni annidate
+diventano helper privati con dipendenze esplicite, nello stesso
+modulo. Il callback sincrono di ricerca riceve densità e scala
+accettate a ogni iterazione. La valutazione a campo completo riceve
+la densità della proposta e la scala corrente.
+
+Rispetto al candidato precedente la funzione passa da 1.007 a
+909 righe e da C901 73 a 65. Il modulo passa da 1.382 a 1.440
+righe. Il saldo applicativo è +58 per rendere espliciti parametri
+e collegamenti, pari a +11 rispetto alla base Git. La baseline
+tecnica resta invariata.
+
+Rieseguiti i dieci casi DDS a gamma 0 e 1, con rifiuti, instabilità
+iniettata e riprese. Coincidono 1.186 array e 6.412 scalari sia
+con la base sia con il candidato precedente. Esclusi gli stessi
+cinque percorsi temporanei dei pickle.
+Superati 84 test, il controllo qualità nella copia pulita e
+`git diff --check`. Restano distinte le sei segnalazioni locali.
+
+**Chiusura software.** Rieseguiti nove casi mirati, inclusi rifiuti
+a gamma 0 e 1, instabilità iniettata e ripresa. Coincidono 976
+array e 5.277 scalari con le evidenze consegnate. Esclusi quattro
+percorsi temporanei di pickle. Consultati separatamente gli 84 test
+e il confronto aggiuntivo della ripresa a gamma 1. Confermati i
+cinque helper a livello di modulo, il passaggio della densità della
+proposta e l'uso di scala e densità accettate a ogni iterazione.
+Qualità superata nella copia pulita, baseline invariata. Rispetto
+alla base, la funzione passa da 1.055 a 909 righe e da C901 73 a 65.
+Saldo applicativo +11 righe.
