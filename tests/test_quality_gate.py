@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -16,23 +17,30 @@ def check(tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     (tmp_path / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
     (tmp_path / "tools").mkdir()
-    checker = tmp_path / "tools/check.py"
-    checker.write_bytes((ROOT / "tools/check.py").read_bytes())
+    for name in ("check.py", "architecture.py"):
+        (tmp_path / "tools" / name).write_bytes((ROOT / "tools" / name).read_bytes())
+    return partial(_run_check, tmp_path)
 
-    def run(source, baseline=None, *, cwd=tmp_path):
-        (tmp_path / "unit.py").write_text(source)
-        (tmp_path / "tools/quality-baseline.json").write_text(
-            json.dumps(baseline or {})
-        )
-        return subprocess.run(
-            [sys.executable, checker, "quality"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
 
-    return run
+def _run_check(root, source, baseline=None, *, cwd=None, files=None, architecture=None):
+    if source is not None:
+        (root / "unit.py").write_text(source)
+    for name, contents in (files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+    for name, entries in (
+        ("quality-baseline.json", baseline),
+        ("architecture-baseline.json", architecture),
+    ):
+        (root / "tools" / name).write_text(json.dumps(entries or {}))
+    return subprocess.run(
+        [sys.executable, root / "tools/check.py", "quality"],
+        cwd=cwd or root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def test_new_compliant_function_passes(check):
@@ -135,3 +143,100 @@ def test_external_config_and_working_directory_do_not_change_gate(check, tmp_pat
     assert expected.stdout == actual.stdout
     assert "unit.py: F401:" in actual.stdout
     assert "unit.py: format:" in actual.stdout
+
+
+def test_nested_function_in_method_fails(check):
+    result = check(
+        "class Reader:\n"
+        "    def read(self):\n"
+        "        async def sample():\n"
+        "            return 1\n\n"
+        "        return sample\n"
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "nested-definition: line 3: Reader.read.sample" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from lab_uw.visualization.figure import draw",
+        "from ..visualization.figure import draw",
+    ],
+)
+def test_kernel_cannot_import_visualization_locally(check, statement):
+    files = {
+        "lab_uw/modeling/solver.py": (
+            f"def solve():\n    {statement}\n\n    return draw\n"
+        ),
+        "lab_uw/visualization/figure.py": "def draw():\n    return 1\n",
+    }
+    result = check(None, files=files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "solver.py: import-direction: line 2" in result.stdout
+
+
+def test_cycle_and_valid_one_way_imports(check):
+    files = {
+        "lab_uw/configuration/control.py": (
+            "from ..data_io import reader\n\nTOKEN = reader\n"
+        ),
+        "lab_uw/data_io/reader.py": "TOKEN = 1\n",
+    }
+    valid = check(None, files=files)
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+    files["lab_uw/data_io/reader.py"] = (
+        "def read():\n    from ..configuration import control\n\n    return control\n"
+    )
+    cycle = check(None, files=files)
+    assert cycle.returncode == 1, cycle.stdout + cycle.stderr
+    assert cycle.stdout.count(": responsibility-cycle:") == 2
+    assert "import-direction" not in cycle.stdout
+
+
+def test_legacy_nested_definition_is_scoped_and_line_independent(check):
+    baseline = {"unit.py": [["nested-definition", "old.inner", 1]]}
+    source = "def old():\n    def inner():\n        return 1\n\n    return inner\n"
+    accepted = check("# Shift.\n" + source, architecture=baseline)
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    result = check(source.replace("old", "new"), architecture=baseline)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "new.inner (1; baseline 0)" in result.stdout
+
+
+def test_rewritten_method_cannot_use_its_nested_definition_exemption(check, tmp_path):
+    config = tmp_path / "pyproject.toml"
+    section = "[tool.lab-uw.quality.rewritten-functions]\n"
+    config.write_text(
+        config.read_text().replace(section, section + '"unit.py" = ["Worker.run"]\n')
+    )
+    source = (
+        "class Worker:\n"
+        "    def run(self):\n"
+        "        def original():\n"
+        "            return 1\n\n"
+        "        return original\n"
+    )
+    baseline = {"unit.py": [["nested-definition", "Worker.run.original", 1]]}
+    result = check(source, architecture=baseline)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Worker.run.original (1; baseline 0)" in result.stdout
+    clean = check("class Worker:\n    def run(self):\n        return 1\n")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [("modeling", "inversion"), ("data_io", "visualization")],
+)
+def test_one_way_architectural_dependency_is_forbidden(check, source, target):
+    files = {
+        f"lab_uw/{source}/consumer.py": (
+            f"from ..{target}.provider import VALUE\n\nRESULT = VALUE\n"
+        ),
+        f"lab_uw/{target}/provider.py": "VALUE = 1\n",
+    }
+    result = check(None, files=files)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"lab_uw/{source}/consumer.py: import-direction:" in result.stdout
+    assert "responsibility-cycle" not in result.stdout

@@ -6,14 +6,15 @@
   [development_plan.md](development_plan.md), unico piano attivo. Amplia la
   lettura solo per verificare una dipendenza, un contratto o un dato. Aggiorna
   la scheda con esito, verifiche e limiti. Evita piani e inventari paralleli.
-- Gli script stabili nella radice leggono configurazioni esterne e invocano
-  la libreria. Kernel indipendenti da CLI, I/O e grafica. I workflow compongono
-  API e la grafica usa dati espliciti. Gli import evitano letture applicative,
-  inizializzazione grafica, processi e modifiche globali. Conserva il blocco
-  utente dell'ispezione esistente fino alla migrazione verificata.
+- Ogni script nella radice espone main(argv=None) e una procedura leggibile che
+  compone i passi scientifici in ordine. Gli script usano la libreria e non si
+  importano fra loro. Kernel indipendenti da CLI, I/O e grafica. I renderer
+  ricevono i dati espliciti. Gli import evitano effetti applicativi.
+- Default ed esempi di uno script hanno identiche sezioni, chiavi e ordine,
+  anche per opzioni disattivate. Segui la sequenza del piano.
 - Una sola implementazione per operazione. Usa proprietari riconoscibili,
   dipendenze esplicite e helper privati. Definisci le funzioni a livello di
-  modulo e i metodi nella classe. Evita definizioni annidate, lambda e
+  modulo e i metodi nella classe. Sono vietate le definizioni di funzioni dentro funzioni o metodi. Evita lambda e
   contenitori generici introdotti come espedienti. Estrai moduli solo per
   responsabilità, riuso concreto o confini di dipendenza. Dopo aver migrato i
   chiamanti, rimuovi il codice sostituito e le facciate storiche. Prima di
@@ -40,6 +41,22 @@
   descrittivi. Rimuovi le prove temporanee fra revisioni dopo aver preservato
   l'eventuale copertura unica necessaria. Registra esiti, limiti e prove
   consultate separatamente. Distingui equivalenza software e validazione fisica.
+
+- Dichiara le funzioni riscritte in `tool.lab-uw.quality.rewritten-functions`
+  di `pyproject.toml`, per percorso e nome qualificato. Il gate richiede
+  zero definizioni annidate al loro interno anche in presenza di esenzioni
+  pregresse.
+- Controlla la direzione degli import, inclusi quelli relativi e locali.
+  Nei sorgenti riscritti elimina i cicli tra responsabilità. Conserva una
+  misura riproducibile dei difetti preesistenti e blocca quelli nuovi.
+- Per la revisione consegna la patch integrale rispetto alla base concordata,
+  inclusi file nuovi e cancellati. Indica un percorso reale ingresso → calcolo
+  → prodotto con file e simboli, e il codice che sostituisce. Misura righe,
+  C901 e annidamento sia nel chiamante sia nei destinatari delle estrazioni.
+  Distingui dipendenze statiche e chiamate osservate, prove rieseguite e log
+  consultati. La revisione valuta struttura ed equivalenza separatamente.
+  Sottoponi variazioni di pacchetti, contratti pubblici o convenzioni
+  scientifiche rispetto alla scheda prima di implementarle.
 
 ## Contratti scientifici e documentazione
 

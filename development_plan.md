@@ -2,11 +2,15 @@
 
 ## Current operating state
 
-This is the sole active plan. The transition starts at
-`f5c90a6cabe76ff8db8b28c984b6521a7470569b` on
-`validation/dds-numerical`, with the local S 100 ns comparison candidate
-preserved. The retired plans remain historical evidence. Read this section
-and the intervention in scope, then follow a dependency when needed.
+This is the sole active plan. The operational baseline is commit
+`36b77b7f2e5072b76b95c7896cf90869c24f2376` on
+`validation/dds-numerical`. The sibling archive
+`../lab_UW_current_20261214_190313.o1EKBQ.zip` preserves the withdrawn
+calibration experiment for consultation (SHA-256
+`3257a53fc9f1d35956461f41d32395be86e1253105999a31c582ed8d9d6e4fb4`).
+The ten interventions below govern the rewrite. The domain sections retain
+scientific contracts and historical evidence. Use the ownership table for
+the intended destination of each responsibility.
 
 - **Existing** means an executable capability at the stated scope. **Partial**
   means a working subset, a candidate, or evidence limited to particular
@@ -17,26 +21,139 @@ and the intervention in scope, then follow a dependency when needed.
   development checks already exist. The last completed refactoring separated
   publication of accepted local results from plotting. It preserved DDS
   state, partial writes on error, and five PNGs in a synthetic Agg replay.
-- The S homogeneous-block numerical chain is reproducible. The local
-  fixed-parameter comparison at 100 ns is an exploratory baseline. No
-  packet passes the screening criteria. Instrument correction by numerical
+- The S homogeneous-block numerical chain is reproducible. In the archived
+  fixed-parameter comparison at 100 ns, no packet passed the screening
+  criteria. Instrument correction by numerical
   inversion, complete calibration export and calibrated DDS coupling
   remain to develop.
 - Numerical validation remains open. Forward benchmark results apply to
   their stated problems and operators. The S10938 grid campaign is suspended
   with no qualified grid. Recovery and resolution with the transferred
   measurement chain remain open.
-- Intervention 1 is complete. The user confirmed desktop picking and
-  the images. Begin the calibration workflow migration using the existing
-  numerical chain and comparison protocol.
+- The inspection commit includes the user's confirmation of desktop picking
+  and images. Governance is ready for review before the application rewrite.
 
 ## Target and hand-offs
 
-Keep stable user-facing scripts at repository root with external configuration
-files. Put reusable implementations in `lab_uw`. A shared viewer consumes
-raw or explicitly preprocessed data and accepted results from calibration,
-DDS and other experiments. Workflows compose operations, numerical modules
-own equations and operators, and renderers receive explicit data.
+### External suite and configuration
+
+Root scripts expose the procedure directly. Working names and products:
+
+| Script | User operation and product |
+|---|---|
+| `inspect_waveforms.py` | Read channels and records, prepare traces, display waveforms and spectra, save figures and optional picks. DDS can supply its already prepared data. |
+| `calibrate_instrument.py` | Extract measured packets (also usable alone), assign or estimate block speed, predict the coupled analytical and numerical responses, compare with measured packets, optionally estimate the residual instrument correction, check reserved packets, and export Tx, Rx and the emitted source with applicability metadata. |
+| `select_waveforms.py` | Synchronize acquisitions and mechanics, assign thicknesses and select variability above noise or retain all records. Preserve identifiers. |
+| `global_inversion.py` | Evaluate gouge properties and thickness hypotheses on selected records and save starting models, fits and objective maps. |
+| `local_inversion.py` | Initialize from global or previously accepted models, check restart state and save profiles, traces, figures and resumable results. |
+| `analyze_results.py` | Combine saved results and mechanics for profile evolution, cycles, PCA and mechanical analyses. |
+| `validate_numerics.py` | Run operational solvers on controlled problems and report accuracy, convergence, recovery and resolution. |
+
+Configuration order: input (data directory first, then filenames), output
+(directory and products), selection, processing, procedure-specific settings,
+plots. Use a complete default and complete examples with matching structure.
+
+### Ownership
+
+| Location | Responsibility |
+|---|---|
+| `data_io` | Data classes and their read, write and access methods. Preserve channel and multichannel representations, raw samples, identifiers, units and distinct acquisition and waveform times. Read restart state here. |
+| `processing` | One implementation of each signal operation on explicit arrays and axes. A channel convenience method delegates to it. Preserve access to raw and prepared data. |
+| `visualization` | Render explicit data and collect picks. Extend the existing PlotStyle with shared semantic colours, publication dimensions, typography and export settings applied explicitly at startup. |
+| `modeling` | Source, Medium and Receiver classes. HomogeneousBlock and DDS are medium models. Both analytical and numerical solvers consume the same physical description where applicable. Tx/Rx expose their responses and mechanical loads. The constitutive PZT equations belong here. |
+| Calibration | The root script orchestrates. Shared identification functions may warrant one calibration module. Construct the medium and predict signals through modeling. Estimate parameters and residual correction against measured calibration data. |
+| `inversion` | Global and local search, objective, derivative, optimizer, record sequences, reuse and restart policy. Redistribute execution by these responsibilities. |
+| `analysis` | Saved results, mechanical observations and scientific interpretation. |
+| `configuration` | Read controls, resolve paths and record effective settings. |
+| Root `validation/` and `data/` | External validation applications and shared data for examples, installation and scientific checks. Library code cannot depend on the external suite. |
+
+### Rewrite in reviewable commits
+
+1. **Governance.** Update this plan and AGENTS. Extend the existing local/CI gate.
+   Reject new nested definitions, forbidden import directions and architectural
+   cycles. Exercise positive and negative cases. Characterize existing code
+   separately from new violations. On one inspection run trace the routes from
+   entry to filtering and rendering (internal module transitions, forwarding
+   calls and distinct target modules per function). Label unresolved or
+   unexercised dispatch. Establish measurements before setting call-depth limits.
+2. **Data classes and processing.** Read a channel from TSV and HDF5; filter
+   and compute spectra through its API. Verify axes, units, and retained raw data.
+3. **Inspection and style.** Rewrite channel preparation and rendering;
+   expose the sequence in the root script. Verify preset symmetry, in-memory
+   DDS data, picks and images.
+4. **Source, medium and receiver.** Organize analytical and numerical forward
+   modeling around explicit objects. Exercise the existing solvers and report
+   their supported geometry and load contracts.
+5. **Calibration.** Migrate measured-packet preparation and chain comparison,
+   preserve standalone extraction and retire replaced entries after equivalence.
+6. **DDS selection.** Separate synchronization, thickness assignment and noise
+   selection. Check saved vs in-memory inputs, including absent stress.
+7. **Global inversion.** Expose candidate generation, prediction, scoring and
+   starting-model export. Check both initialization strategies on one selection.
+8. **Local inversion and restart.** Verify accepted and rejected steps, gradient,
+   sequence, interruption and resumption. If needed for review, split single-record
+   inversion from sequence/restart. Retire the combined driver and obsolete
+   workflows/execution paths when their last users migrate.
+9. **Result analysis.** Connect saved profiles and traces to mechanics and
+   publication figures. Preserve the observables and timestamp conventions.
+10. **Validation and distribution.** Put controlled studies outside the library,
+    relocate shared example data, verify installed use, retire superseded paths.
+
+Each commit migrates callers, removes replaced code and updates the relevant
+English guide. The coupled numerical block forward, measured residual
+correction, full transfer to DDS and its consistent derivative are open
+scientific work. They are separate from equivalence of the migration.
+
+### Governance review evidence
+
+The Poetry gate used by CI checks nested definitions by qualified name,
+forbidden imports by source scope and target, and cycles by the concrete
+cross-responsibility dependencies that participate in them. Modeling does
+not import inversion and data I/O does not import visualization. The gate
+checks both directions independently of cycles. Declare rewritten functions
+by path and qualified name in `tool.lab-uw.quality.rewritten-functions`
+in `pyproject.toml`. A declared function must have no nested definitions,
+even where a finding matches the historical baseline. Modeling and
+instrumentation share one responsibility for this measurement. The checks
+read Python syntax, including function-local and relative imports, in
+root scripts, `lab_uw` and external validation scripts. Dynamic imports
+and the order of runtime initialization remain review topics.
+The baseline measured at the operational commit records 60 nested
+definitions, 26 forbidden imports and 134 dependencies on responsibility
+cycles. The pre-existing Ruff baseline is unchanged.
+
+An Agg run invoked `inspect_waveforms.py:main` on the original S 100 ns
+TSV. It selected channel ch1, full-record example 0 and the preset
+15–18.7 µs highlight. The run read 100 traces, filtered the selected
+full trace once with the preset 5 MHz low-pass and saved one PNG.
+The call trace confirmed both branches below. Reading the source identified
+the dispatch decisions and the argument forwarding.
+
+| Step | File and symbol sequence | Physical lines / C901 / control depth |
+|---|---|---|
+| Entry and dispatch | `inspect_waveforms.py:main` → `workflows/inspection_files.py:main` → `_inspect_files` → `_inspect_file` | 5/1/0 → 23/4/2 → 43/8/2 → 36/7/2 |
+| Read | `data_io/data_io.py:UltrasonicDataHandler.open` → `read_tsv` → `data_io/readers/tsv_reader.py:read_tsv` | 8/3/1 → 10/2/1 → 63/14/4 |
+| Prepare and filter | `workflows/inspection.py:process_channel` → `_channel_products` → `data_io/data_io.py:UltrasonicDataHandler.bandpass` → `processing/filters.py:butterworth_sos` | 94/7/3 → 296/30/4 → 79/11/1 → 10/3/1 |
+| Render the prepared trace | `workflows/inspection.py:_render_products` → `_render` → `visualization/data.py:DataPlotter.signal_vs_filtered_signal_plot` → `visualization/_style.py:PlotStyle.output_path_choice` | 124/17/3 → 8/2/2 → 67/4/1 → 62/6/4 |
+
+Paths in the table are relative to `lab_uw`, except the root script.
+The root wrapper only delegates; the partial bound in `_inspect_files`
+forwards channel arguments from `_inspect_file` to `process_channel`.
+`_render` forwards plotting arguments and owns figure cleanup. The reader
+wrapper also constructs the channel representation. The filter designs
+the SOS with SciPy `butter` and applies it with `sosfiltfilt`. The rendering
+branch reaches Matplotlib `Figure.savefig`. There are four internal file
+transitions on each main route from the entry to the filter designer or
+the plot exporter. At the branch, `_inspect_file` calls two distinct
+project modules (reader and inspection), while `_channel_products`,
+`bandpass`, `_render` and the selected plot method each call one other
+project module on these routes. The trace excludes picking, HDF5, DDS
+preprocessed data, other plot modes and desktop dispatch.
+
+The existing quality command passed with no new or increased findings.
+Twenty-one gate tests passed. They exercised acceptance and rejection via
+the same CLI used by CI. The remote CI and scientific campaigns were
+outside this review.
 
 The hand-off is acquisition and mechanics → prepared dataset →
 global starting models → local results and checkpoints → final analysis.
@@ -120,7 +237,7 @@ gives the desktop command.
   picking/export, scalar STF calibration and the existing inverse
   source/receiver and STF routines are available within their contracts.
   The coupled PZT model and Green-to-voltage reconstruction are verified
-  numerically. The fixed-profile S 100 ns comparison is a local candidate.
+  numerically. The fixed-profile S 100 ns experiment is archived.
   Numerical instrument correction for this coupled chain, complete
   source/Tx/Rx/load export and its connection to DDS remain to develop.
   P calibration is a separate polarisation and modal reduction.
@@ -176,9 +293,9 @@ only its sparse projection. A zero reference norm fails that comparison.
 These checks establish numerical reproduction at the stated quadrature.
 Sensitivity to refinement and physical adequacy remain open.
 
-### Fixed-profile S comparison at 100 ns
+### Archived fixed-profile S comparison at 100 ns
 
-The local comparison candidate uses the original S ch1 TSV, 100 repeats at
+The archived experiment used the original S ch1 TSV, 100 repeats at
 100 MHz, with the archived digest
 `c4ac995dffef741e1298df73e63191c7347717b6f10ef2461912ec266b27136b`.
 Filter the full repeats at 0.1–6 MHz (fourth-order zero-phase Butterworth)
@@ -209,13 +326,9 @@ reproduces the unfiltered reference voltage on its axis at relative L2
 `3.68e-16`. These results leave trigger, ADC, mount, phase and finite
 geometry effects unresolved. The 39 passing tests concern software.
 
-The candidate command is `python -m lab_uw.validation.reference.pzt_calibration_s`
-with `--tsv` pointing to the original `s_70V_100nm.bscan.tsv` under
-`../experiments_on_bench/STF_pfake500_s250_multichannel/uw_data/data_tsv_files/only_s/`,
-`--config configs/reference_validation/pzt_block_s.json` and an explicit
-`--output` directory. Run it in the Poetry environment. It publishes
-`report.json`, `comparison.npz` and waveform, spectrum and residual PNGs.
-Reports and arrays matched the run with plotting disabled.
+The source and protocol of this withdrawn comparison can be consulted
+in the archive identified above. The archived reports and arrays matched
+the corresponding run with plotting disabled.
 
 ### Historical S wavelet replay and echo models
 

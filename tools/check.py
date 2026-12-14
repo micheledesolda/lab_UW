@@ -15,6 +15,9 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from architecture import measure_architecture
+
+ARCHITECTURE_BASELINE = Path("tools/architecture-baseline.json")
 BASELINE = Path("tools/quality-baseline.json")
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 SCOPES = (*FUNCTIONS, ast.ClassDef)
@@ -261,10 +264,35 @@ def _measure(limits: dict, ruff: tuple) -> tuple[Counter, dict]:
             sources[path] = source.read()
     findings, details = Counter(), {}
     symbols = _structure(sources, limits, findings, details)
+    _validate_rewritten(limits.get("rewritten-functions", {}), symbols)
     if sources:
         _lint(ruff, sources, symbols, findings, details)
         _format(ruff, sources, symbols, findings, details)
+    architectural, locations = measure_architecture(sources)
+    findings.update(architectural)
+    details.update(locations)
     return findings, details
+
+
+def _without_rewritten_exemptions(baseline: dict, rewritten: dict) -> dict:
+    return {
+        key: value
+        for key, value in baseline.items()
+        if key[1] != "nested-definition"
+        or not any(key[2].startswith(f"{name}.") for name in rewritten.get(key[0], ()))
+    }
+
+
+def _validate_rewritten(rewritten: dict, symbols: dict) -> None:
+    for path, names in rewritten.items():
+        functions = {
+            name for name, node in symbols.get(path, ()) if isinstance(node, FUNCTIONS)
+        }
+        missing = set(names) - functions
+        if not names or missing:
+            raise ValueError(
+                f"{path}: invalid rewritten function list: {sorted(missing)}"
+            )
 
 
 def _baseline(data: str) -> dict:
@@ -281,11 +309,11 @@ def _regressions(findings: dict, baseline: dict) -> list[tuple]:
     ]
 
 
-def _baseline_grew(against: str, baseline: dict) -> bool:
+def _baseline_grew(against: str, baseline: dict, path: Path = BASELINE) -> bool:
     _run("git", "rev-parse", "--verify", f"{against}^{{commit}}")
-    if not _run("git", "ls-tree", against, "--", str(BASELINE)):
+    if not _run("git", "ls-tree", against, "--", str(path)):
         return False
-    previous = _baseline(_run("git", "show", f"{against}:{BASELINE}"))
+    previous = _baseline(_run("git", "show", f"{against}:{path}"))
     growth = _regressions(baseline, previous)
     for key, value in sorted(growth):
         print(f"Baseline increase: {' / '.join(key)} ({value})")
@@ -295,11 +323,21 @@ def _baseline_grew(against: str, baseline: dict) -> bool:
 def _check_quality(against: str | None) -> int:
     config_path = Path("pyproject.toml").resolve()
     config = tomllib.loads(config_path.read_text())
-    baseline = _baseline(BASELINE.read_text())
-    if against and _baseline_grew(against, baseline):
+    baseline = {}
+    increases = False
+    for path in (BASELINE, ARCHITECTURE_BASELINE):
+        entries = _baseline(path.read_text())
+        if against:
+            increases |= _baseline_grew(against, entries, path)
+        baseline.update(entries)
+    if increases:
         return 1
     ruff = _ruff_command(config_path, config)
-    findings, details = _measure(config["tool"]["lab-uw"]["quality"], ruff)
+    limits = config["tool"]["lab-uw"]["quality"]
+    findings, details = _measure(limits, ruff)
+    baseline = _without_rewritten_exemptions(
+        baseline, limits.get("rewritten-functions", {})
+    )
     new = _regressions(findings, baseline)
     for key, value in sorted(new):
         path, rule, *scope = key

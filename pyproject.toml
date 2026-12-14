@@ -54,3 +54,7 @@ max-complexity = 10
 function-lines = 80
 module-lines = 400
 control-depth = 3
+
+[tool.lab-uw.quality.rewritten-functions]
+# Declare each rewritten function by repository path and qualified name.
+# "lab_uw/example.py" = ["prepare", "Worker.run"]
