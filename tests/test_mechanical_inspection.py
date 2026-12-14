@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -164,9 +165,7 @@ def test_channel_callback_failure_closes_owned_products(
     assert not source._mmap.closed
 
 
-@pytest.mark.parametrize(
-    "limit, expected", [(1.75, 1.75), (None, 10), (12, 10)]
-)
+@pytest.mark.parametrize("limit, expected", [(1.75, 1.75), (None, 10), (12, 10)])
 def test_standalone_config_reaches_filter_window_and_spectrum(
     tmp_path,
     monkeypatch,
@@ -174,7 +173,7 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
     limit,
     expected,
 ):
-    import visual_ispection_standard as script
+    from lab_uw.workflows.inspection_files import main
 
     source, metadata = source_record
     handler = UltrasonicDataHandler(source, metadata)
@@ -192,38 +191,42 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
         return spectrum(self, **kwargs)
 
     category = "direct_spectrum_examples"
-    experiment = tmp_path / f"experiments_{script.machine_name}"
-    experiment /= script.experiment_name
-    inputs = experiment / script.data_type
+    config_path = Path(__file__).parents[1] / "configs/inspection/local.json"
+    document = json.loads(config_path.read_text())
+    kind = document.pop("experiment")
+    experiment = (
+        tmp_path / f"experiments_{kind['machine_name']}" / kind["experiment_name"]
+    )
+    inputs = experiment / kind["data_type"]
     inputs.mkdir(parents=True)
     (inputs / "new_uw.tsv").touch()
     output = experiment / "standard_images" / category
-    monkeypatch.setattr(script, "base_dir", tmp_path)
-    monkeypatch.setattr(
-        UltrasonicDataHandler, "open", Mock(return_value=handler)
-    )
+    monkeypatch.setattr(UltrasonicDataHandler, "open", Mock(return_value=handler))
     monkeypatch.setattr(UltrasonicDataHandler, "bandpass", record_filter)
     monkeypatch.setattr(
         DataPlotter, "filtered_amp_and_phase_spectrum_plot", record_spectrum
     )
-    for name, value in {
-        "image_types": (category,),
-        "direct_window_overrides_us": {"ch:2": (1.0, 4.0)},
-        "example_indices": [2],
-        "freq_min": None,
-        "freq_max": 2.1,
-        "filter_order": 3,
-        "spectrum_max_mhz": limit,
-        "show_phase_spectrum": True,
-        "show_filter_response": True,
-        "cache_directory": tmp_path / "cache",
-        "save_pdf": False,
-        "dpi": 32,
-    }.items():
-        monkeypatch.setattr(script, name, value)
-
+    document.update(
+        data_root=str(tmp_path),
+        experiment=kind,
+        image_types=[category],
+    )
+    document["options"].update(
+        windows_us={"ch:2": [1.0, 4.0]},
+        example_indices=[2],
+        freq_min=None,
+        freq_max=2.1,
+        filter_order=3,
+        spectrum_max_mhz=limit,
+        show_phase_spectrum=True,
+        show_filter_response=True,
+        cache_directory="cache",
+    )
+    document["graphics"].update(additional_formats=[], dpi=32)
+    config = tmp_path / "inspection.json"
+    config.write_text(json.dumps(document))
     with plt.rc_context():
-        script.main()
+        assert main(["--config", str(config)]) == 0
     UltrasonicDataHandler.open.assert_called_once_with(inputs / "new_uw.tsv")
     assert filter_calls == [{"freqmin": None, "freqmax": 2.1, "order": 3}]
     (call,) = spectrum_calls
@@ -235,3 +238,42 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
         "new_uw_ch_2_direct_1-4us_wave_000002.png"
     ]
     assert not any((tmp_path / "cache").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("window", "Invalid channel or bounds"),
+        ("missing", "Missing inspection data"),
+        ("category", "Unknown image categories"),
+        ("pick", "interactive desktop backend"),
+    ],
+)
+def test_inspection_configuration_rejects_invalid_input(
+    tmp_path, monkeypatch, capsys, case, message
+):
+    from lab_uw.workflows.inspection_files import main
+
+    template = Path(__file__).parents[1] / "configs/inspection/s_100ns.json"
+    document = json.loads(template.read_text())
+    document.update(data_root=str(tmp_path), files=["test.tsv"], output_directory="out")
+    if case != "missing":
+        (tmp_path / "test.tsv").touch()
+    if case == "window":
+        document["options"]["windows_us"]["ch1"] = [5.0, 3.0]
+    if case == "category":
+        document["image_types"] = ["unknown"]
+    path = tmp_path / "inspection.json"
+    path.write_text(json.dumps(document))
+    reader = Mock(side_effect=AssertionError("Invalid input reached the reader"))
+    monkeypatch.setattr(UltrasonicDataHandler, "open", reader)
+    args = ["--config", str(path)]
+    if case == "pick":
+        monkeypatch.setenv("MPLBACKEND", "Agg")
+        args.append("--pick")
+    with pytest.raises(SystemExit) as result:
+        main(args)
+    assert result.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    reader.assert_not_called()

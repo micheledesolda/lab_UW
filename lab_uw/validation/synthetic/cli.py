@@ -523,7 +523,7 @@ def _check_migration(configuration):
         raise ValueError(
             "Migrate legacy synthetic settings to windows, objective, "
             "amplitudes and inversion.local.local_optimizer "
-            "(see validation_development_plan.md)"
+            "(see development_plan.md)"
         )
 
 

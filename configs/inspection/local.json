@@ -1,0 +1,53 @@
+{
+  "data_root": "../../..",
+  "experiment": {
+    "machine_name": "big_biax",
+    "experiment_name": "097",
+    "data_type": "uw_data/data_tsv_files"
+  },
+  "image_types": [
+    "full_record_examples",
+    "direct_waveforms",
+    "direct_amplitude_maps",
+    "direct_spectrum_maps",
+    "direct_spectrum_examples"
+  ],
+  "options": {
+    "number_of_example_waveforms": 30,
+    "example_indices": null,
+    "number_of_overlay_waveforms": 12,
+    "freq_min": null,
+    "freq_max": 5,
+    "filter_order": 4,
+    "spectrum_max_mhz": 8.0,
+    "show_filter_response": false,
+    "show_phase_spectrum": true,
+    "spectral_remove_mean": true,
+    "spectral_taper_fraction": 0.1,
+    "spectral_zero_padding_factor": 4,
+    "processing_memory_mb": 32,
+    "processing_block_rows": 128,
+    "cache_directory": null,
+    "acquisition_time_unit": "s",
+    "windows_us": {
+      "ch:1": [
+        10.0,
+        40.0
+      ],
+      "ch:2": [
+        10.0,
+        40.0
+      ]
+    }
+  },
+  "graphics": {
+    "map_max_columns": 1600,
+    "map_max_rows": 1024,
+    "format": ".png",
+    "dpi": 300,
+    "additional_formats": [
+      ".pdf"
+    ],
+    "pdf_raster_dpi": 150
+  }
+}

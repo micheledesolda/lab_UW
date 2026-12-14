@@ -1,14 +1,13 @@
 """Standalone and inversion inspection of ultrasonic acquisitions."""
 
-from contextlib import ExitStack, contextmanager
-from copy import deepcopy
 import csv
-from functools import partial
 import gc
 import json
+from contextlib import ExitStack, contextmanager
+from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import traceback
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -16,18 +15,18 @@ from scipy.fft import rfft, rfftfreq
 from scipy.signal.windows import tukey
 
 from lab_uw.data_io.data_io import (
-    MultiChannelUltrasonicDataHandler,
     UltrasonicDataHandler,
 )
+from lab_uw.processing._memmap import release_mapped_pages
 from lab_uw.processing.filters import zero_phase_gain
 from lab_uw.processing.spectra import padded_fft_length
 from lab_uw.processing.windows import (
-    global_direct_window, sample_interval_mask,
+    global_direct_window,
+    sample_interval_mask,
 )
-from lab_uw.processing._memmap import release_mapped_pages
 from lab_uw.visualization.data import (
-    DataPlotter,
     INSPECTION_PLOT_STYLE,
+    DataPlotter,
     _plot_inversion_spectrum,
     _plot_inversion_waveform,
     plot_inspection_overview,
@@ -747,80 +746,6 @@ def process_channel(
         if product is not None:
             product.clear()
         gc.collect()
-
-
-def inspect_experiment(
-    paths,
-    machine_name,
-    experiment_name,
-    data_type,
-    *,
-    options,
-    plot_settings,
-    image_types,
-):
-    """Export products and count failed files or channels."""
-    unknown = set(image_types).difference(ALL_IMAGE_TYPES)
-    if unknown:
-        raise ValueError(f'Unknown image categories: {sorted(unknown)}')
-    if not image_types:
-        print('No image categories selected; nothing to process.')
-        return 0
-    inputs = paths.list_files(
-        paths.data_dir(machine_name, experiment_name, data_type)
-    )
-    image_root = paths.images_root(machine_name, experiment_name)
-    folders = paths.ensure_dirs(*(image_root / kind for kind in image_types))
-    output_dirs = dict(zip(image_types, folders))
-    plotter = DataPlotter(settings=plot_settings)
-    failures = 0
-    for infile_path in inputs:
-        acquisition = uw = None
-        print(f'PROCESSING UW DATA IN {infile_path}:', flush=True)
-        try:
-            acquisition = UltrasonicDataHandler.open(Path(infile_path))
-            # Release each completed channel before moving to the next
-            # one.
-            names = (
-                list(acquisition.channels)
-                if isinstance(acquisition, MultiChannelUltrasonicDataHandler)
-                else [None]
-            )
-            for name in names:
-                uw = (
-                    acquisition.channels.pop(name)
-                    if name is not None
-                    else acquisition
-                )
-                channel_name = (
-                    name
-                    if name is not None
-                    else uw.metadata.get('channel_name', 'channel')
-                )
-                try:
-                    process_channel(
-                        uw,
-                        infile_path,
-                        channel_name,
-                        options=options,
-                        plotter=plotter,
-                        output_dirs=output_dirs,
-                    )
-                except Exception:
-                    failures += 1
-                    traceback.print_exc()
-                finally:
-                    uw = None
-                    gc.collect()
-        except Exception:
-            failures += 1
-            traceback.print_exc()
-        finally:
-            # Do not retain the previous input while the next reader
-            # allocates.
-            acquisition = uw = None
-            gc.collect()
-    return failures
 
 
 def _window(

@@ -212,12 +212,58 @@ Missing or different identity prevents publishing over an occupied path.
   `spectral_zero_padding_factor` control this diagnostic only and default
   to true, 0.10 and 4. The taper is in [0, 1] and padding is a positive integer.
 
-For new acquisitions, edit `USER CONFIGURATION` in
-`visual_ispection_standard.py` and run
-`poetry run python visual_ispection_standard.py`. This section contains
-per-channel windows, filter, spectral limit, examples, categories, and
-memory and export settings. Windows are in µs, frequency in MHz and
-acquisition clocks are converted to seconds.
+### Standalone inspection
+
+Run the same inspection workflow for the original S calibration and DDS
+run-in acquisitions:
+
+```bash
+poetry run python inspect_waveforms.py --config configs/inspection/s_100ns.json --output /tmp/uw-inspection-s100
+poetry run python inspect_waveforms.py --config configs/inspection/dds_s_runin_002.json --output /tmp/uw-inspection-dds002
+```
+
+The two configurations address original TSVs in the shared experiment
+collection, outside the package. `data_root` is relative to the JSON file.
+`files` are relative to that root, while `output_directory` and
+`options.cache_directory` are relative to the JSON file. `--output` overrides
+the image directory. Both demonstration presets write PNG only
+(`graphics.format` is `".png"` and `graphics.additional_formats` is empty).
+The relative paths assume the two named experiment trees are siblings of
+the repository. If the collection is elsewhere, set `data_root` explicitly
+in a copy of the preset. The calibration input is the full S 100 ns ch1 record
+(100 rows, SHA-256 `c4ac995dffef741e1298df73e63191c7347717b6f10ef2461912ec266b27136b`).
+The DDS input is the full run-in 002 S record
+(9,232 rows, SHA-256 `5c50a8c60315d26eb5ab84df0c9694f41b86bf2890ed8ebb30d4ee09592de54d`).
+Neither file is copied by this workflow. The packaged DDS copy continues to
+serve the installed DDS example. The example plots choose display rows
+from the full records. The DDS driver still sends its in-memory,
+preprocessed and synchronized records directly to the shared renderer.
+
+`configs/inspection/local.json` preserves the previously editable local
+settings, including the PNG primary format, `additional_formats: [".pdf"]`,
+and `pdf_raster_dpi: 150`. Set `additional_formats` to an empty list for
+PNG only. Its `experiment` object selects a directory through
+`machine_name`, `experiment_name` and `data_type`. Without an output
+override it writes to `standard_images` in that experiment. Choose either
+`experiment` or `files`. The optional `channels` list selects channel
+names case-insensitively. `options` sets per-channel windows, filter, FFT,
+examples and memory; `graphics` sets image formats, map sizes and DPI.
+The available `image_types` include full-record examples, direct
+waveforms, amplitude and spectrum maps, spectrum distributions and
+examples, waveform and spectral differences, and difference spectra.
+Windows are in µs, frequency in MHz and acquisition clocks are
+converted to seconds. The demonstration windows are explicit and use
+the inspection filter, independently of the calibration fit protocol.
+
+Batch export uses Agg. On a desktop, use the existing arrival-time picker
+on the first filtered example for each file and channel. Use the button to
+enable each pick, click the trace, then close the figure. Picks are stored
+separately as JSON in `picks/`; they leave the configured windows intact.
+
+```bash
+MPLBACKEND=TkAgg poetry run python inspect_waveforms.py \
+  --config configs/inspection/s_100ns.json --output /tmp/uw-inspection-picks --pick
+```
 
 The driver's historical `diagnostic_plot_only=true` prepares data and
 creates directories, then skips the entire per-file workflow.

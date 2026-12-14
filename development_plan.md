@@ -26,10 +26,9 @@ and the intervention in scope, then follow a dependency when needed.
   their stated problems and operators. The S10938 grid campaign is suspended
   with no qualified grid. Recovery and resolution with the transferred
   measurement chain remain open.
-- Start the implementation programme with intervention 1, including the
-  synthetic CLI reference update. The homogeneous calibration can proceed
-  with the existing numerical chain as soon as its inputs and comparison protocol are available. General restructuring of
-  the DDS driver and local cycle is outside that prerequisite.
+- Intervention 1 is complete. The user confirmed desktop picking and
+  the images. Begin the calibration workflow migration using the existing
+  numerical chain and comparison protocol.
 
 ## Target and hand-offs
 
@@ -63,11 +62,11 @@ reproducible validation cases with sources, assumptions and limits.
 - **User objective.** Inspect ultrasonic or mechanical acquisitions and
   accepted results through one viewer, including the exact data passed
   to inversion.
-- **Existing / partial / to develop.** Shared inspection and plotting
-  routines exist in `workflows/inspection.py` and `visualization`.
-  Standalone and DDS inspection reuse them. The current standalone script
-  still exposes a local `USER CONFIGURATION` block. External configuration
-  and a common entry across experiments are to develop.
+- **Existing / partial / to develop.** The candidate supplies
+  `inspect_waveforms.py --config` for raw calibration and DDS inputs with the
+  shared viewer and external configuration. The DDS driver still sends its
+  preprocessed synchronized data directly to the shared inspection API.
+  Desktop picking and the images were confirmed by the user.
 - **Inputs and products.** Acquisition/channel, axes, filter, windows,
   association and plot options → traces, maps, spectra, picks and images.
   Preserve the distinction between raw input and already prepared data.
@@ -82,7 +81,32 @@ reproducible validation cases with sources, assumptions and limits.
   with matching options. Compare arrays, channel labels, selected windows
   and existing images. Check filtering once only, cleanup after error and
   picking with the supported desktop backend. Past PNG and headless
-  event equivalence leaves desktop interaction and laboratory scope open.
+  event equivalence remains separate from the user's desktop check.
+
+**Candidate evidence.** The local settings, including the experiment
+directory, filter, channel windows, phase and output options, were verified
+against the original standalone script and moved to
+`configs/inspection/local.json`. The two demonstration configurations read
+the full original TSVs in the shared experiment collection. They introduce
+no duplicate datasets. The packaged DDS copy still serves the installed
+example. The old script was retired after equivalence on both inputs:
+matching arrays, channels and windows, 24 pixel-identical PNGs and matching
+PDF filenames at matched replay settings (three display examples and
+reduced DPI). The previous full-record run also checked the PDF option.
+The distributed presets now export only PNG; `local.json` retains PNG
+and PDF. The demo input paths are relative to the declared shared
+collection root. A fresh full-record run of each revised preset produced
+93 PNGs without PDFs, with the same names and pixels as the PNGs from
+the previous run. The CLI and DDS both call `process_channel`; DDS keeps
+its in-memory input with `already_preprocessed=True`.
+
+The review reused the evidence from the 78 targeted tests, import and
+validation checks, and full Sphinx build with warnings as errors.
+The simulated picker callback was exercised locally in Agg. The user
+separately confirmed picking on the desktop and confirmed the images.
+The [inspection guide](docs/experiment_control.md#standalone-inspection)
+gives the desktop command.
+
 
 ## 2. Calibration
 
