@@ -1,52 +1,56 @@
-# lab_UW — sviluppo continuo
+# lab_UW — istruzioni operative
 
-## Ambito delle modifiche
+- Verifica branch, HEAD, indice e modifiche locali. Preserva lavoro preesistente
+  e stash. Lavora su un intervento circoscritto. Crea commit solo se autorizzati.
+- Leggi lo stato operativo e la scheda pertinente in
+  [development_plan.md](development_plan.md), unico piano attivo. Amplia la
+  lettura solo per verificare una dipendenza, un contratto o un dato. Aggiorna
+  la scheda con esito, verifiche e limiti. Evita piani e inventari paralleli.
+- Gli script stabili nella radice leggono configurazioni esterne e invocano
+  la libreria. Kernel indipendenti da CLI, I/O e grafica. I workflow compongono
+  API e la grafica usa dati espliciti. Gli import evitano letture applicative,
+  inizializzazione grafica, processi e modifiche globali. Conserva il blocco
+  utente dell'ispezione esistente fino alla migrazione verificata.
+- Una sola implementazione per operazione. Usa proprietari riconoscibili,
+  dipendenze esplicite e helper privati. Definisci le funzioni a livello di
+  modulo e i metodi nella classe. Evita definizioni annidate, lambda e
+  contenitori generici introdotti come espedienti. Estrai moduli solo per
+  responsabilità, riuso concreto o confini di dipendenza. Dopo aver migrato i
+  chiamanti, rimuovi il codice sostituito e le facciate storiche. Prima di
+  ritirare una funzionalità verifica gli usi, anche se mancano chiamanti interni.
 
-- Verifica Git; preserva modifiche locali, indice e stash. Un intervento verificabile alla volta; commit solo se autorizzati.
-- Usa solo `refactoring_plan.md` e `validation_development_plan.md`, secondo il compito. Aggiorna la scheda pertinente; niente piani, audit o inventari paralleli.
-- Il refactoring conserva comportamento e prodotti. Cambi scientifici o dei contratti sono espliciti e verificati separatamente.
+## Qualità verificabile
 
-## Architettura e contenimento della crescita
-
-- Ogni operazione ha una sola implementazione. Riusa il proprietario esistente. Nuovi moduli richiedono responsabilità distinte, riuso concreto o separazione di dipendenze: la lunghezza, da sola, non basta.
-- I kernel numerici non dipendono da CLI, workflow, lettori o grafica. I workflow compongono API; gli ingressi utente gestiscono configurazione. La grafica riceve risultati espliciti.
-- Nessuna lettura applicativa, grafica, processo o modifica globale all'import. Il calcolo senza figure non inizializza la grafica.
-- Usa funzioni per calcoli senza stato, classi per stato e invarianti coesi. Preferisci composizione; evita gerarchie profonde, classi contenitore e deleghe senza responsabilità propria.
-- Define functions at module scope and methods at class scope.
-  Do not define functions inside functions or methods. Make their
-  dependencies explicit. Do not substitute lambdas or generic state
-  containers merely to bypass this rule.
-- Gli helper di un solo modulo restano privati. Riusa lettura, preparazione e renderer; non duplicare percorsi per aggiungere opzioni.
-- Migra i chiamanti e rimuovi implementazioni sostituite e facciate storiche. Niente copie `updated`, `patched`, `vN` o codice commentato. La sola assenza di chiamanti interni non autorizza il ritiro di funzionalità utente.
-
-## Stile e contratti Python
-
-- PEP 8 e PEP 257; identificatori, docstring e documentazione d'uso in inglese. Un formatter: Ruff, 88 caratteri. Non riformattare file estranei al delta.
-- Nomi descrittivi e type hint sulle API pubbliche. Documenta contratto, unità, forme degli array e ipotesi; commenta le scelte, senza ripetere il codice.
-- Riduci duplicazioni e ramificazioni, non la leggibilità: niente istruzioni compresse, abbreviazioni criptiche o wrapper per aggirare metriche.
-- Valida al confine responsabile, secondo l'operazione. Niente vincoli condivisi più restrittivi del necessario, fallback scientifici silenziosi, `except BaseException` o errori soppressi. Una correzione risolve la causa; non nasconde il difetto con valori predefiniti.
-
-## Soglie e applicazione progressiva
-
-Le seguenti sono soglie di progetto per le nuove unità di produzione:
-
-| Misura | Soglia |
+| Nuove unità di produzione | Massimo |
 |---|---:|
-| Funzione o metodo | 80 righe fisiche, firma e docstring incluse |
-| Modulo | 400 righe fisiche |
-| Complessità ciclomatica per funzione | 10, regola Ruff C901 |
-| Annidamento di controllo | 3 livelli all'interno della funzione |
+| Righe fisiche per funzione o metodo, inclusi decoratori, firma e docstring | 80 |
+| Righe fisiche per modulo | 400 |
+| Complessità ciclomatica per funzione (Ruff C901) | 10 |
+| Livelli di annidamento di controllo | 3 |
 
-- Le deroghe identificano simbolo, motivo e verifica nella scheda esistente. Niente suddivisioni artificiali, esclusioni globali o soppressioni immotivate.
-- Le eccedenze esistenti non peggiorano senza motivazione puntuale; le nuove funzioni rispettano le soglie. Niente riscritture estranee al compito.
-- Oltre 15 metodi pubblici o 25 totali riesamina la classe. Nessun tetto rigido di 100 righe: non creare classi di sola delega.
-- Centralizza configurazione in `pyproject.toml`; usa gli stessi controlli locali e in CI. Misura le eccedenze pregresse per file/simbolo e blocca nuovi peggioramenti; non azzerare la base. Non dichiarare automatici controlli ancora assenti.
+- Usa PEP 8 e PEP 257, nomi descrittivi, type hint sulle API pubbliche e
+  Ruff a 88 colonne. Valida ingressi e unità al confine responsabile.
+  Evita fallback scientifici silenziosi e soppressioni degli errori.
+- Usa il controllo Poetry condiviso con la CI, `poetry run python tools/check.py`,
+  e `git diff --check`. Confronta le eccedenze pregresse con la baseline per
+  simbolo, senza ampliarla per far passare il candidato. Verifica in revisione
+  l'assenza di nuove definizioni annidate e di aggiramenti delle soglie.
+  Documenta eventuali deroghe puntuali nella scheda con motivo e verifica.
+- Conserva test permanenti per funzionalità e regressioni attuali, con nomi
+  descrittivi. Rimuovi le prove temporanee fra revisioni dopo aver preservato
+  l'eventuale copertura unica necessaria. Registra esiti, limiti e prove
+  consultate separatamente. Distingui equivalenza software e validazione fisica.
 
-## Invarianti scientifiche e verifiche
+## Contratti scientifici e documentazione
 
-- Preserva forward, aggiunto, L-BFGS, salvaguardie, risultati e ripartenze. `gamma=0`: L2 quadratica relativa; gradiente di `0.5*J_gamma`.
-- STF e finestre globale/locale restano indipendenti. Niente normalizzazioni, guadagni, ritardi, segni o unità cambiati implicitamente. L'ispezione usa il dato effettivamente invertito.
-- Conserva `run_local_source_receiver_inversion` e `run_local_stf_inversion` nei rispettivi contratti. Tx e Rx non sono assunti separabili; entrambi esercitano reazione meccanica.
-- `visual_ispection_standard.py` mantiene un solo blocco `USER CONFIGURATION`; il DDS usa la stessa API di ispezione.
-- Usa Poetry: controlli di qualità disponibili, test pertinenti e `git diff --check`. Verifica equivalenza nel refactoring e coerenza numerica se cambia la derivata. Equivalenza software e validazione fisica restano distinte.
-- Riepilogo breve: cambi, rimozioni, saldo delle righe applicative con motivo della crescita, verifiche ed evidenze riusate, limiti. Nessun test speculare all'implementazione o campagna sui percorsi invariati. Il censimento dei 35 moduli resta nello storico.
+- Preserva forward, aggiunto, L-BFGS, salvaguardie, risultati e ripartenze.
+  `gamma=0` è L2 quadratica relativa. Il gradiente è di `0.5*J_gamma`.
+  STF e finestre globale e locale sono indipendenti. Ogni variazione di
+  scala, ritardo, segno, unità o normalizzazione è esplicita e verificata.
+  L'ispezione DDS usa il dato effettivamente invertito.
+- Conserva i contratti di `run_local_source_receiver_inversion` e
+  `run_local_stf_inversion`. Tx e Rx reagiscono meccanicamente sul mezzo.
+  La separabilità richiede una verifica.
+- Documenta in inglese uso, equazioni effettivamente implementate, unità,
+  forme degli array, ipotesi e mutazioni rilevanti. Rendi riproducibili le
+  verifiche con configurazioni, fonti, tolleranze e limiti dichiarati.

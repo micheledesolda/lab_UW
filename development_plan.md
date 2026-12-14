@@ -1,0 +1,444 @@
+# lab_UW development plan
+
+## Current operating state
+
+This is the sole active plan. The transition starts at
+`f5c90a6cabe76ff8db8b28c984b6521a7470569b` on
+`validation/dds-numerical`, with the local S 100 ns comparison candidate
+preserved. The retired plans remain historical evidence. Read this section
+and the intervention in scope, then follow a dependency when needed.
+
+- **Existing** means an executable capability at the stated scope. **Partial**
+  means a working subset, a candidate, or evidence limited to particular
+  inputs. **To develop** means a required capability with no completed
+  implementation at the stated scope.
+- Common inspection primitives, separate numerical forward and inverse
+  components, DDS preparation and restart, saved-result analysis, and
+  development checks already exist. The last completed refactoring separated
+  publication of accepted local results from plotting. It preserved DDS
+  state, partial writes on error, and five PNGs in a synthetic Agg replay.
+- The S homogeneous-block numerical chain is reproducible. The local
+  fixed-parameter comparison at 100 ns is an exploratory baseline. No
+  packet passes the screening criteria. Instrument correction by numerical
+  inversion, complete calibration export and calibrated DDS coupling
+  remain to develop.
+- Numerical validation remains open. Forward benchmark results apply to
+  their stated problems and operators. The S10938 grid campaign is suspended
+  with no qualified grid. Recovery and resolution with the transferred
+  measurement chain remain open.
+- Start the implementation programme with intervention 1, including the
+  synthetic CLI reference update. The homogeneous calibration can proceed
+  with the existing numerical chain as soon as its inputs and comparison protocol are available. General restructuring of
+  the DDS driver and local cycle is outside that prerequisite.
+
+## Target and hand-offs
+
+Keep stable user-facing scripts at repository root with external configuration
+files. Put reusable implementations in `lab_uw`. A shared viewer consumes
+raw or explicitly preprocessed data and accepted results from calibration,
+DDS and other experiments. Workflows compose operations, numerical modules
+own equations and operators, and renderers receive explicit data.
+
+The hand-off is acquisition and mechanics → prepared dataset →
+global starting models → local results and checkpoints → final analysis.
+Calibration supplies a separately versioned source and instrument contract.
+Numerical validation tests the forward and inverse methods under declared
+conditions. A comparison to a laboratory calibration addresses a different
+question. Installation checks exercise the distributed product.
+
+Use one data collection outside the library for examples, installation
+checks and numerical validation. Provide a manifest with identities,
+digests, units, licensing or access conditions, and the derivation of
+subsets. Keep raw originals immutable. Give generated outputs and cached
+derivations distinct identities and locations. Existing bundled examples,
+test fixtures and external laboratory files remain in place until their
+consumers have been migrated and verified.
+
+Write user documentation in English. Include commands with external
+configurations, short articles derived from implemented equations, and
+reproducible validation cases with sources, assumptions and limits.
+
+## 1. Inspection
+
+- **User objective.** Inspect ultrasonic or mechanical acquisitions and
+  accepted results through one viewer, including the exact data passed
+  to inversion.
+- **Existing / partial / to develop.** Shared inspection and plotting
+  routines exist in `workflows/inspection.py` and `visualization`.
+  Standalone and DDS inspection reuse them. The current standalone script
+  still exposes a local `USER CONFIGURATION` block. External configuration
+  and a common entry across experiments are to develop.
+- **Inputs and products.** Acquisition/channel, axes, filter, windows,
+  association and plot options → traces, maps, spectra, picks and images.
+  Preserve the distinction between raw input and already prepared data.
+- **Migration.** Route `visual_ispection_standard.py`, DDS inspection and
+  calibration viewing through the same viewer and renderer contracts.
+  Migrate the editable block to external configuration before retiring it.
+  Keep interactive picking and bounded-memory/memmap handling. As part of
+  this first application intervention, replace the retired plan reference
+  in `lab_uw/validation/synthetic/cli.py` with `development_plan.md` and
+  verify the updated help or diagnostic text.
+- **Demonstration and acceptance.** Replay S 100 ns and DDS S run-in 002
+  with matching options. Compare arrays, channel labels, selected windows
+  and existing images. Check filtering once only, cleanup after error and
+  picking with the supported desktop backend. Past PNG and headless
+  event equivalence leaves desktop interaction and laboratory scope open.
+
+## 2. Calibration
+
+- **User objective.** Identify direct and reflected packets on a known
+  homogeneous block, reconstruct the coupled chain analytically, then
+  correct the instrument response by inverting the numerical forward on
+  measured data. Export Tx, Rx and source with applicability metadata.
+  Assume identical instruments and mounting protocol for transfer to DDS.
+  Record evidence for that assumption and uncertainty in individual mounts.
+- **Existing / partial / to develop.** Historical reference replay, wavelet
+  picking/export, scalar STF calibration and the existing inverse
+  source/receiver and STF routines are available within their contracts.
+  The coupled PZT model and Green-to-voltage reconstruction are verified
+  numerically. The fixed-profile S 100 ns comparison is a local candidate.
+  Numerical instrument correction for this coupled chain, complete
+  source/Tx/Rx/load export and its connection to DDS remain to develop.
+  P calibration is a separate polarisation and modal reduction.
+- **Inputs and products.** Original B-scans and repeat statistics, trigger,
+  geometry, mount/circuit metadata, nominal electrical command and windows
+  → identified packets, assigned or estimated medium velocity with its
+  uncertainty, measured and predicted traces and spectra, fitted
+  family with uncertainty, correction with stated domain, and a
+  serializable calibration containing source, Tx/Rx responses, both loads,
+  units, orientation, usable band, operators and provenance.
+- **Migration.** Reuse `workflows.wavelet`, the shared S preparation and
+  `lab_uw.instrumentation`. Separate report I/O from prediction when
+  reuse requires it. Keep the historical HDF5 received packet and NPZ
+  scalar-STF readers with their provenance. Retire only duplicated paths
+  after migration. Keep the DDS gain scan as a separate diagnostic.
+- **Demonstration and acceptance.** Begin with the 50 mm S block and 100 ns
+  direct packet. Freeze windows, filter, timing and scale policy before
+  estimation. Assign the medium velocity from a declared reference, or
+  estimate it from the direct arrival and multiple reflections using the
+  known geometry and propagation distances. State the timing assumptions
+  and propagate velocity uncertainty to the instrument estimate.
+  Record each packet's role in picking and window definition, velocity
+  estimation, instrument estimation and independent verification. Record
+  overlaps. Packets used for picking, window definition or velocity
+  estimation can check the instrument fit conditionally, but are not
+  independent checks of the whole protocol. Preserve independent packets
+  or acquisitions where available. In the S demonstration, use the direct
+  100 ns for instrument estimation and reserve 10, 250 and 500 ns for
+  checks across durations. Declare echo roles case by case. Check waveform,
+  complex spectrum, phase, arrival and amplitude using declared denominators,
+  with the calibrated gain, time and sign conventions fixed on held-out data.
+  Start with an identifiable effective
+  glue combination. Release thickness, modulus, circuits, Qm or loads
+  separately only with discriminating evidence and declared bounds.
+  Compare simultaneous, condensed and serialized prediction on the
+  reference and with the medium replaced. Recompute the feedback and
+  verify tolerances for the complex response.
+- **Physical contract.** Preserve sign conventions, including negative
+  shear `e15` in the present oriented convention, the nominal −70 V
+  command and plateau/front times, force versus traction conversion and
+  explicit coupling to the measured observable. The Tx and Rx loads both
+  react on the medium. Independent scalar filters require a validated
+  approximation bound. The legacy received wavelet already includes
+  propagation on the block. The explicit chain starts at the command.
+
+### Coupled Green-to-voltage reproduction
+
+The full block reconstruction used 5,243 full bins with relative L2 errors of at most
+`9.30e-16` for mobility, `5.20e-16` for complex transfer and `5.78e-16`
+for voltage against repository fixtures; the complete run was reproduced
+without inputs from the fixture directory. The 42-bin quick case checks
+only its sparse projection. A zero reference norm fails that comparison.
+These checks establish numerical reproduction at the stated quadrature.
+Sensitivity to refinement and physical adequacy remain open.
+
+### Fixed-profile S comparison at 100 ns
+
+The local comparison candidate uses the original S ch1 TSV, 100 repeats at
+100 MHz, with the archived digest
+`c4ac995dffef741e1298df73e63191c7347717b6f10ef2461912ec266b27136b`.
+Filter the full repeats at 0.1–6 MHz (fourth-order zero-phase Butterworth)
+before averaging and windowing. Filter the full synthesized trace with
+the same operator. Preserve the 0.11 µs acquisition offset, assume
+nominal command zero equals TSV time zero, and retain the original signs.
+ADC conversion of 70/2048 V per count is an assumption. Use the direct
+window 15.00–18.70 µs inclusive and shift the 3.71 µs half-open
+window for each echo by the historical 31.817797 µs round trip.
+The three echoes are outside the proposed instrument estimation window.
+Their evaluation is conditional on the historical timing and windows,
+so these results do not establish independent validation of velocity
+or packet placement.
+
+At fixed `reference_Q80`, the historical observation gain 44.51887 is
+external to the physical voltage. On the direct, waveform relative L2
+is 101.06% raw and 168.87% scaled, peak ratio is 0.0210 and 0.9339,
+and wrapped phase RMS is 97.55° on 17 supported bins. The simulated peak
+is 0.27 µs later. Scaled echo peak ratios are 1.393, 1.816 and 2.189.
+Relative repeat RMS is 0.83%, 3.57%, 8.56% and 17.63% by packet.
+The screening bounds were 20% each for waveform and complex-spectrum
+relative L2 and peak-ratio error, and 30° for phase RMS. Denominators
+are the measured mean norm, measured in-band spectral norm, measured
+absolute peak and number of phase-supported bins, respectively.
+The spectrum uses mean subtraction, Tukey 0.1 and natural rFFT bins
+with phase support at 10% of the measured in-band peak. The comparison
+reproduces the unfiltered reference voltage on its axis at relative L2
+`3.68e-16`. These results leave trigger, ADC, mount, phase and finite
+geometry effects unresolved. The 39 passing tests concern software.
+
+The candidate command is `python -m lab_uw.validation.reference.pzt_calibration_s`
+with `--tsv` pointing to the original `s_70V_100nm.bscan.tsv` under
+`../experiments_on_bench/STF_pfake500_s250_multichannel/uw_data/data_tsv_files/only_s/`,
+`--config configs/reference_validation/pzt_block_s.json` and an explicit
+`--output` directory. Run it in the Poetry environment. It publishes
+`report.json`, `comparison.npz` and waveform, spectrum and residual PNGs.
+Reports and arrays matched the run with plotting disabled.
+
+### Historical S wavelet replay and echo models
+
+The historical S replay at 12 MHz reproduces the HDF5 packet after
+float32 conversion. Its 6 MHz preparation and exploratory bar/aperture
+models have their own domains. The free-bar direct fit was 2.86%, while
+later echoes were overpredicted. The combined historical aperture/boundary
+model still missed the two held-out packets by about 69.5% and 87.0%.
+Keep this evidence distinct from coupled-PZT fitting. See the
+[S replay](docs/validation/s_calibration_replay.rst) and
+[PZT methods](docs/validation/pzt_instrumentation.rst) guides.
+
+## 3. DDS preparation and preselection
+
+- **User objective.** Synchronize ultrasonic and mechanical records,
+  assign layer thicknesses, and select variability distinguishable
+  from noise before inversion.
+- **Existing / partial / to develop.** Shared pairing, selection, comparison
+  windows, reproducible preselection and sequential/independent runner
+  contracts exist. A stable standalone script with external configuration
+  and a common prepared-data product is partial.
+- **Inputs and products.** Raw traces, synchronization information,
+  layer thicknesses or the measurements needed to derive them, block
+  metadata, channel, windows and noise policy → prepared arrays, mapping
+  by record identity, provenance, thicknesses, preselection plan and
+  decision diagnostics. The currently required mechanical information for
+  preparation and inversion is synchronization and thickness. Stress and
+  other mechanical observations are optional annotations for final analysis.
+  The current DDS assembly adapter still reads stress fields directly.
+  During migration, accept datasets without them and preserve the absence
+  of observations through preparation and inversion.
+- **Migration.** Extract the user entry from the current DDS driver while
+  retaining `workflows.dds`, `workflows.adaptive_preselection` and
+  `execution.selection`. Reuse prepared data in memory and via the checked
+  export. Retire duplicate preparation after caller migration. Preserve
+  the identity of considered inputs including paired samples later
+  rejected, association metadata for unmatched records, and the separate
+  artifact checksum. Older schema 1 exports require regeneration.
+- **Demonstration and acceptance.** DDS S run-in 002 associated 9,179 waves
+  and exported 527 on the original demonstration, then 513 after a
+  declared geometry/window change. The real-data demonstration ended
+  before inversion. Verify match identities, thicknesses, selections,
+  noise thresholds, and equivalence in memory versus archive, including
+  incompatible inputs and nonfinite samples required by any window.
+  Keep the initial plan separate from later adaptive decisions. Verify
+  equivalent preparation and inversion with and without stress annotations
+  when thicknesses and synchronization are identical.
+
+## 4. Global search
+
+- **User objective.** Select and publish starting models for local inversion.
+  Choose the search algorithm independently of homogeneous or heterogeneous
+  parameterization. Preserve the ability to refine either choice explicitly.
+- **Existing / partial / to develop.** Grids, refinement, physical material
+  modes and joint geometry searches exist. Driver integration and the
+  independent configuration of algorithm and parameterization are partial.
+- **Inputs and products.** Prepared DDS dataset, geometry, material domain,
+  selected forward, search strategy, window and scale → ranked candidates,
+  objective components, maps and reconstructible initial models.
+  Propagate uncertainty in total gouge thickness and in its partition
+  between the two layers. Use a declared set of admissible thickness
+  pairs, including variation of the split at fixed total and variation
+  of the total. Carry the thickness assumptions and resulting spread
+  in scores and seeds into local inversion and final analysis.
+- **Initialization strategies.** Use the same prepared and selected
+  acquisitions in both strategies. In the sequential strategy, run the
+  global search on the first selected acquisition and use its seed for
+  the first local inversion. Initialize each following local inversion
+  from the previous accepted model. Alternatively, run the global search
+  on every selected acquisition and initialize each local inversion
+  from its corresponding global result. Record the chosen strategy and
+  seed provenance per acquisition.
+- **Migration.** Keep generation, forward and scoring with their current
+  owners in `inversion`, `modeling` and `workflows.dds`. Move the global
+  entry and orchestration from the combined DDS script when the consumers
+  can use the published initial-model contract. Keep gain scanning and
+  multimodal interface searches as explicitly configured capabilities.
+- **Demonstration and acceptance.** Use a small DDS synthetic and a recorded
+  run-in search. Verify candidate ordering, reproducibility of scores,
+  minimum, axes and reconstructed seed. Compare both initialization
+  strategies on identical selected records and track seed sensitivity
+  to both thickness uncertainties. Preserve P/S and three material
+  families: KV fixed density, elastic with zero damping, KV active density.
+  The S10938 gain scan exposes joint sensitivity to gain, density,
+  thickness and damping. Interior minima and the P2 optimum at the
+  density bound do not establish unique properties.
+
+## 5. Local inversion
+
+- **User objective.** Refine the chosen global model, resume work and
+  publish profiles, diagnostics and images. Configure optimizer and
+  homogeneous/heterogeneous parameterization independently.
+- **Existing / partial / to develop.** Local material inversion, exact
+  restart on covered paths, ordinary and adaptive runners, publication
+  and plotting are available. A dedicated stable script and the transferred
+  calibrated operator with consistent derivative remain to develop.
+- **Inputs and products.** The same prepared and selected dataset used by
+  the global stage, and the prescribed global seed, previous accepted model
+  or checkpoint with operator, scale and objective contract → accepted
+  traces, profiles
+  with physical coordinates, thicknesses, diagnostics, images and
+  resumable checkpoints. Preserve evaluated/unevaluated and estimated/reused
+  distinctions. Keep the standard `save_only` behavior explicit.
+- **Migration.** Reuse `inversion/medium_properties.py`, the optimizer,
+  runner, checkpoint and continuation modules. Migrate remaining driver
+  composition only when the standalone workflow requires it. Keep
+  one implementation for the objective, evaluation, restart and plotting.
+  Save only the required fields, preserving runtime, provenance and
+  optimizer state where prescribed by the mode.
+- **Demonstration and acceptance.** Continue a small DDS case and compare
+  acceptance, proposals, reused gradients, exact runtime and published
+  products with an uninterrupted run. Reject incompatible seeds before
+  writes or solver entry. Preserve prefix and idempotence; test both
+  saved and discarded wavefields. The covered material and rendering
+  cases are synthetic. A legacy single-block local case still stops
+  at the inherited DDS gouge-index check. Multimodal teeth remain global
+  until their adjoint is available.
+
+## 6. Final analysis
+
+- **User objective.** Combine inversion outcomes and mechanical data to
+  formulate and test predictive hypotheses about gouge evolution.
+  Distinguish reconstructed properties and their uncertainty, physical
+  assumptions and mechanisms introduced for interpretation, and predictions
+  derived from those assumptions.
+- **Existing / partial / to develop.** `python -m lab_uw.analysis` exposes
+  `export`, `waveforms`, `profiles`, `pca` and `mechanics`. Unified
+  script configuration, laboratory examples and interpretation checks are
+  partial.
+- **Inputs and products.** Saved traces, model profiles and physical axes,
+  thicknesses, record times, mechanical observations and quality flags
+  → figures, tables, comparisons, PCA and mechanical diagnostics.
+  Compact analysis exports omit the runtime needed to resume.
+- **Migration.** Reuse the shared result reader and renderers. The five
+  superseded scripts were already retired. Move only remaining duplicated
+  products after checking consumers. Make observation reconstruction
+  explicit. Preserve timestamp policy: PCA retains distinct ultrasonic
+  records, stress panels resolve duplicate times by last saved value,
+  and mechanical derivatives require increasing times.
+- **Demonstration and acceptance.** Regenerate the saved 130-record
+  synthetic example, including repeated timestamps. Compare profiles,
+  PCA and rendered pixels. Preserve the current integral and ODE
+  definitions, including the `v²` modulus proxy after unit conversion.
+  Extending interpretation to variable density needs an explicit choice.
+  Add a laboratory demonstration before generalizing conclusions. State
+  each hypothesis and its measurable prediction, declare the comparison
+  criterion and test it on observations or loading intervals held out
+  from formulation. Record failed predictions alongside successful ones.
+
+## 7. Numerical validation
+
+- **User objective.** Quantify forward accuracy, inverse recovery and
+  resolution for declared operators and conditions.
+- **Existing / partial / to develop.** Synthetic preflight and independent
+  stratified, ramp and Kelvin–Voigt comparisons exist. The numerical
+  adequacy threshold for the selected DDS forward and recovery/resolution
+  with transferred calibration remain open.
+- **Inputs and products.** Prescribed truth, independent forward references,
+  source/receiver operators, spatial and temporal grids, inverse
+  parameterization, noise and seed ensembles → error budgets, traces,
+  recovered profiles, maps of resolution and reproducible reports.
+- **Migration.** Reuse `validation/synthetic`, the reference solvers,
+  DDS optimizer and shared renderers. Keep archived experiments and
+  reproducible mappings separate from active campaigns. Use descriptive
+  names for current cases.
+- **Demonstration and acceptance.** Start with same-physics 1D forward
+  convergence, then verify the transferred operator and
+  the directional derivative of `0.5*J_gamma`, including load feedback.
+  Run recovery in order: common uniform material, two independent
+  uniform layers, false heterogeneity control, internal band recovery,
+  sub-grid/off-grid resolution, robustness to noise, seed, bandwidth,
+  material and instrument uncertainty. Keep an
+  equal-transit-time homogeneous versus stratified control. Prefix
+  thresholds and use independent fine truth, noise and initializations.
+  Distinguish detection, localization, resolution and non-identifiability.
+- **Evidence and limits.** The force-prescribed references remain usable in
+  parallel. In the archived ramp study, the finest comparisons gave
+  5.37% (P) and 2.69% (S) elastic at 144 PPW and 4.67% S-KV at 72 PPW,
+  relative to the stated reference. S10938 showed 80.22% relative error
+  at the operating 4 PPW control and 4.14% at 16 PPW under the stated
+  benchmark conditions. Neither ramp resampling nor face-coefficient
+  diagnostics qualify a grid. The 64 PPW campaign reached 0.609% against
+  the reference at halved dt, but the paired temporal difference was
+  0.2271% versus the 0.1% gate and the same-dt finer spatial control is
+  missing. No grid qualifies. Preserve archive checksums and explicit
+  path mappings. Use the [method](docs/validation/s10938_method.rst)
+  and [reproduction guide](docs/validation/s10938_reproduction.rst).
+- **Open investigations.** Keep S10938 thickness alternatives
+  (`rgt_lt` 0.790647 mm and `lt_ec` 0.840429 mm), gain/window sensitivity,
+  equivalent-delay internal bands, and cavity versus central density
+  as separate controlled studies. The teeth 2D→1D benchmark is planned.
+  Audit the 2D generator, check P–SV versus SH conventions and convergence,
+  start with ideal operators, and separate angular redistribution, mode
+  conversion and dissipation. Progress from flat interfaces and
+  zero damping to KV and internal bands. Matrix banks alone leave
+  generator verification open.
+
+## 8. Installation and distribution checks
+
+- **User objective.** Install a release in a clean environment and
+  reproduce small examples from the same external collection.
+- **Existing / partial / to develop.** Poetry quality checks, ordinary
+  tests, Sphinx and prior wheel smoke checks exist. Shared external
+  collection and full installed smoke coverage of the future script
+  suite are to develop.
+- **Inputs and products.** Wheel, declared dependencies, clean working
+  directory, external manifest and small cases → install and entry
+  checks, reproducible outputs, user documentation and failure messages
+  for missing or incompatible data.
+- **Migration.** Keep `poetry run python tools/check.py` as the entry to
+  existing quality checks and reuse existing wheel and documentation
+  commands. Move relevant fixture/example consumers to the single data
+  collection before retiring duplicate data. Retain permanent tests for
+  current behavior. Remove review-only scaffolding after its unique
+  regression coverage has moved to an enduring test where needed.
+- **Demonstration and acceptance.** Build and install the wheel outside the
+  checkout, exercise import, help and small workflows, check package
+  resources and external data resolution, and build English Sphinx docs
+  with warnings as errors. Earlier local evidence includes 453 ordinary
+  tests, a full Sphinx build and console/module wheel parity. Counts
+  describe that snapshot and selections must not be added across
+  overlapping runs. Remote CI and laboratory campaigns are separate.
+
+## Review and open decisions
+
+A review records the base, scope, changed contracts, migrations, removals,
+checks and limitations. Keep one current entry per intervention. For a
+numerically neutral change, compare affected traces, objectives, gradients,
+restart artifacts and figures as applicable. For scientific changes,
+declare operators, units, assumptions, thresholds and reference solutions
+before running. Preserve current behavior until replacement consumers pass
+the declared checks. See [AGENTS.md](AGENTS.md) for executable quality rules.
+
+Open decisions include script names and CLI/configuration schemas, the
+viewer interface and backend, the external collection location, distribution
+and licensing, the identifiable calibration family and correction domain,
+and the exchange format for the source, paired responses and loads.
+The DDS coupling is contingent on calibration applicability and the
+consistent forward/adjoint. Qualifying a grid and setting numeric
+recovery thresholds depend on the declared mechanism and observables.
+
+Historical detail is preserved in the retired local versions of
+`refactoring_plan.md` and `validation_development_plan.md`, backed up
+before this replacement. The verified archive is
+`../lab_UW_history/retired-local-plans-f5c90a6.tar.gz` relative to the
+checkout root (SHA-256
+`9f66e91fe21e8010d86c4f4ebf04d0e103ad9110a433bb6a123b152aa6412a7b`).
+The versioned history remains retrievable from Git. The local validation snapshot also contains the uncommitted
+reorganization and S 100 ns results. No result or program is changed
+by adopting this plan.
