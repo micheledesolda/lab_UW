@@ -2,6 +2,10 @@
 
 Aggiornato il 21 novembre 2026. Modalità operativa: Codex locale sul checkout dell’utente. Questo file contiene stato verificato, vincoli e lavoro successivo; `mappa_lab_UW.json` conserva il dettaglio dell’audit. La presenza nel codice e la chiusura di un intervento Git sono stati distinti.
 
+**Stato operativo corrente.** Chiusa la scheda 41 sulla pubblicazione
+del risultato locale e sulla grafica. I conteggi della sezione 1
+restano quelli dell’audit storico.
+
 ## 1. Stato verificato e conteggi
 
 Base dell’audit: `lab_UW_current_20261120_202405.yhJUzs.zip`, SHA-256 `4f5e851f965cf9fe8c65022006e71ee98c3f7037be49af0e82c96862e9d16891`. I conteggi sono righe fisiche dei sorgenti in questo snapshot, inclusi commenti e righe vuote. Descrivono questa base; vanno aggiornati dopo modifiche del codice.
@@ -1131,3 +1135,37 @@ proposta e l'uso di scala e densità accettate a ogni iterazione.
 Qualità superata nella copia pulita, baseline invariata. Rispetto
 alla base, la funzione passa da 1.055 a 909 righe e da C901 73 a 65.
 Saldo applicativo +11 righe.
+
+## 41. Pubblicazione del risultato locale e grafici
+
+Base `f2a273d0a9be64d857032eec975f4bce985ba2ff`. La conclusione
+del ciclo pubblica lo stato accettato prima della grafica. Un helper
+comune pubblica i profili di velocità e smorzamento e calcola le medie
+DDS. La cinematica continua a usare il campo accettato anche quando
+il Modeler non lo conserva. Un helper grafico riusa i renderer
+esistenti per traccia, profili, cronologia e densità. La sequenza
+di pubblicazione rimane distinta dalla sequenza dei file.
+
+`run_medium_properties_inversion` passa da 909 a 862 righe e da
+C901 65 a 64. Il modulo passa da 1.440 a 1.437 righe. Saldo
+applicativo −3, baseline invariata. Rimossi il ramo filmato
+già commentato e la variabile usata soltanto in quel ramo.
+
+Il caso sintetico con densità attiva produce gli stessi cinque PNG,
+con nomi e pixel identici in Agg. Coincidono gli stati del Modeler
+con e senza `retain_wavefield`, anche dopo errori iniettati nella
+cinematica e nella grafica. Le prove sono circoscritte a casi DDS
+sintetici.
+Nei quattro casi DDS aggiuntivi coincidono 834 array e 4.376
+scalari, esclusi quattro percorsi temporanei di ripresa. Superati
+65 test pertinenti, il controllo qualità nella copia pulita e
+`git diff --check`.
+
+**Chiusura software.** Rieseguiti quattro controlli DDS sul campo
+conservato o rilasciato e sugli errori iniettati nella cinematica
+e nella grafica. Gli stati coincidono con la base. Verificati
+i riferimenti ai profili di velocità e smorzamento e la copia
+della densità. Consultati il log dei 65 test, i quattro confronti
+DDS e l'equivalenza dei cinque PNG in Agg. Questi ultimi riguardano
+un caso sintetico con densità attiva. Il ciclo di ottimizzazione
+e la baseline sono invariati.

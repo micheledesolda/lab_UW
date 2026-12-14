@@ -429,6 +429,68 @@ def _differentiate_model(
     return gradient_velocity, gradient_damping, None
 
 
+def _publish_material_profiles(model, velocity, damping, indices, *, is_dds):
+    """Publish accepted profiles and compute DDS gouge means in write order."""
+    model.velocity_model_handler.velocity_array = velocity
+    model.velocity_model_handler.damping_array = damping
+    if not is_dds:
+        return
+
+    gouge = np.concatenate((indices["gouge_1"], indices["gouge_2"]))
+    model.average_gouge_damping = np.mean(
+        model.velocity_model_handler.damping_array[gouge]
+    )
+    model.average_gouge_velocity = np.mean(
+        model.velocity_model_handler.velocity_array[gouge]
+    )
+
+
+def _plot_accepted_local_result(
+    model,
+    observed_time,
+    observed_waveform,
+    synthetic_waveform,
+    misfit_interval,
+    *,
+    output_path,
+    label,
+    name_prefix,
+    invert_density,
+):
+    """Render the published local inversion products in file creation order."""
+    record_output_directory = pathlib.Path(output_path)
+    record_output_directory.mkdir(parents=True, exist_ok=True)
+    waveform_path, velocity_path, damping_path = (
+        inversion_plots._local_inversion_plot_paths(
+            record_output_directory, label, name_prefix=name_prefix
+        )
+    )
+    model.plotter.plot_simulation_waveform(
+        t=observed_time,
+        sp_simulated=synthetic_waveform,
+        sp_recorded=observed_waveform,
+        misfit_interval=misfit_interval,
+        outfile_path=waveform_path,
+    )
+    for quantity, path in (("velocity", velocity_path), ("damping", damping_path)):
+        handler = model.velocity_model_handler
+        handler.plot(
+            model=getattr(handler, f"{quantity}_array"),
+            outfile_path=path,
+            quantity=quantity,
+        )
+    inversion_plots._plot_local_misfit_history(
+        model.local_inversion_history,
+        waveform_path.with_name(f"{waveform_path.name}_misfit_vs_iterations.png"),
+        spectral_gamma=model.spectral_gamma,
+    )
+    if invert_density:
+        inversion_plots.density_plot(
+            model, waveform_path.with_name(f"{waveform_path.name}_density_model.png")
+        )
+    plt.close("all")
+
+
 def run_medium_properties_inversion(
     self,
     n_iterations: int,
@@ -477,7 +539,6 @@ def run_medium_properties_inversion(
     )
     from lab_uw.inversion.kinematics import filename_label, update_model_kinematics
     from lab_uw.inversion.parameters import pure_gouge_indices
-    from lab_uw.visualization.inversion import density_plot
 
     fit_local_scale = fit_trace_scale
     if invert_density:
@@ -541,7 +602,6 @@ def run_medium_properties_inversion(
     delta_t = self.sim_time_handler.dt
     num_t = self.sim_time_handler.num_t
     simulation_time = self.sim_time_handler.simulation_time
-    spatial_axis = self.grid_handler.spatial_axis
 
     initial_source_time_function = self.source_handler.time_function.copy()
     initial_source_spatial_function = (
@@ -1252,22 +1312,11 @@ def run_medium_properties_inversion(
         best_wavefield_forward if retain_wavefield else None
     )
 
-    if self.geometry_type == "dds":
-        self.velocity_model_handler.velocity_array = best_velocity_model
-        self.velocity_model_handler.damping_array = best_damping_model
-
-        gouge_indices = np.concatenate([
-            idx_dict["gouge_1"],
-            idx_dict["gouge_2"],
-        ])
-
-        self.average_gouge_damping = np.mean(
-            self.velocity_model_handler.damping_array[gouge_indices]
-        )
-        self.average_gouge_velocity = np.mean(
-            self.velocity_model_handler.velocity_array[gouge_indices]
-        )
-
+    is_dds = self.geometry_type == "dds"
+    _publish_material_profiles(
+        self, best_velocity_model, best_damping_model, idx_dict, is_dds=is_dds
+    )
+    if is_dds:
         damping_label = str(
             round(self.average_gouge_damping, 5)).replace(".", ",")
         native_best_trace = sample_receiver(
@@ -1285,77 +1334,25 @@ def run_medium_properties_inversion(
             f"_FWI_misfit_{misfit_label}"
         )
     else:
-        self.velocity_model_handler.velocity_array = best_velocity_model
-        self.velocity_model_handler.damping_array = best_damping_model
         label = f"FWI_{best_misfit:.4f}_waveform"
 
     if enable_plotting and plot_output_path:
-        record_output_directory = pathlib.Path(plot_output_path)
-        record_output_directory.mkdir(parents=True, exist_ok=True)
-        (
-            waveform_output_path,
-            velocity_model_output_path,
-            damping_model_output_path,
-        ) = inversion_plots._local_inversion_plot_paths(
-            record_output_directory,
-            label,
+        _plot_accepted_local_result(
+            self,
+            observed_time,
+            observed_waveform,
+            best_synthetic_waveform,
+            misfit_interval,
+            output_path=plot_output_path,
+            label=label,
             name_prefix=plot_name_prefix,
+            invert_density=invert_density,
         )
-
-        self.plotter.plot_simulation_waveform(
-            t=observed_time,
-            sp_simulated=best_synthetic_waveform,
-            sp_recorded=observed_waveform,
-            misfit_interval=misfit_interval,
-            outfile_path=waveform_output_path,
-        )
-
-        self.velocity_model_handler.plot(
-            model=self.velocity_model_handler.velocity_array,
-            outfile_path=velocity_model_output_path,
-            quantity="velocity",
-        )
-
-        self.velocity_model_handler.plot(
-            model=self.velocity_model_handler.damping_array,
-            outfile_path=damping_model_output_path,
-            quantity="damping",
-        )
-
-        inversion_plots._plot_local_misfit_history(
-            self.local_inversion_history,
-            record_output_directory /
-            f"{waveform_output_path.name}_misfit_vs_iterations.png",
-            spectral_gamma=self.spectral_gamma,
-        )
-
-        if invert_density:
-            density_plot(self, record_output_directory /
-                         f"{waveform_output_path.name}_density_model.png")
-        plt.close('all')
 
     if not retain_wavefield:
         # The modeler already has the trace, objective and accepted
         # material profiles needed for continuation.
         del best_wavefield_forward
-
-    # if (make_movie) and (initial_misfit != best_misfit):
-    #     movie_output_name = (
-    #         movie_output_path.name + "_local_inversion.mp4"
-    #     )
-    #     movie_output_path = (
-    #         movie_output_path.parent / movie_output_name
-    #     )
-
-    #     self.plotter.make_movie_from_simulation(
-    #         outfile_path=movie_output_path,
-    #         x=spatial_axis,
-    #         t=simulation_time,
-    #         sp_field=best_wavefield_forward,
-    #         sp_recorded = best_simulated_waveform,
-    #         sample_dimensions=self.sample_dimensions,
-    #         idx_dict=idx_dict,
-    #     )
 
 
 def reuse_material_model(
