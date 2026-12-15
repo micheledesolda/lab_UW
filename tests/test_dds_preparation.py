@@ -3,19 +3,24 @@
 import json
 import pickle
 import sys
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from lab_uw.analysis import waveforms as exporter
 import local_optimization_FWI_velocity_1D as driver
+from lab_uw.analysis import waveforms as exporter
 from lab_uw.configuration.experiment import (
-    DEFAULT_CONTROL_FILE, load_experiment, read_control_file,
+    DEFAULT_CONTROL_FILE,
+    load_experiment,
+    read_control_file,
 )
 from lab_uw.data_io.calibrated_source import PRODUCT, write_source
 from lab_uw.data_io.data_io import (
-    BlockMetadataHandler, MechanicalDataHandler, UltrasonicDataHandler,
+    BlockMetadataHandler,
+    MechanicalDataHandler,
+    UltrasonicDataHandler,
 )
 from lab_uw.execution.selection import build_time_paired_waveform_mech_table
 from lab_uw.modeling.modeler import UltrasonicModeler
@@ -122,36 +127,84 @@ def save_checkpoints(results, traces, times):
             }, stream)
 
 
-@pytest.mark.parametrize("wave", ["p", "s"])
-@pytest.mark.parametrize("calibrated", [False, True])
-def test_driver_and_exporter_consume_same_prepared_file(
-    tmp_path, monkeypatch, wave, calibrated,
-):
-    control, basename, folder, reads, filters, source_meta = prepare_fixture(
-        tmp_path, monkeypatch, wave, calibrated,
-    )
-    acquired = []
-    monkeypatch.setattr(driver, "process_uw_file",
-                        lambda **kwargs: acquired.append(kwargs))
-    monkeypatch.setattr(sys, "argv", [
-        driver.__file__, "--config", str(control),
-    ])
-    driver.main()
-    case, = acquired
-    assert case["configuration"]["sync_index"] == 1
-    options = case["params"]
+def _assert_preflight_outputs(options, tmp_path):
     assert options["l2norm_plot"] is False
     assert options["wave_difference_diagnostic"]["enabled"] is False
     assert options["mechanical_selection_inspection"]["enabled"] is False
-    assert not list((tmp_path / "dds-images").iterdir())
-    assert not list((tmp_path / "dds-results").iterdir())
+    # The intercepted per-file procedure creates output only after resume checks.
+    assert options["outdir_path_image"] == tmp_path / "dds-images"
+    assert options["outdir_path_l2norm"] == tmp_path / "dds-results"
+    assert not (tmp_path / "dds-images").exists()
+    assert not (tmp_path / "dds-results").exists()
+
+
+def _export_without_solver(monkeypatch, control, results, tmp_path):
+    rendered = Mock()
+    monkeypatch.setattr(exporter, "make_maps", rendered)
+    forbidden = Mock(side_effect=AssertionError("Exporter entered the solver"))
+    monkeypatch.setattr(driver, "process_uw_file", forbidden)
+    monkeypatch.setattr(UltrasonicModeler, "forward_simulation", forbidden)
+    monkeypatch.setattr(UltrasonicModeler, "run_local_inversion", forbidden)
+    assert (
+        exporter.main(
+            [
+                "--config",
+                str(control),
+                "--results",
+                str(results),
+                "--full-window",
+                "--dense",
+                "--reconstruct-observed",
+                "--output",
+                str(tmp_path / "maps"),
+            ]
+        )
+        == 0
+    )
+    rendered.assert_called_once()
+    forbidden.assert_not_called()
+    return rendered.call_args.kwargs
+
+
+@pytest.mark.parametrize("wave", ["p", "s"])
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_driver_and_exporter_consume_same_prepared_file(
+    tmp_path,
+    monkeypatch,
+    wave,
+    calibrated,
+):
+    control, basename, folder, reads, filters, source_meta = prepare_fixture(
+        tmp_path,
+        monkeypatch,
+        wave,
+        calibrated,
+    )
+    acquired = Mock()
+    monkeypatch.setattr(driver, "process_uw_file", acquired)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            driver.__file__,
+            "--config",
+            str(control),
+        ],
+    )
+    driver.main()
+    acquired.assert_called_once()
+    case = acquired.call_args.kwargs
+    assert case["configuration"]["sync_index"] == 1
+    _assert_preflight_outputs(case["params"], tmp_path)
 
     traces = case["uw_data_handler"]
     paired = build_time_paired_waveform_mech_table(
-        traces.waveform_data, traces.metadata, case["mechanical_dataframe"],
+        traces.waveform_data,
+        traces.metadata,
+        case["mechanical_dataframe"],
     )
-    np.testing.assert_array_equal(paired.time_s, [4., 5., 6.])
-    np.testing.assert_array_equal(paired.shear_stress_MPa, [2., 2.5, 3.])
+    np.testing.assert_array_equal(paired.time_s, [4.0, 5.0, 6.0])
+    np.testing.assert_array_equal(paired.shear_stress_MPa, [2.0, 2.5, 3.0])
     assert case["assembly_dict"]["wave_type"] == f"_{wave}"
     source = case["stf_handler"]
     assert source.metadata.get("source_calibration") == source_meta
@@ -164,26 +217,11 @@ def test_driver_and_exporter_consume_same_prepared_file(
 
     results = tmp_path / f"{basename}.pkl"
     save_checkpoints(results, traces, paired.uw_time_s)
-    rendered = []
-    monkeypatch.setattr(
-        exporter, "make_maps", lambda *_, **kw: rendered.append(kw),
-    )
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("The map exporter crossed the solver boundary")
-
-    monkeypatch.setattr(driver, "process_uw_file", forbidden)
-    monkeypatch.setattr(UltrasonicModeler, "forward_simulation", forbidden)
-    monkeypatch.setattr(UltrasonicModeler, "run_local_inversion", forbidden)
-    assert exporter.main([
-        "--config", str(control), "--results", str(results),
-        "--full-window", "--dense", "--reconstruct-observed",
-        "--output", str(tmp_path / "maps"),
-    ]) == 0
-    product, = rendered
+    product = _export_without_solver(monkeypatch, control, results, tmp_path)
     np.testing.assert_array_equal(product["observed"], traces.waveform_data)
     np.testing.assert_array_equal(
-        product["synthetic"], .8 * traces.waveform_data,
+        product["synthetic"],
+        0.8 * traces.waveform_data,
     )
     np.testing.assert_array_equal(product["acoustic_time"], acoustic_time)
     np.testing.assert_array_equal(product["anchor_time"], paired.uw_time_s)
@@ -193,8 +231,9 @@ def test_driver_and_exporter_consume_same_prepared_file(
     provenance = product["provenance"]
     assert provenance["input_uw_path"] == str(folder / f"{basename}.tsv")
     assert provenance["control_file"] == str(control)
-    assert provenance["resolved_control_sha256"] == (
-        case["configuration"]["control_document_sha256"]
+    assert (
+        provenance["resolved_control_sha256"]
+        == (case["configuration"]["control_document_sha256"])
     )
     assert provenance["checkpoint_observed_traces_checked"] == 3
     assert provenance["checkpoint_acoustic_axes_checked"] == 3
