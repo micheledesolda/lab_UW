@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 import numpy as np
 from scipy.integrate import trapezoid
+
 from .windows import taper_weights
 
 _COMPARISON_FREQUENCIES = 1200
@@ -35,15 +37,61 @@ def _validate_trace(
         raise ValueError("time must be strictly increasing")
     dt = float(np.median(differences))
     if not np.allclose(differences, dt, rtol=1e-5, atol=1e-12):
-        raise ValueError(
-            "spectral diagnostics require a uniformly sampled trace"
-        )
+        raise ValueError("spectral diagnostics require a uniformly sampled trace")
     return time, signal
 
 
 def padded_fft_length(samples, factor, minimum):
     """FFT length without changing the acquired sample interval."""
     return max(minimum, factor * 2 ** int(np.ceil(np.log2(samples))))
+
+
+def _validate_time_axis(time_us: np.ndarray, sample_count: int, dt_us: float) -> None:
+    time = np.asarray(time_us, dtype=float)
+    if time.shape != (sample_count,) or not np.isfinite(time).all():
+        raise ValueError("time_ax_waveform must match the samples and be finite.")
+    if not np.allclose(np.diff(time), dt_us, rtol=1e-5, atol=1e-10):
+        raise ValueError(
+            "FFT requires uniform trace times consistent with sampling_rate."
+        )
+
+
+def real_spectrum(
+    samples: np.ndarray,
+    dt_us: float,
+    *,
+    time_us: np.ndarray | None = None,
+    remove_mean: bool = False,
+    taper_fraction: float = 0.0,
+    nfft: int | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return frequencies in MHz and unnormalized rFFT bins along the last axis.
+
+    The interval is in µs/sample. An explicit time axis, when provided, must
+    match that interval. Tukey alpha is the total tapered fraction.
+    """
+    if not np.isfinite(dt_us) or dt_us <= 0:
+        raise ValueError("sampling_rate must be a finite positive interval in us.")
+    data = np.asarray(samples)
+    if data.size == 0:
+        raise ValueError("No waveform data is present to compute spectra.")
+    sample_count = data.shape[-1]
+    if remove_mean or taper_fraction != 0.0 or nfft is not None or time_us is not None:
+        data = np.asarray(data, dtype=float)
+        if not 0.0 <= taper_fraction <= 1.0:
+            raise ValueError("taper_fraction must lie in [0, 1].")
+        if nfft is not None and (
+            not isinstance(nfft, (int, np.integer)) or nfft < sample_count
+        ):
+            raise ValueError("nfft must be an integer >= the number of samples.")
+        if time_us is not None:
+            _validate_time_axis(time_us, sample_count, dt_us)
+    if remove_mean:
+        data = data - data.mean(axis=-1, keepdims=True)
+    if taper_fraction:
+        data = data * taper_weights(sample_count, taper_fraction)
+    size = sample_count if nfft is None else nfft
+    return np.fft.rfftfreq(size, d=dt_us), np.fft.rfft(data, n=nfft, axis=-1)
 
 
 def _amplitude_spectrum(
@@ -54,16 +102,17 @@ def _amplitude_spectrum(
     taper_fraction: float = 0.10,
 ) -> np.ndarray:
     time, signal = _validate_trace(time_us, waveform)
-    signal = signal - np.mean(signal)
-    window = taper_weights(signal.size, float(taper_fraction))
-    tapered = signal * window
-    nfft = padded_fft_length(signal.size, 4, 256)
-    native_frequency = np.fft.rfftfreq(nfft, d=float(time[1] - time[0]))
-    native_amplitude = np.abs(np.fft.rfft(tapered, n=nfft))
+    native_frequency, bins = real_spectrum(
+        signal,
+        float(time[1] - time[0]),
+        remove_mean=True,
+        taper_fraction=float(taper_fraction),
+        nfft=padded_fft_length(signal.size, 4, 256),
+    )
     return np.interp(
         frequency_mhz,
         native_frequency,
-        native_amplitude,
+        np.abs(bins),
         left=0.0,
         right=0.0,
     )
@@ -131,9 +180,7 @@ def compare_arrival_spectra(
     )
 
 
-def _comparison_grid(
-    frequency_min_mhz, frequency_max_mhz, number_of_frequencies
-):
+def _comparison_grid(frequency_min_mhz, frequency_max_mhz, number_of_frequencies):
     fmin = float(frequency_min_mhz)
     fmax = float(frequency_max_mhz)
     if not 0.0 <= fmin < fmax:

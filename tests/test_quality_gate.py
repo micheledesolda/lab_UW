@@ -1,6 +1,7 @@
 """Exercise the actual quality command in small independent repositories."""
 
 import json
+import re
 import subprocess
 import sys
 from functools import partial
@@ -15,7 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture
 def check(tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
-    (tmp_path / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
+    config = (ROOT / "pyproject.toml").read_text()
+    config = re.sub(
+        r"(?ms)^\[tool\.lab-uw\.quality\.rewritten-functions\]\n.*?(?=^\[|\Z)",
+        "[tool.lab-uw.quality.rewritten-functions]\n\n",
+        config,
+    )
+    (tmp_path / "pyproject.toml").write_text(config)
     (tmp_path / "tools").mkdir()
     for name in ("check.py", "architecture.py"):
         (tmp_path / "tools" / name).write_bytes((ROOT / "tools" / name).read_bytes())
@@ -240,3 +247,46 @@ def test_one_way_architectural_dependency_is_forbidden(check, source, target):
     assert result.returncode == 1, result.stdout + result.stderr
     assert f"lab_uw/{source}/consumer.py: import-direction:" in result.stdout
     assert "responsibility-cycle" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("rule", "value", "source"),
+    [
+        ("function-lines", 81, "def subject():\n" + "    pass\n" * 80),
+        (
+            "C901",
+            11,
+            "def subject(value=0):\n"
+            + "".join(f"    if value == {n}:\n        return {n}\n" for n in range(10))
+            + "    return -1\n",
+        ),
+        (
+            "control-depth",
+            4,
+            "def subject(value=0):\n"
+            "    if value:\n"
+            "        while value:\n"
+            "            for index in range(value):\n"
+            "                if index:\n"
+            "                    return index\n"
+            "    return 0\n",
+        ),
+    ],
+)
+def test_rewritten_function_cannot_inherit_structural_allowance(
+    check, tmp_path, rule, value, source
+):
+    baseline = {"unit.py": [[rule, "subject", value]]}
+    historical = check(source, baseline)
+    assert historical.returncode == 0, historical.stdout + historical.stderr
+
+    config = tmp_path / "pyproject.toml"
+    section = "[tool.lab-uw.quality.rewritten-functions]\n"
+    config.write_text(
+        config.read_text().replace(section, section + '"unit.py" = ["subject"]\n')
+    )
+    rewritten = check(source, baseline)
+    assert rewritten.returncode == 1, rewritten.stdout + rewritten.stderr
+    assert f"unit.py: {rule}: subject ({value}; baseline 0)" in rewritten.stdout
+    clean = check("def subject():\n    return 0\n", baseline)
+    assert clean.returncode == 0, clean.stdout + clean.stderr

@@ -1,20 +1,20 @@
 # lab_uw/data_io/data_io.py
 
-import numpy as np
 import json
+import logging
+from pathlib import Path
+from typing import Dict, Iterator, Mapping, Optional, Tuple, Union
+
+import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 
-import logging
-from typing import Tuple, Dict, Iterator, Mapping, Optional, Union
-from pathlib import Path
-
-from lab_uw.data_io.schema import MultiChannelUWFrame, UWFrame
-from lab_uw.data_io.readers.tsv_reader import read_tsv
 from lab_uw.data_io.readers.hdf5_reader import read_hdf5, read_stf_hdf5
+from lab_uw.data_io.readers.tsv_reader import read_tsv
+from lab_uw.data_io.schema import MultiChannelUWFrame, UWFrame
 from lab_uw.data_io.writers.hdf5_writer import write_hdf5, write_stf_hdf5
-
-from lab_uw.processing.filters import butterworth_sos, validate_filter_cutoffs
+from lab_uw.processing.filters import apply_zero_phase_butterworth
+from lab_uw.processing.spectra import real_spectrum
 
 logger = logging.getLogger(__name__)
 
@@ -238,82 +238,55 @@ class UltrasonicDataHandler:
             self.frame.waveform_data[:, :idx] = 0.0
         return self
 
+    @property
+    def sampling_interval_us(self) -> float:
+        """Return the waveform interval in µs/sample from legacy metadata."""
+        if "sampling_rate" not in self.metadata:
+            raise KeyError("metadata does not contain 'sampling_rate' key.")
+        return float(self.metadata["sampling_rate"])
+
+    def copy_trace(self, index: int) -> "UltrasonicDataHandler":
+        """Copy one waveform and its acquisition time for independent processing.
+
+        The waveform time axis and other unchanged metadata are shared.
+        """
+        waveform = self.waveform_data[index].copy()
+        metadata = {**self.metadata, "number_of_waveforms": 1}
+        if "time_ax_acquisition" in metadata:
+            metadata["time_ax_acquisition"] = np.asarray(
+                metadata["time_ax_acquisition"]
+            )[[index]]
+        return UltrasonicDataHandler(waveform, metadata)
+
     def bandpass(
         self,
         freqmin: Optional[float] = None,
         freqmax: Optional[float] = None,
         order: int = 4,
     ) -> "UltrasonicDataHandler":
-        """
-        Zero-phase Butterworth band-pass / high-pass / low-pass filter
-        applied along the waveform-sample axis.
+        """Replace channel samples with a zero-phase Butterworth filter result.
 
-        Parameters
-        ----------
-        freqmin : float, optional
-            Lower cutoff frequency in MHz. If None, only the upper cutoff is used.
-        freqmax : float, optional
-            Upper cutoff frequency in MHz. If None, only the lower cutoff is used.
-        order : int
-            Filter order.
-
-        Returns
-        -------
-        UltrasonicDataHandler
-            self, for chaining.
-
-        Notes
-        -----
-        - Uses scipy.signal.sosfiltfilt for zero-phase filtering.
-        - metadata["sampling_rate"] is assumed to be the sampling interval in µs/sample.
+        Cutoffs are in MHz. Omitting either cutoff produces a low-pass or
+        high-pass filter. Omitting both leaves the channel unchanged.
+        Return the same handler for chaining and update filter provenance.
         """
         if freqmin is None and freqmax is None:
             return self
 
-        if "sampling_rate" not in self.metadata:
-            raise KeyError("metadata does not contain 'sampling_rate' key.")
-
-        dt_us = float(self.metadata["sampling_rate"])   # µs/sample
-        if dt_us <= 0:
-            raise ValueError("metadata['sampling_rate'] must be positive.")
-
-        fs_mhz = 1.0 / dt_us
-        nyq_mhz = 0.5 * fs_mhz
-
-        if order <= 0 or not isinstance(order, int):
-            raise ValueError("order must be a positive integer.")
-
-        if freqmin is not None:
-            freqmin = float(freqmin)
-        if freqmax is not None:
-            freqmax = float(freqmax)
-        validate_filter_cutoffs(freqmin, freqmax, nyquist=nyq_mhz)
-
-        from scipy.signal import sosfiltfilt
-
-        y = np.asarray(self.frame.waveform_data)
-        input_was_1d = (y.ndim == 1)
-        if input_was_1d:
-            y = y[None, :]
-        elif y.ndim != 2:
-            raise ValueError(f"waveform_data must be 1D or 2D; got shape {y.shape}.")
-
-        sos, btype = butterworth_sos(order, freqmin, freqmax, fs_mhz)
-        y_filt = sosfiltfilt(sos, y, axis=-1)
-
-        self.frame.waveform_data = y_filt[0] if input_was_1d else y_filt
-        # Flat scalar provenance survives the existing HDF5 metadata writer
-        # and lets downstream reference modeling verify that the raw record
-        # and the already-filtered effective wavelet use the same pass band.
-        self.metadata["filter_type"] = btype
-        if freqmin is not None:
-            self.metadata["filter_freqmin_mhz"] = freqmin
-        else:
-            self.metadata.pop("filter_freqmin_mhz", None)
-        if freqmax is not None:
-            self.metadata["filter_freqmax_mhz"] = freqmax
-        else:
-            self.metadata.pop("filter_freqmax_mhz", None)
+        lower = None if freqmin is None else float(freqmin)
+        upper = None if freqmax is None else float(freqmax)
+        self.frame.waveform_data, kind = apply_zero_phase_butterworth(
+            self.waveform_data, self.sampling_interval_us, lower, upper, order
+        )
+        self.metadata["filter_type"] = kind
+        for key, value in (
+            ("filter_freqmin_mhz", lower),
+            ("filter_freqmax_mhz", upper),
+        ):
+            if value is None:
+                self.metadata.pop(key, None)
+            else:
+                self.metadata[key] = value
         self.metadata["filter_order"] = int(order)
         self.metadata["filter_zero_phase"] = True
         return self
@@ -401,70 +374,34 @@ class UltrasonicDataHandler:
         remove_mean: bool = False,
         taper_fraction: float = 0.0,
         nfft: Optional[int] = None,
-    ) -> tuple:
-        """Return unnormalized rFFT magnitude and phase, with frequency in MHz.
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Store and return frequency (MHz), unnormalized magnitude and phase (rad).
 
-        Defaults preserve the original transform. ``taper_fraction`` is the
-        total Tukey fraction (alpha), shared by both ends, not per end.
-        Zero padding interpolates the spectrum; it adds no spectral resolution.
-        Neither peak normalization nor energy normalization is performed.
-
-        Calls without processing options execute the original implementation,
-        including its metadata handling, to preserve existing script behavior.
+        Optional processing checks the waveform axis when available. The
+        default transform uses the interval alone, including for cropped
+        traces whose metadata still carries the original axis.
         """
-        if not remove_mean and taper_fraction == 0.0 and nfft is None:
-            # Keep the original no-argument implementation verbatim. Older
-            # callers may crop data without updating time_ax_waveform; this
-            # path historically needed only the sampling interval.
-            if self.waveform_data.size == 0:
-                raise ValueError("No waveform data is present to compute spectra.")
-            data_2d = self.waveform_data
-            n_samples = data_2d.shape[-1]
-            if "sampling_rate" not in self.metadata:
-                raise KeyError("metadata does not contain 'sampling_rate' key.")
-            dt = float(self.metadata["sampling_rate"])
-            self.frequencies = np.fft.rfftfreq(n_samples, d=dt)
-            try:
-                fft_data = np.fft.rfft(data_2d, axis=1)
-            except Exception:
-                fft_data = np.fft.rfft(data_2d)
-            self.amplitude_spectrum = np.abs(fft_data)
-            self.phase_spectrum = np.angle(fft_data)
-            return self.frequencies, self.amplitude_spectrum, self.phase_spectrum
-
         if self.waveform_data.size == 0:
             raise ValueError("No waveform data is present to compute spectra.")
-        data_2d = np.asarray(self.waveform_data, dtype=float)
-        n_samples = data_2d.shape[-1]
-        if "sampling_rate" not in self.metadata:
-            raise KeyError("metadata does not contain 'sampling_rate' key.")
-        dt = float(self.metadata["sampling_rate"])        # µs/sample
-        if not np.isfinite(dt) or dt <= 0:
-            raise ValueError("sampling_rate must be a finite positive interval in us.")
-        if not 0.0 <= taper_fraction <= 1.0:
-            raise ValueError("taper_fraction must lie in [0, 1].")
-        if nfft is None:
-            nfft = n_samples
-        if not isinstance(nfft, (int, np.integer)) or nfft < n_samples:
-            raise ValueError("nfft must be an integer >= the number of samples.")
-        if "time_ax_waveform" in self.metadata:
-            time = np.asarray(self.metadata["time_ax_waveform"], dtype=float)
-            if time.shape != (n_samples,) or not np.isfinite(time).all():
-                raise ValueError("time_ax_waveform must match the samples and be finite.")
-            if not np.allclose(np.diff(time), dt, rtol=1e-5, atol=1e-10):
-                raise ValueError("FFT requires uniform trace times consistent with sampling_rate.")
-        if remove_mean:
-            data_2d = data_2d - data_2d.mean(axis=-1, keepdims=True)
-        if taper_fraction:
-            from scipy.signal.windows import tukey
-            data_2d = data_2d * tukey(n_samples, alpha=taper_fraction)
-        self.frequencies = np.fft.rfftfreq(nfft, d=dt)
-        fft_data = np.fft.rfft(data_2d, n=nfft, axis=-1)
-        self.amplitude_spectrum = np.abs(fft_data)
-        self.phase_spectrum = np.angle(fft_data)
+        use_axis = remove_mean or taper_fraction != 0.0 or nfft is not None
+        time_us = (
+            np.asarray(self.metadata["time_ax_waveform"])
+            if use_axis and "time_ax_waveform" in self.metadata
+            else None
+        )
+        self.frequencies, bins = real_spectrum(
+            self.waveform_data,
+            self.sampling_interval_us,
+            time_us=time_us,
+            remove_mean=remove_mean,
+            taper_fraction=taper_fraction,
+            nfft=nfft,
+        )
+        self.amplitude_spectrum = np.abs(bins)
+        self.phase_spectrum = np.angle(bins)
         return self.frequencies, self.amplitude_spectrum, self.phase_spectrum
 
-        
+
 #########s######################################################################
 # CLASS: MechanicalDataHandler
 ###############################################################################

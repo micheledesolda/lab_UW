@@ -276,10 +276,14 @@ def _measure(limits: dict, ruff: tuple) -> tuple[Counter, dict]:
 
 def _without_rewritten_exemptions(baseline: dict, rewritten: dict) -> dict:
     return {
-        key: value
-        for key, value in baseline.items()
-        if key[1] != "nested-definition"
-        or not any(key[2].startswith(f"{name}.") for name in rewritten.get(key[0], ()))
+        (path, rule, symbol, *suffix): value
+        for (path, rule, symbol, *suffix), value in baseline.items()
+        if not (
+            rule in {"function-lines", "C901", "control-depth"}
+            and symbol in rewritten.get(path, ())
+            or rule == "nested-definition"
+            and any(symbol.startswith(f"{name}.") for name in rewritten.get(path, ()))
+        )
     }
 
 
@@ -324,17 +328,13 @@ def _check_quality(against: str | None) -> int:
     config_path = Path("pyproject.toml").resolve()
     config = tomllib.loads(config_path.read_text())
     baseline = {}
-    increases = False
     for path in (BASELINE, ARCHITECTURE_BASELINE):
         entries = _baseline(path.read_text())
-        if against:
-            increases |= _baseline_grew(against, entries, path)
+        if against and _baseline_grew(against, entries, path):
+            return 1
         baseline.update(entries)
-    if increases:
-        return 1
-    ruff = _ruff_command(config_path, config)
     limits = config["tool"]["lab-uw"]["quality"]
-    findings, details = _measure(limits, ruff)
+    findings, details = _measure(limits, _ruff_command(config_path, config))
     baseline = _without_rewritten_exemptions(
         baseline, limits.get("rewritten-functions", {})
     )

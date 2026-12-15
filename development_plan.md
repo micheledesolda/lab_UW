@@ -112,8 +112,9 @@ cross-responsibility dependencies that participate in them. Modeling does
 not import inversion and data I/O does not import visualization. The gate
 checks both directions independently of cycles. Declare rewritten functions
 by path and qualified name in `tool.lab-uw.quality.rewritten-functions`
-in `pyproject.toml`. A declared function must have no nested definitions,
-even where a finding matches the historical baseline. Modeling and
+in `pyproject.toml`. Declared functions must meet the function length,
+C901 and control-depth limits and have no nested definitions, even where
+a finding matches the historical baseline. Modeling and
 instrumentation share one responsibility for this measurement. The checks
 read Python syntax, including function-local and relative imports, in
 root scripts, `lab_uw` and external validation scripts. Dynamic imports
@@ -154,6 +155,77 @@ The existing quality command passed with no new or increased findings.
 Twenty-one gate tests passed. They exercised acceptance and rejection via
 the same CLI used by CI. The remote CI and scientific campaigns were
 outside this review.
+
+### Data classes and processing review evidence
+
+From `UltrasonicDataHandler.open`, the TSV reader returns `UWFrame` or
+`MultiChannelUWFrame`. The latter is exposed as channel-indexed handlers.
+The HDF5 acquisition reader selects a channel by its one-based index and
+returns a `UWFrame`. The separate STF reader keeps the existing HDF5 layout.
+For filtering, the handler reads the sample interval and calls
+`processing.filters.apply_zero_phase_butterworth`. The spectrum method
+supplies the interval and, for optional processing, the waveform axis to
+`processing.spectra.real_spectrum`. This replaces both FFT branches in the
+handler and also supplies the FFT used by the direct-arrival shape diagnostic.
+The inspection streaming FFT and renderer are unchanged until intervention 3.
+
+`bandpass` still replaces samples on the same handler and records the flat
+filter metadata used by the reference readers and writers. DDS can still
+ignore its return value. The spectrum method still exposes the returned
+arrays on the handler. Legacy `sampling_rate` is an interval in µs per
+sample. Use `sampling_interval_us` to distinguish it from the sampling
+frequency in MHz. `copy_trace` copies one row and its acquisition time for
+independent processing and shares the waveform axis. HDF5 reads the selected
+channel row directly from each requested cycle.
+
+| Function | Physical lines / C901 / control depth before → after |
+|---|---|
+| `UltrasonicDataHandler.bandpass` | 79/11/1 → 32/4/2 |
+| `UltrasonicDataHandler.compute_amplitude_phase_spectrum` | 68/16/2 → 32/2/1 |
+| `UltrasonicDataHandler.sampling_interval_us` | new 6/2/1 |
+| `UltrasonicDataHandler.copy_trace` | new 12/2/1 |
+| `readers.hdf5_reader.read_hdf5` | 106/10/4 → 51/5/3 |
+| `hdf5_reader._matching_groups` | new 10/2/1 |
+| `hdf5_reader._selected_cycles` | new 8/3/2 |
+| `hdf5_reader._read_cycle_channel` | new 20/5/1 |
+| `hdf5_reader._stack_traces` | new 6/2/1 |
+| `filters.apply_zero_phase_butterworth` | new 19/4/1 |
+| `spectra.real_spectrum` | new 36/9/2 |
+| `spectra._validate_time_axis` | new 8/3/1 |
+| `spectra._amplitude_spectrum` | 21/1/0 → 22/1/0 |
+
+Net production change is +5 lines across the four modules. The main
+data I/O module falls from 652 to 589 lines. The HDF5 reader separates
+group selection, sampling metadata and trace assembly. The filter and
+FFT reject nonpositive and nonfinite sample intervals before calculation,
+including the default FFT. The gate rejects length, C901 and nesting
+violations in declared functions regardless of historical allowances.
+Both technical baselines remain unchanged.
+
+Separate base and candidate processes reproduced 199 arrays exactly and
+matched channel identity and filter metadata. The comparison used the
+original S 100 ns TSV, a small two-channel HDF5 acquisition fixture and the
+bundled historical S HDF5 packet. It covered no-op, low-pass, high-pass
+and band-pass filtering, plus FFT defaults, mean removal, taper, padding
+and combined options. A Python call trace observed both readers and the
+filter and FFT calls. The actual DDS preprocessing caller reproduced
+eight arrays exactly on the bundled run-in S acquisition with ordinary
+and calibrated filter ordering, using synthetic mechanical times.
+
+The guide example ran on the S TSV and Sphinx built with warnings as
+errors. After the corrections, 132 tests passed in the targeted selection,
+including the invalid intervals, HDF5 concatenation and gate exemptions.
+The same four
+DDS driver/exporter cases failed on baseline and candidate because the
+test tried to list a missing `dds-images` directory. No inversion or
+scientific campaign was run.
+
+The final HDF5 correction validates one-based integer channel indices,
+dataset shape and sampling frequency for every selected cycle, including
+cycles within a single group. The metadata precedence stays dataset
+`fs`, cycle `sample_rate_Hz`, then 5 MHz. The existing interval
+compatibility tolerance is retained. The final targeted run passed 54
+tests and the same 199 valid-input arrays and metadata matched exactly.
 
 The hand-off is acquisition and mechanics → prepared dataset →
 global starting models → local results and checkpoints → final analysis.

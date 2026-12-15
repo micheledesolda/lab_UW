@@ -43,9 +43,9 @@
   consultate separatamente. Distingui equivalenza software e validazione fisica.
 
 - Dichiara le funzioni riscritte in `tool.lab-uw.quality.rewritten-functions`
-  di `pyproject.toml`, per percorso e nome qualificato. Il gate richiede
-  zero definizioni annidate al loro interno anche in presenza di esenzioni
-  pregresse.
+  di `pyproject.toml`, per percorso e nome qualificato. Il gate applica
+  le soglie di funzione e richiede zero definizioni annidate anche in
+  presenza di esenzioni pregresse.
 - Controlla la direzione degli import, inclusi quelli relativi e locali.
   Nei sorgenti riscritti elimina i cicli tra responsabilità. Conserva una
   misura riproducibile dei difetti preesistenti e blocca quelli nuovi.

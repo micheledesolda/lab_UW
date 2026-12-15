@@ -483,3 +483,46 @@ effective geometry, and inputs must match. Diagnostic annotations,
 allowed iteration budgets and figure switches can change. Independent
 R036 checkpoints remain compatible when equivalent. Schema 1 exports
 and older incompatible checkpoints require a fresh preparation or run.
+
+## Read, filter and inspect a single channel trace
+
+From the checkout, pass the path of a TSV acquisition to this example.
+The channel name is needed only for a multichannel TSV and must match
+the recorded name. For a cycle-based HDF5 acquisition, replace the
+`open` call with `UltrasonicDataHandler.open(path, channel=2, average=False)`
+to read channel 2 without averaging cycles.
+
+```bash
+poetry run python - acquisition.tsv ch1 <<'PY'
+import sys
+from pathlib import Path
+
+from lab_uw.data_io.data_io import (
+    MultiChannelUltrasonicDataHandler,
+    UltrasonicDataHandler,
+)
+
+path = Path(sys.argv[1])
+acquisition = UltrasonicDataHandler.open(path)
+channel = (
+    acquisition[sys.argv[2]]
+    if isinstance(acquisition, MultiChannelUltrasonicDataHandler)
+    else acquisition
+)
+raw = channel.waveform_data[0]
+filtered = channel.copy_trace(0).bandpass(freqmin=0.1, freqmax=6.0)
+frequency_mhz, magnitude, phase_rad = filtered.compute_amplitude_phase_spectrum(
+    remove_mean=True, taper_fraction=0.1
+)
+print(raw.shape, filtered.waveform_data[0].shape, len(frequency_mhz))
+PY
+```
+
+Choose cutoffs within the channel's Nyquist frequency. The
+`sampling_interval_us` property is in µs per sample. Its reciprocal
+is the sampling frequency in MHz. The on-disk metadata key
+`sampling_rate` still stores the interval for compatibility with existing
+files. The waveform axis is in µs and the magnitudes are unnormalized.
+`bandpass` replaces samples on its receiver and returns that handler.
+Here only the copied trace is filtered. The original acquisition and
+its trace remain available.
