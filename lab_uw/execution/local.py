@@ -8,7 +8,7 @@ from typing import Any, Dict, Union
 
 import numpy as np
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.modeling.geometry import compute_dds_travel_time
 from lab_uw.modeling.modeler import UltrasonicModeler
 

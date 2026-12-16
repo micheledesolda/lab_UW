@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.fft import rfftfreq
 from scipy.integrate import trapezoid
 
+from ._memmap import allocate, block_rows, release_mapped_pages
+from .parameters import RecordSelection, SpectrumConfig
 from .windows import taper_weights
 
+_MIN_FFT_LENGTH = 256
 _COMPARISON_FREQUENCIES = 1200
 _COMPARISON_EPS = 1e-15
 
@@ -56,6 +62,16 @@ def _validate_time_axis(time_us: np.ndarray, sample_count: int, dt_us: float) ->
         )
 
 
+def _prepare_fft_samples(data, taper, remove_mean, *, owned=False):
+    if remove_mean:
+        data = np.subtract(
+            data, data.mean(axis=-1, keepdims=True), out=data if owned else None
+        )
+    if taper is not None:
+        data = np.multiply(data, taper, out=data if owned else None)
+    return data
+
+
 def real_spectrum(
     samples: np.ndarray,
     dt_us: float,
@@ -86,10 +102,8 @@ def real_spectrum(
             raise ValueError("nfft must be an integer >= the number of samples.")
         if time_us is not None:
             _validate_time_axis(time_us, sample_count, dt_us)
-    if remove_mean:
-        data = data - data.mean(axis=-1, keepdims=True)
-    if taper_fraction:
-        data = data * taper_weights(sample_count, taper_fraction)
+    taper = taper_weights(sample_count, taper_fraction) if taper_fraction else None
+    data = _prepare_fft_samples(data, taper, remove_mean)
     size = sample_count if nfft is None else nfft
     return np.fft.rfftfreq(size, d=dt_us), np.fft.rfft(data, n=nfft, axis=-1)
 
@@ -107,7 +121,7 @@ def _amplitude_spectrum(
         float(time[1] - time[0]),
         remove_mean=True,
         taper_fraction=float(taper_fraction),
-        nfft=padded_fft_length(signal.size, 4, 256),
+        nfft=padded_fft_length(signal.size, 4, _MIN_FFT_LENGTH),
     )
     return np.interp(
         frequency_mhz,
@@ -214,3 +228,102 @@ def _compare_amplitudes(frequency, first, second, eps):
         normalized_second_amplitude=normalized_second,
         shape_distance=distance,
     )
+
+
+def block_spectrum(
+    samples: np.ndarray,
+    nfft: int,
+    frequency_count: int,
+    taper: np.ndarray | None,
+    *,
+    remove_mean: bool,
+) -> np.ndarray:
+    """Transform a bounded block, keeping only the requested frequency bins."""
+    from scipy.fft import rfft
+
+    work = np.array(samples, dtype=np.float64, copy=True, order="C")
+    work = _prepare_fft_samples(work, taper, remove_mean, owned=True)
+    return rfft(work, n=nfft, axis=-1, workers=1)[:, :frequency_count]
+
+
+def _fft_grid(samples, dt_us, options):
+    padding = options.padding
+    taper_fraction = options.taper
+    limit = options.limit_mhz
+    if not isinstance(padding, int) or padding < 1:
+        raise ValueError("spectral_zero_padding_factor must be a positive integer.")
+    if not 0 <= taper_fraction <= 1:
+        raise ValueError("spectral_taper_fraction must lie in [0, 1].")
+    nfft = padded_fft_length(samples, padding, _MIN_FFT_LENGTH)
+    all_frequency = rfftfreq(nfft, d=dt_us)
+    frequency_limit = (
+        all_frequency[-1] if limit is None else min(float(limit), all_frequency[-1])
+    )
+    if not frequency_limit > 0:
+        raise ValueError("spectrum_max_mhz must be positive.")
+    nfreq = int(np.searchsorted(all_frequency, frequency_limit, side="right"))
+    frequency = all_frequency[:nfreq]
+    taper = taper_weights(samples, taper_fraction) if taper_fraction else None
+
+    return nfft, frequency, frequency_limit, taper
+
+
+def transform_records(
+    data: np.ndarray,
+    indices: np.ndarray,
+    dt_us: float,
+    settings: SpectrumConfig,
+    limits: RecordSelection,
+    resources: ExitStack,
+) -> tuple[np.ndarray, float, np.memmap, float, int]:
+    """Store complex FFT coefficients and track the common display peak."""
+    nfft, frequency, limit, taper = _fft_grid(data.shape[1], dt_us, settings)
+    rows = block_rows(data.shape[1], nfft, limits)
+    bins = allocate(resources, limits.cache, (len(indices), len(frequency)), complex)
+    peak = 0.0
+    for start in range(0, len(indices), rows):
+        block = data[indices[start : start + rows]]
+        if not np.isfinite(block).all():
+            raise ValueError("Non-finite waveform samples")
+        values = block_spectrum(
+            block,
+            nfft=nfft,
+            frequency_count=len(frequency),
+            taper=taper,
+            remove_mean=settings.remove_mean,
+        )
+        bins[start : start + rows] = values
+        peak = max(peak, float(np.abs(values).max()))
+        release_mapped_pages(bins, flush=True)
+        release_mapped_pages(data)
+    bins.flags.writeable = False
+    frequency.flags.writeable = False
+    return frequency, limit, bins, peak, rows
+
+
+@contextmanager
+def mapped_values(
+    data: np.ndarray, limits: RecordSelection, operation: str
+) -> Generator[np.ndarray, None, None]:
+    """Yield one bounded display array, retaining adjacent pairs across blocks."""
+    difference = operation != "amplitude"
+    size, width = data.shape
+    rows = block_rows(width, width, limits)
+    with ExitStack() as stack:
+        values = allocate(stack, limits.cache, (size - int(difference), width))
+        for start in range(0, len(values), rows):
+            block = data[start : start + rows + int(difference)]
+            if operation == "amplitude":
+                result = np.abs(block)
+            elif operation == "amplitude_changes":
+                result = np.diff(np.abs(block), axis=0)
+            elif operation == "change_spectra":
+                result = np.abs(np.diff(block, axis=0))
+            elif operation == "changes":
+                result = np.diff(block, axis=0)
+            else:
+                raise ValueError(f"Unknown operation {operation}")
+            values[start : start + rows] = result
+            release_mapped_pages(data)
+            release_mapped_pages(values, flush=True)
+        yield values

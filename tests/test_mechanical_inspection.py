@@ -1,15 +1,36 @@
 import json
+from functools import partial
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
-from lab_uw.visualization.data import DataPlotter
-from lab_uw.workflows import inspection
+from lab_uw.analysis import dds_inspection as inspection
+from lab_uw.configuration.inspection import InspectionConfig, Picking
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.processing import _memmap, filters, spectra
+from lab_uw.visualization.ultrasonic import UltrasonicPlotter, inspection_plotter
+
+
+def _record_release(source, released, release, array, *, flush=False):
+    if np.shares_memory(array, source):
+        released.append(array.shape)
+    release(array, flush=flush)
+
+
+def _fail_render(seen, cache, source, owned, axes, **kwargs):
+    seen.append(owned._mmap)
+    assert any(cache.iterdir())
+    np.testing.assert_array_equal(owned, source[:, 20:61])
+    plt.figure()
+    raise RuntimeError("renderer error")
+
+
+def _check_prepared(expected, raw, prepared, examples):
+    np.testing.assert_array_equal(prepared.traces(examples), expected)
 
 
 @pytest.fixture
@@ -28,6 +49,28 @@ def source_record(tmp_path):
         yield source, metadata
     finally:
         source._mmap.close()
+
+
+SPECTRAL_OPTIONS = (
+    "spectrum_max_mhz",
+    "spectral_remove_mean",
+    "spectral_taper_fraction",
+    "spectral_zero_padding_factor",
+)
+
+
+def _dds_options(output, only, limit):
+    return {
+        "outdir_path_image": output,
+        "mechanical_selection_inspection": {
+            "enabled": True,
+            "only": only,
+            "window_us": [1.0, 3.0],
+            **dict(zip(SPECTRAL_OPTIONS, [limit, False, 0.25, 2], strict=True)),
+            "processing_memory_mb": 0.001,
+            "processing_block_rows": 1,
+        },
+    }
 
 
 @pytest.mark.parametrize("only, limit", [(True, 1.75), (False, None)])
@@ -49,31 +92,33 @@ def test_selected_inspection_preserves_source_and_releases_pages(
         }
     )
     released = []
-    channels = []
-    release = inspection.release_mapped_pages
 
-    def record_release(array, *, flush=False):
-        if np.shares_memory(array, source):
-            released.append(array.shape)
-        release(array, flush=flush)
+    release = _memmap.release_mapped_pages
 
-    def capture(handler, path, channel, **kwargs):
-        channels.append(channel)
-        assert kwargs["already_preprocessed"]
-        assert kwargs["window_us"] == (1.0, 3.0)
-        assert kwargs["options"]["spectrum_max_mhz"] == limit
-        assert kwargs["options"]["spectral_remove_mean"] is False
-        assert kwargs["options"]["spectral_taper_fraction"] == 0.25
-        assert kwargs["options"]["spectral_zero_padding_factor"] == 2
-        assert path.name == "uw.tsv"
-        np.testing.assert_array_equal(handler.waveform_data, source[indices])
-        np.testing.assert_array_equal(
-            handler.metadata["time_ax_acquisition"], [10.0, 20.0, 30.0]
-        )
-
-    monkeypatch.setattr(inspection, "release_mapped_pages", record_release)
-    monkeypatch.setattr(inspection, "process_channel", capture)
-    unused = Mock(side_effect=AssertionError("Explicit window bypassed"))
+    monkeypatch.setattr(
+        _memmap,
+        "release_mapped_pages",
+        partial(_record_release, source, released, release),
+    )
+    capture = Mock(side_effect=partial(_check_prepared, source[indices]))
+    monkeypatch.setattr(UltrasonicPlotter, "plot_waveforms", capture)
+    for name in (
+        "plot_direct_arrival",
+        "plot_spectra",
+        "plot_amplitude_maps",
+        "plot_spectral_maps",
+    ):
+        monkeypatch.setattr(UltrasonicPlotter, name, Mock())
+    monkeypatch.setattr(inspection, "plot_inspection_overview", Mock())
+    unused = Mock(
+        side_effect=AssertionError("Unexpected filter, read or window prediction")
+    )
+    monkeypatch.setattr(UltrasonicDataHandler, "open", unused)
+    monkeypatch.setattr(UltrasonicDataHandler, "filtered", unused)
+    monkeypatch.setattr(filters, "apply_zero_phase_butterworth", unused)
+    observed = Mock(wraps=spectra.transform_records)
+    monkeypatch.setattr(spectra, "transform_records", observed)
+    config = _dds_options(tmp_path, only, limit)
     assert (
         inspection.inspect_selected(
             paired=paired,
@@ -83,25 +128,24 @@ def test_selected_inspection_preserves_source_and_releases_pages(
             infile_path=tmp_path / "uw.tsv",
             update_assembly=unused,
             predict_windows=unused,
-            params={
-                "outdir_path_image": tmp_path,
-                "mechanical_selection_inspection": {
-                    "enabled": True,
-                    "only": only,
-                    "window_us": [1.0, 3.0],
-                    "spectrum_max_mhz": limit,
-                    "spectral_remove_mean": False,
-                    "spectral_taper_fraction": 0.25,
-                    "spectral_zero_padding_factor": 2,
-                    "processing_memory_mb": 0.001,
-                    "processing_block_rows": 1,
-                },
-            },
+            params=config,
         )
         is only
     )
-    assert released == [(6, 101)]
-    assert channels == ["ch:2"]
+    assert released == [(6, 101)] * len(indices)
+    raw, prepared, examples = capture.call_args.args
+    assert raw is prepared and raw.name == "ch:2"
+    np.testing.assert_array_equal(raw.metadata["time_ax_acquisition"], [10, 20, 30])
+    np.testing.assert_array_equal(examples, [0, 1, 2])
+    settings = observed.call_args.args[3]
+    assert (
+        settings.limit_mhz,
+        settings.remove_mean,
+        settings.taper,
+        settings.padding,
+    ) == (limit, False, 0.25, 2)
+    assert observed.call_count == 1
+    unused.assert_not_called()
     output = tmp_path / "mechanical_selection_inspection" / "uw"
     csv = pd.read_csv(output / "selected_records.csv")
     assert csv.Index.tolist() == [21, 23, 26]
@@ -110,56 +154,62 @@ def test_selected_inspection_preserves_source_and_releases_pages(
 
 
 def test_channel_callback_failure_closes_owned_products(
-    tmp_path,
-    monkeypatch,
-    source_record,
+    tmp_path, monkeypatch, source_record
 ):
     source, metadata = source_record
-    handler = UltrasonicDataHandler(source, metadata)
     cache = tmp_path / "cache"
-    options = {
-        "windows_us": {"ch:2": (1.0, 3.0)},
-        "acquisition_time_unit": "s",
-        "processing_memory_mb": 0.003,
-        "processing_block_rows": 1,
-        "cache_directory": cache,
-    }
+    options = dict(
+        processing_memory_mb=0.003,
+        processing_block_rows=1,
+        acquisition_time_unit="s",
+        windows_us={"ch:2": [1.0, 3.0]},
+        cache_directory=cache,
+        freq_min=None,
+        freq_max=None,
+        filter_order=4,
+    )
+    config = InspectionConfig(
+        [],
+        None,
+        tmp_path,
+        ["direct_amplitude_maps"],
+        options,
+        {"dpi": 32},
+        Picking(False),
+    )
     fail_filter = Mock(side_effect=AssertionError("Unexpected filter"))
-    monkeypatch.setattr(UltrasonicDataHandler, "bandpass", fail_filter)
+    monkeypatch.setattr(filters, "apply_zero_phase_butterworth", fail_filter)
     monkeypatch.setattr(
-        inspection, "rfft", Mock(side_effect=AssertionError("Unexpected FFT"))
+        spectra, "block_spectrum", Mock(side_effect=AssertionError("Unexpected FFT"))
     )
     seen = []
 
-    def fail(products, plotter):
-        owned = products["filtered"]
-        assert products["amplitude"] is None
-        assert products["changes"] is None
-        assert products["difference_metadata"] is None
-        seen.append(owned._mmap)
-        assert Path(products["cache_path"]).is_dir()
-        np.testing.assert_array_equal(owned, source[:, 20:61])
-        plt.figure()
-        raise RuntimeError("callback error")
-
-    with plt.rc_context():
-        caller = plt.figure()
-        try:
-            with pytest.raises(RuntimeError, match="callback error"):
-                inspection.process_channel(
-                    handler,
-                    "uw.tsv",
-                    "ch:2",
-                    options=options,
-                    output_dirs={"direct_amplitude_maps": tmp_path},
-                    plotter=DataPlotter(settings={"dpi": 32}),
-                    already_preprocessed=True,
-                    on_products=fail,
-                )
-            assert plt.fignum_exists(caller.number)
-            assert not plt.fignum_exists(caller.number + 1)
-        finally:
-            plt.close(caller)
+    monkeypatch.setattr(
+        UltrasonicPlotter, "amplitude_map", partial(_fail_render, seen, cache, source)
+    )
+    caller = plt.figure()
+    channel = UltrasonicDataHandler(source, metadata)
+    try:
+        with (
+            pytest.raises(RuntimeError, match="renderer error"),
+            inspection_plotter(
+                tmp_path,
+                config.output,
+                config.plot_settings(Path("uw.tsv"), channel.name),
+                config.direct_arrival.for_channel(channel.name),
+            ) as plotter,
+            channel.select_waveforms(config.selection.records) as raw,
+        ):
+            plotter.products = config.products
+            filtered = raw.filtered(config.filter)
+            direct = filtered.window((1.0, 3.0))
+            with pytest.raises(ValueError, match="Compute a spectrum"):
+                _ = direct.complex_spectrum
+            plotter.plot_amplitude_maps(direct)
+        assert plt.fignum_exists(caller.number)
+        assert not plt.fignum_exists(caller.number + 1)
+    finally:
+        plt.close(caller)
     assert len(seen) == 1 and seen[0].closed
     assert not any(cache.iterdir())
     assert not source._mmap.closed
@@ -173,27 +223,17 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
     limit,
     expected,
 ):
-    from lab_uw.workflows.inspection_files import main
+    from inspect_waveforms import main
 
     source, metadata = source_record
     handler = UltrasonicDataHandler(source, metadata)
-    filter_calls = []
-    spectrum_calls = []
-    bandpass = UltrasonicDataHandler.bandpass
-    spectrum = DataPlotter.filtered_amp_and_phase_spectrum_plot
-
-    def record_filter(self, **kwargs):
-        filter_calls.append(kwargs)
-        return bandpass(self, **kwargs)
-
-    def record_spectrum(self, **kwargs):
-        spectrum_calls.append(kwargs)
-        return spectrum(self, **kwargs)
+    bandpass = Mock(wraps=filters.apply_zero_phase_butterworth)
+    spectrum = UltrasonicPlotter.filtered_amp_and_phase_spectrum_plot
 
     category = "direct_spectrum_examples"
     config_path = Path(__file__).parents[1] / "configs/inspection/local.json"
     document = json.loads(config_path.read_text())
-    kind = document.pop("experiment")
+    kind = document["input"]["experiment"]
     experiment = (
         tmp_path / f"experiments_{kind['machine_name']}" / kind["experiment_name"]
     )
@@ -202,34 +242,44 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
     (inputs / "new_uw.tsv").touch()
     output = experiment / "standard_images" / category
     monkeypatch.setattr(UltrasonicDataHandler, "open", Mock(return_value=handler))
-    monkeypatch.setattr(UltrasonicDataHandler, "bandpass", record_filter)
     monkeypatch.setattr(
-        DataPlotter, "filtered_amp_and_phase_spectrum_plot", record_spectrum
+        filters,
+        "apply_zero_phase_butterworth",
+        bandpass,
     )
-    document.update(
-        data_root=str(tmp_path),
-        experiment=kind,
-        image_types=[category],
-    )
-    document["options"].update(
-        windows_us={"ch:2": [1.0, 4.0]},
-        example_indices=[2],
+    document["input"]["data_root"] = str(tmp_path)
+    document["output"]["image_types"] = [category]
+    document["selection"].update(windows_us={"ch:2": [1.0, 4.0]}, example_indices=[2])
+    document["processing"].update(
         freq_min=None,
         freq_max=2.1,
         filter_order=3,
         spectrum_max_mhz=limit,
-        show_phase_spectrum=True,
-        show_filter_response=True,
         cache_directory="cache",
     )
-    document["graphics"].update(additional_formats=[], dpi=32)
+    document["plots"].update(
+        show_phase_spectrum=True,
+        show_filter_response=True,
+        additional_formats=[],
+        dpi=32,
+    )
     config = tmp_path / "inspection.json"
     config.write_text(json.dumps(document))
-    with plt.rc_context():
+    with (
+        plt.rc_context(),
+        patch.object(
+            UltrasonicPlotter,
+            "filtered_amp_and_phase_spectrum_plot",
+            autospec=True,
+            side_effect=spectrum,
+        ) as rendered,
+    ):
         assert main(["--config", str(config)]) == 0
     UltrasonicDataHandler.open.assert_called_once_with(inputs / "new_uw.tsv")
-    assert filter_calls == [{"freqmin": None, "freqmax": 2.1, "order": 3}]
-    (call,) = spectrum_calls
+    bandpass.assert_called_once()
+    assert bandpass.call_args.args[2:] == (None, 2.1, 3)
+    rendered.assert_called_once()
+    call = rendered.call_args.kwargs
     assert call["freq_max"] == expected
     assert call["signal_freqs"][-1] <= expected
     assert call["phase_spectrum"] is not None and call["show_phase"]
@@ -252,17 +302,18 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
 def test_inspection_configuration_rejects_invalid_input(
     tmp_path, monkeypatch, capsys, case, message
 ):
-    from lab_uw.workflows.inspection_files import main
+    from inspect_waveforms import main
 
     template = Path(__file__).parents[1] / "configs/inspection/s_100ns.json"
     document = json.loads(template.read_text())
-    document.update(data_root=str(tmp_path), files=["test.tsv"], output_directory="out")
+    document["input"].update(data_root=str(tmp_path), files=["test.tsv"])
+    document["output"]["output_directory"] = "out"
     if case != "missing":
         (tmp_path / "test.tsv").touch()
     if case == "window":
-        document["options"]["windows_us"]["ch1"] = [5.0, 3.0]
+        document["selection"]["windows_us"]["ch1"] = [5.0, 3.0]
     if case == "category":
-        document["image_types"] = ["unknown"]
+        document["output"]["image_types"] = ["unknown"]
     path = tmp_path / "inspection.json"
     path.write_text(json.dumps(document))
     reader = Mock(side_effect=AssertionError("Invalid input reached the reader"))
@@ -277,3 +328,68 @@ def test_inspection_configuration_rejects_invalid_input(
     assert message in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
     reader.assert_not_called()
+
+
+def test_presets_share_section_and_key_order():
+    folder = Path(__file__).parents[1] / "configs/inspection"
+    profiles = [
+        json.loads((folder / f"{name}.json").read_text())
+        for name in ("default", "s_100ns", "dds_s_runin_002", "local")
+    ]
+    signature = {name: list(settings) for name, settings in profiles[0].items()}
+    assert list(signature) == ["input", "output", "selection", "processing", "plots"]
+    for document in profiles:
+        assert list(document) == list(signature)
+        assert {
+            name: list(settings) for name, settings in document.items()
+        } == signature
+    assert all(profile["plots"]["additional_formats"] == [] for profile in profiles[:3])
+    assert profiles[-1]["plots"]["additional_formats"] == [".pdf"]
+
+
+def test_multichannel_selection_and_picking_use_the_selected_filtered_trace(
+    tmp_path, monkeypatch, source_record
+):
+    from inspect_waveforms import inspect_waveforms
+    from lab_uw.configuration.inspection import read_inspection_config
+    from lab_uw.data_io.ultrasonic import MultiChannelUltrasonicDataHandler
+    from lab_uw.visualization.interactive import InteractivePlotter
+
+    source, metadata = source_record
+    records = MultiChannelUltrasonicDataHandler(
+        {
+            "ch:2": UltrasonicDataHandler(source, metadata),
+            "ch:3": UltrasonicDataHandler(source + 1, metadata),
+        }
+    )
+    reader = Mock(return_value=records)
+    monkeypatch.setattr(UltrasonicDataHandler, "open", reader)
+    picker = Mock(return_value=[1.25])
+    monkeypatch.setattr(InteractivePlotter, "manual_pick_arrival_times", picker)
+    profile = Path(__file__).parents[1] / "configs/inspection/default.json"
+    document = json.loads(profile.read_text())
+    path = tmp_path / "multichannel.tsv"
+    path.touch()
+    document["input"].update(data_root=".", files=[path.name])
+    document["output"].update(image_types=["full_record_examples"])
+    document["selection"].update(
+        channels=["CH:2"], windows_us={"ch:2": [1.0, 3.0]}, example_indices=[2]
+    )
+    document["plots"]["dpi"] = 32
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(document))
+    output = tmp_path / "images"
+    config = read_inspection_config(config_path, output=output, pick=True)
+
+    assert inspect_waveforms(config) == 0
+    reader.assert_called_once_with(path)
+    (time_us, waveform), _ = picker.call_args
+    expected = records["ch:2"].copy_trace(2).bandpass(freqmax=5).waveform_data[0]
+    np.testing.assert_array_equal(time_us, metadata["time_ax_waveform"])
+    np.testing.assert_array_equal(waveform, expected)
+    assert [file.name for file in output.rglob("*.png")] == [
+        "multichannel_ch_2_full_wave_000002.png"
+    ]
+    assert json.loads((output / "picks/multichannel.tsv_ch_2.json").read_text()) == {
+        "arrival_times_us": [1.25]
+    }

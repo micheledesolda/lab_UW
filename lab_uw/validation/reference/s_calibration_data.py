@@ -1,8 +1,7 @@
 """Shared preparation of the historical S calibration B-scan."""
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.processing.windows import half_open_sample_slice
-
 
 STEM = "s_70V_100nm"
 BLOCK = "on_bench_STF2"

@@ -273,3 +273,27 @@ def evaluate_snr(waveform_time, observed_waveform, signal_minimum_time):
     )
     max_noise = np.abs(observed_waveform[noise]).max() if noise[0].size else 1
     return max_signal / max_noise
+
+
+def trace_window_slice(
+    t: np.ndarray, sample_count: int, lower_us: float, upper_us: float
+) -> slice:
+    """Select an inclusive waveform window on its absolute microsecond axis."""
+    lo, hi = float(lower_us), float(upper_us)
+    if not np.isfinite([lo, hi]).all() or not lo < hi:
+        raise ValueError("Require finite t_min_us < t_max_us.")
+    if t.ndim != 1 or t.size != sample_count or t.size < 2:
+        raise ValueError("time_ax_waveform must match the trace sample axis.")
+    if not np.isfinite(t).all() or np.any(np.diff(t) <= 0):
+        raise ValueError("time_ax_waveform must be finite and strictly increasing.")
+    tolerance = 0.5 * float(np.median(np.diff(t)))
+    if lo < t[0] - tolerance or hi > t[-1] + tolerance:
+        raise ValueError(
+            f"Requested window [{lo:g}, {hi:g}] us is outside the record "
+            f"[{t[0]:g}, {t[-1]:g}] us. Check the direct-arrival limits."
+        )
+    start = int(np.searchsorted(t, lo, side="left"))
+    stop = int(np.searchsorted(t, hi, side="right"))
+    if stop - start < 4:
+        raise ValueError("The selected trace window must contain at least 4 samples.")
+    return slice(start, stop)

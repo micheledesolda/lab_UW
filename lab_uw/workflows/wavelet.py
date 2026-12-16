@@ -7,9 +7,10 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import hilbert
 
-from lab_uw.data_io.data_io import BlockMetadataHandler, UltrasonicDataHandler
+from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.data_io.paths import ProjectPaths
 from lab_uw.data_io.schema import UWFrame
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.data_io.writers.hdf5_writer import write_stf_hdf5
 from lab_uw.processing.windows import half_open_sample_slice
 
@@ -643,271 +644,262 @@ def evaluate_linearized_fit(x: np.ndarray, y: np.ndarray, m: float, b: float):
     }
 
 
-def run_wavelet_workflow(
-    *, base_dir, machine_name, experiment_name, data_type, wave_type,
-    block_metadata_filename, block_id, search_margin, step_size, freqmin,
-    freqmax, pick_arrival,
+def _wavelet_outputs(paths, machine, experiment, wave):
+    root = paths.analysis_root(machine, experiment)
+    products = (
+        "source_time_functions",
+        "stf_images_reflection_windows",
+        "stf_images_direct-reflections_correlation",
+        "stf_images_decay_analysis",
+        "stf_reference_calibration",
+    )
+    return paths.ensure_dirs(*(root / (kind + wave) for kind in products))
+
+
+def _write_wavelet_packet(path, acquisition, meta, time, packet, start, spacing):
+    """Persist the effective source and return its historical STF group name."""
+    while acquisition.suffix:
+        acquisition = acquisition.with_suffix("")
+    name = acquisition.stem
+    metadata = dict(
+        meta,
+        number_of_samples=int(packet.size),
+        number_of_waveforms=1,
+        time_ax_waveform=time,
+        product_type="effective_source_wavelet",
+        wavelet_start_us=float(start),
+        reflection_spacing_us=float(spacing),
+    )
+    write_stf_hdf5(
+        stf=UWFrame(packet[None, :], metadata),
+        out_path=path,
+        stf_name=name,
+        cycle_index=0,
+        include_active_stub=False,
+        include_passive_stub=False,
+        t0_unix_s=None,
+    )
+    return name
+
+
+def _plot_reflections(
+    plotter, time, signal, interval, reflections, result, name, windows, overlay
 ):
+    """Render the windows and overlays using the optimized arrival bounds."""
+    start, end = result["best_t_start"], result["best_t_end"]
+    try:
+        plotter.plot_reflection_windows(
+            time,
+            signal,
+            start,
+            end,
+            reflections,
+            interval.start,
+            interval.stop,
+            title=f"Reflection windows: {name}",
+            outfile_path=windows / name,
+        )
+    except Exception as exc:
+        print("Window plot error:", exc)
+    try:
+        plotter.plot_direct_and_reflections(
+            time[interval], signal[interval], reflections, outfile_path=overlay / name
+        )
+    except Exception as exc:
+        print("Overlay plot error:", exc)
+
+
+def _fit_packet_decay(decay_result):
+    """Report each fitted law against the same packet amplitudes."""
+    print("arrival times [µs]:", decay_result.arrival_times)
+    print("picked times [µs]: ", decay_result.picked_times)
+    print("envelope amplitudes:", decay_result.amplitudes_envelope)
+    print("distances [cm]:", decay_result.distances_cm)
+
+    geo, geo_stats = fit_geometric_decay(
+        decay_result.order,
+        decay_result.amplitudes_envelope,
+    )
+    power, pow_stats = fit_power_law_decay(
+        decay_result.distances_cm,
+        decay_result.amplitudes_envelope,
+    )
+    exp, exp_stats = fit_exponential_decay(
+        decay_result.distances_cm,
+        decay_result.amplitudes_envelope,
+    )
+    A0_geo, g = geo
+    C_pow, p = power
+    A0_exp, alpha = exp
+    print(f"Geometric fit:   A_n = A0 g^n      -> A0={A0_geo:.6g}, g={g:.6g}")
+    print(f"Power-law fit:   A(L) = C L^(-p)   -> C={C_pow:.6g}, p={p:.6g}")
+    print(f"Exponential fit: A(L) = A0 e^(-aL) -> A0={A0_exp:.6g}, alpha={alpha:.6g}")
+
+    for stats in [geo_stats, pow_stats, exp_stats]:
+        if stats is None:
+            continue
+        print(
+            f"{stats['model']}: "
+            f"R2={stats['r2']:.5f}, "
+            f"RMSE={stats['rmse']:.5e}, "
+            f"AICc={stats['aicc']:.5f}, "
+            f"BIC={stats['bic']:.5f}"
+        )
+    return (geo, power, exp), (geo_stats, pow_stats, exp_stats)
+
+
+def _plot_packet_decay(
+    observed_time, waveform, decay_result, final_span, fits, folder, name
+):
+    try:
+        plot_arrivals_and_picked_amplitudes(
+            observed_time=observed_time,
+            waveform=waveform,
+            decay_result=decay_result,
+            window_span=final_span,
+            outfile_path=folder / f"{name}_arrivals.png",
+        )
+    except Exception as e:
+        print("Arrival/amplitude plot error:", e)
+
+    try:
+        plot_decay_fits(
+            decay_result=decay_result,
+            fitted_parameters=fits,
+            outfile_path=folder / f"{name}_decay_fit.png",
+        )
+    except Exception as e:
+        print("Decay fit plot error:", e)
+
+
+def _save_packet_calibration(
+    calibration,
+    name,
+    picked,
+    result,
+    arrivals,
+    thickness,
+    velocity,
+    amplitudes,
+    reflections,
+    stats,
+):
+    """Serialize picked and optimized times together with the fitted diagnostics."""
+    left, right = picked
+    start, end = result["best_t_start"], result["best_t_end"]
+    spacing = result["best_reflection_spacing"]
+    score = result["best_corr_score"]
+    span = end - start
+    reference = build_reference_calibration_dict(
+        infile_stem=name,
+        t_start_direct_picked=left,
+        t_end_direct_picked=right,
+        best_t_start=start,
+        best_t_end=end,
+        effective_wavelet_start=start,
+        best_reflection_spacing=spacing,
+        final_arrivals=arrivals,
+        final_span=span,
+        thickness_cm=thickness,
+        v_est=velocity,
+        decay_result=amplitudes,
+        best_corr_score=score,
+        reflection_info_list=reflections,
+        geo_stats=stats[0],
+        pow_stats=stats[1],
+        exp_stats=stats[2],
+    )
+    save_reference_calibration(
+        out_path=calibration / f"{name}_reference_calibration.json",
+        calibration_dict=reference,
+    )
+
+
+def _pick_reference(files, freqmin, freqmax, pick_arrival):
+    """Pick a single random reference trace for the entire file series."""
+    manual = files[int(np.random.choice(len(files)))]
+    time, trace, _ = prepare_wavelet_trace(manual, freqmin=freqmin, freqmax=freqmax)
+    left, right = pick_arrival(time, trace)
+    print(f"Picked direct arrival on {manual.stem}: start={left:.2f}, end={right:.2f}")
+    return left, right
+
+
+def run_wavelet_workflow(
+    *,
+    base_dir,
+    machine_name,
+    experiment_name,
+    data_type,
+    wave_type,
+    block_metadata_filename,
+    block_id,
+    search_margin,
+    step_size,
+    freqmin,
+    freqmax,
+    pick_arrival,
+) -> None:
     """Use one arrival pick for the experiment and write the STF products."""
-    from lab_uw.visualization.data import DataPlotter
+    from lab_uw.visualization.ultrasonic import UltrasonicPlotter
 
     paths = ProjectPaths.from_base(base_dir)
-
-    # block metadata (thickness etc.)
-    blocks_json = paths.base_dir / "metadata" / block_metadata_filename
-    block_params, = BlockMetadataHandler.load_blocks_metadata(
-        blocks_json, (block_id,)
+    blocks = paths.base_dir / "metadata" / block_metadata_filename
+    (block,) = BlockMetadataHandler.load_blocks_metadata(blocks, (block_id,))
+    directory = paths.data_dir(machine_name, experiment_name, data_type + wave_type)
+    files = paths.list_files(directory)
+    source, windows, overlay, decay, calibration = _wavelet_outputs(
+        paths, machine_name, experiment_name, wave_type
     )
-
-    # input files
-    infile_path_list = paths.list_files(
-        paths.data_dir(machine_name, experiment_name, data_type + wave_type)
-    )
-
-    # Use only one file for manual picking, then the same guess will be used for all the others
-
-    # output roots
-    out_types = [
-        "source_time_functions" + wave_type,
-        "stf_images_reflection_windows" + wave_type,
-        "stf_images_direct-reflections_correlation" + wave_type,
-        "stf_images_decay_analysis" + wave_type,
-        "stf_reference_calibration" + wave_type,
-    ]
-    output_root = paths.analysis_root(machine_name, experiment_name)
-    folders = paths.ensure_dirs(*(output_root / kind for kind in out_types))
-    (
-        outdir_data, outdir_win, outdir_overlay, outdir_decay,
-        outdir_calibration,
-    ) = folders
-
-    # single HDF5 for all STFs of this experiment+wave
-    stf_h5_path = Path(outdir_data) / "stf.h5"
-
-    # do the manual pick once on a single randomly chosen file
-    file_manual_pick_idx = int(np.random.choice(len(infile_path_list)))
-    manual_infile_path = infile_path_list[file_manual_pick_idx]
-
-    observed_time_pick, waveform_pick, _ = prepare_wavelet_trace(
-        manual_infile_path, freqmin=freqmin, freqmax=freqmax,
-    )
-
-    t_start_direct_picked, t_end_direct_picked = pick_arrival(
-        observed_time_pick, waveform_pick
-    )
-
-    print(
-        f"Picked direct arrival on {manual_infile_path.stem}: "
-        f"start={t_start_direct_picked:.2f}, end={t_end_direct_picked:.2f}"
-    )
-
-    for infile_path in infile_path_list:
-
-        # Load the single file and get the wave/time
-        observed_time, waveform, meta = prepare_wavelet_trace(
-            infile_path, freqmin=freqmin, freqmax=freqmax,
+    left, right = _pick_reference(files, freqmin, freqmax, pick_arrival)
+    for path in files:
+        time, trace, meta = prepare_wavelet_trace(
+            path, freqmin=freqmin, freqmax=freqmax
         )
-
-        results = iterate_direct_arrival_times(
-            observed_time=observed_time,
-            waveform=waveform,
-            t_start_nominal=t_start_direct_picked,
-            t_end_fixed=t_end_direct_picked,
-            search_margin=search_margin,
-            step_size=step_size,
-            max_time=observed_time[-1]
+        result = iterate_direct_arrival_times(
+            time, trace, left, right, search_margin, step_size, time[-1]
         )
-
-        best_t_start = results["best_t_start"]
-        best_t_end = results["best_t_end"]
-        best_reflection_spacing = results["best_reflection_spacing"]
-        best_reflection_info_list = results["best_reflection_info_list"]
-        best_corr_score = results["best_corr_score"]
-
-        # Zero-offset geometry: reflections start at 3t, 5t, 7t, ... .
-        effective_wavelet_start = best_t_start
-        final_span = best_t_end - effective_wavelet_start
-
+        start, end = result["best_t_start"], result["best_t_end"]
+        spacing = result["best_reflection_spacing"]
+        span = end - start
         print(
-            f"{infile_path.stem}: "
-            f"best t_start = {best_t_start:.3f} µs; "
-            f"effective wavelet start = {effective_wavelet_start:.3f} µs; "
-            f"spacing = {best_reflection_spacing:.3f} µs; "
-            f"corr = {best_corr_score:.4f}"
+            f"{path.stem}: best t_start = {start:.3f} µs; "
+            f"effective wavelet start = {start:.3f} µs; "
+            f"spacing = {spacing:.3f} µs; corr = {result['best_corr_score']:.4f}"
         )
-
-        # Effective source wavelet: measured direct-arrival packet.  The HDF5
-        # writer still uses the historical ``stf`` schema for compatibility.
-        interval = half_open_sample_slice(
-            observed_time, effective_wavelet_start, best_t_end,
+        interval = half_open_sample_slice(time, start, end)
+        packet = trace[interval]
+        arrivals = compute_reflections_arrival_time(start, span, time[-1])
+        reflections = compute_reflections_correlation(
+            packet, interval.start, interval.stop, arrivals, time, trace
         )
-        i0, i1 = int(interval.start), int(interval.stop)
-        effective_wavelet_data = waveform[i0:i1]
-        effective_wavelet_time = observed_time[i0:i1]
-
-        final_arrivals = compute_reflections_arrival_time(
-            t_start_direct=effective_wavelet_start,
-            direct_arrival_span=final_span,
-            max_time=observed_time[-1]
+        name = _write_wavelet_packet(
+            source / "stf.h5", path, meta, time[interval], packet, start, spacing
         )
-
-        best_reflection_info_list = compute_reflections_correlation(
-            direct_wave_data=effective_wavelet_data,
-            idx_Dstart=i0,
-            idx_Dend=i1,
-            arrivals=final_arrivals,
-            observed_time=observed_time,
-            waveform=waveform
+        plotter = UltrasonicPlotter()
+        _plot_reflections(
+            plotter, time, trace, interval, reflections, result, name, windows, overlay
         )
-
-        # Build the frame using the legacy STF schema expected downstream.
-        stf_meta = dict(meta)  # copy
-        stf_meta["number_of_samples"] = int(effective_wavelet_data.size)
-        stf_meta["number_of_waveforms"] = 1
-        stf_meta["time_ax_waveform"] = effective_wavelet_time
-        stf_meta["product_type"] = "effective_source_wavelet"
-        stf_meta["wavelet_start_us"] = float(effective_wavelet_start)
-        stf_meta["reflection_spacing_us"] = float(best_reflection_spacing)
-
-        stf_frame = UWFrame(effective_wavelet_data[None, :], stf_meta)
-
-        # --- save STF into HDF5 under /stf/<name>/cycle_000000 ---
-        while infile_path.suffix:
-            infile_path = infile_path.with_suffix('')
-        write_stf_hdf5(
-            stf=stf_frame,
-            out_path=stf_h5_path,
-            stf_name=infile_path.stem,
-            cycle_index=0,
-            include_active_stub=False,
-            include_passive_stub=False,
-            t0_unix_s=None,
-        )
-
-        # Plot final reflection windows
-        plotter = DataPlotter()
-        try:
-            plotter.plot_reflection_windows(
-                observed_time=observed_time,
-                waveform=waveform,
-                t_start_direct=effective_wavelet_start,
-                t_end_direct=best_t_end,
-                reflection_info_list=best_reflection_info_list,
-                idx_Dstart=i0,
-                idx_Dend=i1,
-                title=f"Reflection windows: {infile_path.stem}",
-                outfile_path=Path(outdir_win) / infile_path.stem,
-            )
-        except Exception as e:
-            print("Window plot error:", e)
-
-        try:
-            plotter.plot_direct_and_reflections(
-                direct_wave_time=effective_wavelet_time,
-                direct_wave_data=effective_wavelet_data,
-                reflection_info_list=best_reflection_info_list,
-                outfile_path=Path(outdir_overlay) / infile_path.stem,
-            )
-        except Exception as e:
-            print("Overlay plot error:", e)
-
-        # velocity (simple estimate)
-        thickness_cm = float(block_params["z"])
-        one_way_time = 0.5 * best_reflection_spacing
-        v_est = thickness_cm / one_way_time
+        thickness = float(block["z"])
+        one_way = 0.5 * spacing
+        velocity = thickness / one_way
         print(
-            f"Estimated velocity for {infile_path.stem}: {v_est:.4f} cm/µs "
-            f"(one-way time = {one_way_time:.3f} µs)"
+            f"Estimated velocity for {name}: {velocity:.4f} cm/µs "
+            f"(one-way time = {one_way:.3f} µs)"
         )
-
-        decay_result = extract_packet_amplitudes_from_arrivals(
-            observed_time=observed_time,
-            waveform=waveform,
-            arrivals=final_arrivals,
-            thickness_cm=thickness_cm,
-            window_span=final_span,
+        amplitudes = extract_packet_amplitudes_from_arrivals(
+            time, trace, arrivals, thickness, window_span=span
         )
-
-        print("arrival times [µs]:", decay_result.arrival_times)
-        print("picked times [µs]: ", decay_result.picked_times)
-        print("envelope amplitudes:", decay_result.amplitudes_envelope)
-        print("distances [cm]:", decay_result.distances_cm)
-
-        geo, geo_stats = fit_geometric_decay(
-            decay_result.order, decay_result.amplitudes_envelope,
+        fits, stats = _fit_packet_decay(amplitudes)
+        _save_packet_calibration(
+            calibration,
+            name,
+            (left, right),
+            result,
+            arrivals,
+            thickness,
+            velocity,
+            amplitudes,
+            reflections,
+            stats,
         )
-        power, pow_stats = fit_power_law_decay(
-            decay_result.distances_cm, decay_result.amplitudes_envelope,
-        )
-        exp, exp_stats = fit_exponential_decay(
-            decay_result.distances_cm, decay_result.amplitudes_envelope,
-        )
-        A0_geo, g = geo
-        C_pow, p = power
-        A0_exp, alpha = exp
-        print(
-            "Geometric fit:   A_n = A0 g^n      -> "
-            f"A0={A0_geo:.6g}, g={g:.6g}"
-        )
-        print(
-            "Power-law fit:   A(L) = C L^(-p)   -> "
-            f"C={C_pow:.6g}, p={p:.6g}"
-        )
-        print(
-            "Exponential fit: A(L) = A0 e^(-aL) -> "
-            f"A0={A0_exp:.6g}, alpha={alpha:.6g}"
-        )
-
-        for stats in [geo_stats, pow_stats, exp_stats]:
-            if stats is None:
-                continue
-            print(
-                f"{stats['model']}: "
-                f"R2={stats['r2']:.5f}, "
-                f"RMSE={stats['rmse']:.5e}, "
-                f"AICc={stats['aicc']:.5f}, "
-                f"BIC={stats['bic']:.5f}"
-            )
-        calibration_dict = build_reference_calibration_dict(
-            infile_stem=infile_path.stem,
-            t_start_direct_picked=t_start_direct_picked,
-            t_end_direct_picked=t_end_direct_picked,
-            best_t_start=best_t_start,
-            best_t_end=best_t_end,
-            effective_wavelet_start=effective_wavelet_start,
-            best_reflection_spacing=best_reflection_spacing,
-            final_arrivals=final_arrivals,
-            final_span=final_span,
-            thickness_cm=thickness_cm,
-            v_est=v_est,
-            decay_result=decay_result,
-            best_corr_score=best_corr_score,
-            reflection_info_list=best_reflection_info_list,
-            geo_stats=geo_stats,
-            pow_stats=pow_stats,
-            exp_stats=exp_stats,
-        )
-
-        save_reference_calibration(
-            out_path=Path(outdir_calibration) / f"{infile_path.stem}_reference_calibration.json",
-            calibration_dict=calibration_dict,
-        )
-        try:
-            plot_arrivals_and_picked_amplitudes(
-                observed_time=observed_time,
-                waveform=waveform,
-                decay_result=decay_result,
-                window_span=final_span,
-                outfile_path=Path(outdir_decay) / f"{infile_path.stem}_arrivals.png",
-            )
-        except Exception as e:
-            print("Arrival/amplitude plot error:", e)
-
-        try:
-            plot_decay_fits(
-                decay_result=decay_result,
-                fitted_parameters=(geo, power, exp),
-                outfile_path=Path(outdir_decay) / f"{infile_path.stem}_decay_fit.png",
-            )
-        except Exception as e:
-            print("Decay fit plot error:", e)
+        _plot_packet_decay(time, trace, amplitudes, span, fits, decay, name)

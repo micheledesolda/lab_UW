@@ -1,19 +1,17 @@
-"""Fixed source-gain scans on a coarse homogeneous DDS material grid.
+"""Profile homogeneous DDS gains using one linear forward per material.
 
-For a linear forward operator, F[m, a*s] = a*F[m, s]. One unnormalised
-forward per material suffices. The waveform objective scores each gain
-explicitly. The calibrated source file is unchanged.
+The waveform objective scores each gain without altering the calibrated source.
 """
 
 from __future__ import annotations
 
-from copy import deepcopy
 import csv
 import hashlib
 import json
+import os
+from copy import deepcopy
 from itertools import product
 from multiprocessing import Pool
-import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile
@@ -27,7 +25,6 @@ from lab_uw.processing.windows import (
     sample_interval_mask,
     taper_weights,
 )
-
 
 _RESULT_NPZ = 'source_gain_scan.npz'
 _SUMMARY_JSON = 'summary.json'
@@ -308,86 +305,89 @@ def _gain_minima(c, nu, rho, gains, J, density_profile):
     return table
 
 
-def _plot_gain_scan_best_fits(outputs, stage):
-    """Compare per-record winners of L2, spectral shape and their sum."""
+def _record_gain_fits(scan, stage, plotter, plot_spectral_comparison):
+    """Compare L2, spectral shape and joint winners for one acquisition."""
     from lab_uw.processing.spectra import SpectralComparison
-    from lab_uw.visualization.data import plot_spectral_comparison
+
+    meta = json.loads(scan["metadata_json"].item())
+    time, data, mask = scan["time_us"], scan["observed_waveform"], scan["misfit_mask"]
+    gains, shape = scan["source_gain"], scan["spectral_shape_misfit"]
+    l2 = scan["misfit"] - meta["spectral_gamma"] * shape
+    unit = int(np.argmin(np.abs(gains - 1.0)))
+    indices, baselines = scan["baseline_material_indices"], scan["baseline_traces"]
+    traces = {tuple(i): t for i, t in zip(indices, baselines, strict=True)}
+    taper = meta["objective_taper_fraction"]
+    weights = taper_weights(int(mask.sum()), taper)
+    observed = data[mask] * weights
+    start, stop = time[mask][[0, -1]]
+    view = (time >= start - 0.5) & (time <= stop + 0.5)
+    dt = float(np.median(np.diff(time[mask])))
+    frequency = np.fft.rfftfreq(observed.size, d=dt)
+    first = np.abs(np.fft.rfft(observed))
+    rec = meta["rec_n"]
+    criteria = {"l2": l2, "hellinger": shape[..., unit], "l2_hellinger": l2 + shape}
+    for label, objective in criteria.items():
+        index = np.unravel_index(np.argmin(objective), objective.shape)
+        material = index[:3]
+        raw = traces[material]
+        signal = raw[mask] * weights
+        gain = float(gains[index[-1]]) if len(index) == 4 else None
+        display_gain = gain
+        if gain is None:
+            # Hellinger leaves gain free. Match RMS for the waveform display.
+            display_gain = np.linalg.norm(observed) / max(np.linalg.norm(signal), 1e-15)
+        synthetic = display_gain * raw
+        scores = relative_waveform_objective(
+            data, synthetic, mask, spectral_gamma=1, taper_fraction=taper
+        )
+        score = float(shape[(*material, unit)])
+        stem = str(stage / f"rec_{rec}_{label}")
+        plotter.plot_simulation_waveform(
+            time[view], synthetic[view], data[view], mask[view], stem + "_waveform.png"
+        )
+        second = np.abs(np.fft.rfft(signal))
+        comparison = SpectralComparison(
+            frequency,
+            first,
+            second,
+            first / np.linalg.norm(first),
+            second / max(np.linalg.norm(second), 1e-15),
+            float(np.sqrt(max(score, 0.0))),
+        )
+        plot_spectral_comparison(
+            comparison,
+            first_label="Observed",
+            second_label="Simulated",
+            title=f"Record {rec} · {label} · Hellinger² = {score:.4f}",
+            output_path=Path(stem + "_spectrum.png"),
+            show_distance=False,
+        )
+        i, j, k = material
+        yield dict(
+            rec_n=rec,
+            objective=label,
+            minimum=float(objective[index]),
+            scanned_gain=gain,
+            waveform_plot_gain=display_gain,
+            relative_l2=float(scores["relative_l2"]),
+            hellinger_squared=score,
+            velocity_m_s=1e4 * float(scan["velocity_cm_us"][i]),
+            damping_m2_s=100 * float(scan["damping_cm2_us"][j]),
+            density_g_cm3=float(scan["density_g_cm3"][k]),
+        )
+
+
+def _plot_gain_scan_best_fits(outputs, stage):
     from lab_uw.visualization.inversion import InversionPlotter
+    from lab_uw.visualization.ultrasonic import plot_spectral_comparison
 
     plotter = InversionPlotter()
     rows = []
     for path in outputs:
         with np.load(path, allow_pickle=False) as scan:
-            meta = json.loads(scan['metadata_json'].item())
-            time, data, mask = (scan[key] for key in (
-                'time_us', 'observed_waveform', 'misfit_mask',
-            ))
-            gains = scan['source_gain']
-            shape = scan['spectral_shape_misfit']
-            l2 = scan['misfit'] - meta['spectral_gamma'] * shape
-            unit = int(np.argmin(np.abs(gains - 1.0)))
-            traces = {
-                tuple(index): trace for index, trace in zip(
-                    scan['baseline_material_indices'], scan['baseline_traces'],
-                    strict=True,
-                )
-            }
-            weights = taper_weights(int(mask.sum()), meta['objective_taper_fraction'])
-            observed = data[mask] * weights
-            start, stop = time[mask][[0, -1]]
-            view = (time >= start - 0.5) & (time <= stop + 0.5)
-            frequency = np.fft.rfftfreq(
-                observed.size, d=float(np.median(np.diff(time[mask]))),
-            )
-            recorded_spectrum = np.abs(np.fft.rfft(observed))
-            for label, objective in (
-                ('l2', l2), ('hellinger', shape[..., unit]), ('l2_hellinger', l2 + shape),
-            ):
-                index = np.unravel_index(np.argmin(objective), objective.shape)
-                material = index[:3]
-                raw = traces[material]
-                gain = float(gains[index[-1]]) if len(index) == 4 else None
-                display_gain = gain
-                if display_gain is None:
-                    # Hellinger leaves gain free. Match the RMS for the plot
-                    # so the time-domain alignment remains visible.
-                    display_gain = np.linalg.norm(observed) / max(
-                        np.linalg.norm(raw[mask] * weights), 1e-15,
-                    )
-                synthetic = display_gain * raw
-                scores = relative_waveform_objective(
-                    data, synthetic, mask, spectral_gamma=1,
-                    taper_fraction=meta['objective_taper_fraction'],
-                )
-                spectral_score = float(shape[(*material, unit)])
-                rec = meta['rec_n']
-                stem = stage / f'rec_{rec}_{label}'
-                plotter.plot_simulation_waveform(
-                    time[view], synthetic[view], data[view], mask[view],
-                    str(stem) + '_waveform.png',
-                )
-                simulated_spectrum = np.abs(np.fft.rfft(raw[mask] * weights))
-                comparison = SpectralComparison(
-                    frequency, recorded_spectrum, simulated_spectrum,
-                    recorded_spectrum / np.linalg.norm(recorded_spectrum),
-                    simulated_spectrum / max(np.linalg.norm(simulated_spectrum), 1e-15),
-                    float(np.sqrt(max(spectral_score, 0.0))),
-                )
-                plot_spectral_comparison(
-                    comparison, first_label='Observed', second_label='Simulated',
-                    title=f'Record {rec} · {label} · Hellinger² = {spectral_score:.4f}',
-                    output_path=Path(str(stem) + '_spectrum.png'), show_distance=False,
-                )
-                rows.append(dict(
-                    rec_n=rec, objective=label, minimum=float(objective[index]),
-                    scanned_gain=gain, waveform_plot_gain=display_gain,
-                    relative_l2=float(scores['relative_l2']),
-                    hellinger_squared=spectral_score,
-                    velocity_m_s=1e4 * float(scan['velocity_cm_us'][material[0]]),
-                    damping_m2_s=100 * float(scan['damping_cm2_us'][material[1]]),
-                    density_g_cm3=float(scan['density_g_cm3'][material[2]]),
-                ))
-    with (stage / 'best_fits.csv').open('w', newline='') as stream:
+            fits = _record_gain_fits(scan, stage, plotter, plot_spectral_comparison)
+            rows.extend(fits)
+    with (stage / "best_fits.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)

@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from allowances import _start, baseline_grew, seal
+from allowances import _start, baseline_grew, dependency_allowances, seal
 from architecture import FUNCTIONS, SCOPES, _symbols, measure_architecture
 from class_metrics import measure_classes, module_limit
 
@@ -238,12 +238,16 @@ def _ruff_command(config_path: Path, config: dict) -> tuple[str, ...]:
     return ruff
 
 
-def _measure(limits: dict, ruff: tuple) -> tuple[Counter, dict]:
+def _sources() -> dict[str, str]:
     paths = _python_paths()
     sources = {}
     for path in paths:
         with tokenize.open(path) as source:
             sources[path] = source.read()
+    return sources
+
+
+def _measure(limits: dict, ruff: tuple, sources: dict) -> tuple[Counter, dict]:
     findings, details = Counter(), {}
     symbols = _structure(sources, limits, findings, details)
     _validate_rewritten(limits.get("rewritten-functions", {}), symbols)
@@ -282,11 +286,14 @@ def _validate_rewritten(rewritten: dict, symbols: dict) -> None:
 
 
 def _baseline(data: str) -> dict:
-    return {
-        (path, *key): value
-        for path, entries in json.loads(data).items()
-        for *key, value in entries
-    }
+    result = {}
+    for path, entries in json.loads(data).items():
+        for *key, value in entries:
+            identity = (path, *key)
+            if identity in result:
+                raise ValueError(f"Duplicate baseline entry: {identity}")
+            result[identity] = value
+    return result
 
 
 def _regressions(findings: dict, baseline: dict) -> list[tuple]:
@@ -298,16 +305,18 @@ def _regressions(findings: dict, baseline: dict) -> list[tuple]:
 def _check_quality(against: str | None) -> int:
     config_path = Path("pyproject.toml").resolve()
     config = tomllib.loads(config_path.read_text())
+    sources = _sources()
+    limits = config["tool"]["lab-uw"]["quality"]
     baseline = {}
     for path in (BASELINE, ARCHITECTURE_BASELINE):
         entries = _baseline(path.read_text())
         if against and baseline_grew(
-            against, entries, path, _baseline, config["tool"]["lab-uw"]["quality"]
+            against, entries, path, _baseline, limits, sources
         ):
             return 1
         baseline.update(entries)
-    limits = config["tool"]["lab-uw"]["quality"]
-    findings, details = _measure(limits, _ruff_command(config_path, config))
+    baseline = dependency_allowances(baseline, sources)
+    findings, details = _measure(limits, _ruff_command(config_path, config), sources)
     baseline = _without_rewritten_exemptions(
         baseline, limits.get("rewritten-functions", {})
     )

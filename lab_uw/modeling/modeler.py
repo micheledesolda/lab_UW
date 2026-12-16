@@ -7,7 +7,7 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from lab_uw.data_io.calibrated_source import validate_handler
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.inversion import instrument_response, medium_properties
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
@@ -25,7 +25,6 @@ from lab_uw.processing.spectra import compare_arrival_spectra
 from lab_uw.processing.windows import sample_interval_mask
 from lab_uw.visualization import inversion as inversion_plots
 from lab_uw.visualization._plotter import Plotter
-from lab_uw.visualization.data import plot_spectral_comparison
 
 
 class _FDPreparation(NamedTuple):
@@ -593,27 +592,17 @@ class UltrasonicModeler:
         frequency_min_mhz: float = 0.5,
         frequency_max_mhz: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Write the two spectral comparisons for the final direct
-        arrival.
+        """Compare STF, observed and simulated spectra on the misfit interval.
 
-        The first compares the effective STF with the recorded direct
-        packet.
-        The second compares recorded and simulated direct packets on
-        exactly
-        the same time samples used by the waveform misfit.
+        Return both shape distances and the common band in MHz. Export the
+        comparison pair only when an output directory is provided.
         """
         observed_time = np.asarray(self.observed_time, dtype=float).reshape(-1)
         observed = np.asarray(self.observed_waveform, dtype=float).reshape(-1)
-        synthetic = np.asarray(self.synthetic_waveform, dtype=float).reshape(
-            -1
-        )
-        direct_mask = sample_interval_mask(
-            self.misfit_interval, observed_time.size
-        )
+        synthetic = np.asarray(self.synthetic_waveform, dtype=float).reshape(-1)
+        direct_mask = sample_interval_mask(self.misfit_interval, observed_time.size)
         if np.count_nonzero(direct_mask) < 4:
-            raise ValueError(
-                "the direct-arrival interval needs at least four samples"
-            )
+            raise ValueError("the direct-arrival interval needs at least four samples")
 
         direct_time = observed_time[direct_mask]
         recorded_direct = observed[direct_mask]
@@ -621,9 +610,9 @@ class UltrasonicModeler:
         stf_time = np.asarray(
             self.stf_handler.metadata["time_ax_waveform"], dtype=float
         ).reshape(-1)
-        stf_waveform = np.asarray(
-            self.stf_handler.waveform_data, dtype=float
-        ).reshape(-1)
+        stf_waveform = np.asarray(self.stf_handler.waveform_data, dtype=float).reshape(
+            -1
+        )
 
         observed_nyquist = 0.5 / float(np.median(np.diff(direct_time)))
         stf_nyquist = 0.5 / float(np.median(np.diff(stf_time)))
@@ -647,40 +636,16 @@ class UltrasonicModeler:
         )
 
         if output_directory is not None:
-            output_directory = pathlib.Path(output_directory)
-            plot_spectral_comparison(
-                stf_vs_recorded,
-                first_label="Effective wavelet",
-                second_label="Recorded direct arrival",
-                title="Effective wavelet vs recorded direct-arrival spectrum",
-                output_path=(
-                    output_directory
-                    / "spectrum_effective_wavelet_vs_recorded_direct.png"
-                ),
-                show_distance=False,
-            )
-            plot_spectral_comparison(
-                recorded_vs_simulated,
-                first_label="Recorded direct arrival",
-                second_label="Simulated direct arrival",
-                title="Recorded vs simulated direct-arrival spectrum",
-                output_path=(
-                    output_directory
-                    / "spectrum_recorded_vs_simulated_direct.png"
-                ),
-                show_distance=True,
+            Plotter.plot_direct_spectra(
+                stf_vs_recorded, recorded_vs_simulated, pathlib.Path(output_directory)
             )
 
         self.spectral_shape_distance = recorded_vs_simulated.shape_distance
-        self.stf_recorded_spectral_shape_distance = (
-            stf_vs_recorded.shape_distance
-        )
+        self.stf_recorded_spectral_shape_distance = stf_vs_recorded.shape_distance
         self.spectral_diagnostics = {
             "frequency_min_mhz": minimum,
             "frequency_max_mhz": maximum,
-            "recorded_vs_simulated_distance": (
-                recorded_vs_simulated.shape_distance
-            ),
+            "recorded_vs_simulated_distance": recorded_vs_simulated.shape_distance,
             "stf_vs_recorded_distance": stf_vs_recorded.shape_distance,
         }
         return dict(self.spectral_diagnostics)

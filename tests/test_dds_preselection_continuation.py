@@ -323,7 +323,7 @@ def test_loaded_preselection_rejects_altered_payload(
 def test_initial_and_successive_images_do_not_change_decisions(
     prepared_case, tmp_path, monkeypatch,
 ):
-    from lab_uw.visualization import data as renderers
+    from lab_uw.visualization import inspection as renderers
 
     params, base, paired, time = prepared_case
     stf = _STF()
@@ -419,7 +419,7 @@ def test_preselection_reuses_legacy_and_stable_export(
 def test_awaiting_confirmation_without_plot(
     prepared_case, tmp_path, monkeypatch,
 ):
-    from lab_uw.visualization import data as renderers
+    from lab_uw.visualization import inspection as renderers
 
     params, base, paired, time = prepared_case
     params.update(outdir_path_l2norm=tmp_path, outdir_path_image=tmp_path)

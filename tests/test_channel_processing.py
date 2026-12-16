@@ -4,7 +4,7 @@ import h5py
 import numpy as np
 import pytest
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 
 
 def test_filtering_a_trace_copy_preserves_acquisition_and_provenance():

@@ -2,9 +2,13 @@
 
 import numpy as np
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.validation.reference.physical_s import (
-    _aperture, _fit, _paths, _reflection, _relative_spectra,
+    _aperture,
+    _fit,
+    _paths,
+    _reflection,
+    _relative_spectra,
 )
 from lab_uw.validation.reference.s_calibration_data import prepare_s_repetitions
 

@@ -116,8 +116,9 @@ def _scan(tree, package):
 
 def _imports(node, package, owners, scope):
     scope = owners.get(node, scope)
-    for target in _targets(node, package):
-        yield "import", (scope, target), node.lineno
+    for alias, target in zip(getattr(node, "names", ()), _targets(node, package)):
+        level = str(node.level) if isinstance(node, ast.ImportFrom) else "import"
+        yield "import", (scope, target, alias.asname or "", level), node.lineno
     for child in ast.iter_child_nodes(node):
         yield from _imports(child, package, owners, scope)
 
@@ -188,7 +189,7 @@ def measure_architecture(sources: dict[str, str]) -> tuple[Counter, dict]:
                 findings[key] += 1
                 details[key] = f"line {line}: {value}"
                 continue
-            scope, requested = value
+            scope, requested, _, _ = value
             if _retiring(requested):
                 _record_import(module, requested, scope, path, line, findings, details)
             if path not in paths:

@@ -28,7 +28,7 @@ from lab_uw.data_io.adaptive_results import (  # noqa: E402
     capture_local_continuation_state,
     restore_local_continuation_state,
 )
-from lab_uw.data_io.data_io import UltrasonicDataHandler  # noqa: E402
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler  # noqa: E402
 from lab_uw.execution.local import (  # noqa: E402
     build_local_inversion_lanes,
     local_refine_waveform,
@@ -770,7 +770,7 @@ def process_uw_file(
         )
         return
 
-    from lab_uw.workflows.inspection import inspect_selected
+    from lab_uw.analysis.dds_inspection import inspect_selected
 
     inspection_only = saved is None and inspect_selected(
         paired=paired,

@@ -9,7 +9,7 @@ import pickle
 from typing import Any, Dict, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
     from lab_uw.modeling.modeler import UltrasonicModeler
 
 import numpy as np

@@ -230,7 +230,7 @@ def test_positive_dds_frequency(document, frequency):
 def test_filter_preserves_cutoff_modes(lower, upper):
     from scipy.signal import butter, sosfiltfilt
 
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 
     original = np.sin(np.arange(80.) / 3)[None, :]
     handler = UltrasonicDataHandler(original.copy(), {"sampling_rate": .1})

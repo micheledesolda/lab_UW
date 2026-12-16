@@ -1,29 +1,25 @@
 {
-  "data_root": "../../..",
-  "image_types": [
-    "full_record_examples",
-    "direct_waveforms",
-    "direct_amplitude_maps",
-    "direct_spectrum_maps",
-    "direct_spectrum_examples"
-  ],
-  "options": {
+  "input": {
+    "data_root": "../../..",
+    "files": [
+      "experiments_on_bench/STF_pfake500_s250_multichannel/uw_data/data_tsv_files/only_s/s_70V_100nm.bscan.tsv"
+    ],
+    "experiment": null
+  },
+  "output": {
+    "output_directory": "../../../inspection_output/s_100ns",
+    "image_types": [
+      "full_record_examples",
+      "direct_waveforms",
+      "direct_amplitude_maps",
+      "direct_spectrum_maps",
+      "direct_spectrum_examples"
+    ]
+  },
+  "selection": {
+    "channels": null,
     "number_of_example_waveforms": 30,
     "example_indices": null,
-    "number_of_overlay_waveforms": 12,
-    "freq_min": null,
-    "freq_max": 5,
-    "filter_order": 4,
-    "spectrum_max_mhz": 8.0,
-    "show_filter_response": false,
-    "show_phase_spectrum": true,
-    "spectral_remove_mean": true,
-    "spectral_taper_fraction": 0.1,
-    "spectral_zero_padding_factor": 4,
-    "processing_memory_mb": 32,
-    "processing_block_rows": 128,
-    "cache_directory": null,
-    "acquisition_time_unit": "s",
     "windows_us": {
       "ch1": [
         15.0,
@@ -31,16 +27,28 @@
       ]
     }
   },
-  "graphics": {
+  "processing": {
+    "freq_min": null,
+    "freq_max": 5,
+    "filter_order": 4,
+    "spectrum_max_mhz": 8.0,
+    "spectral_remove_mean": true,
+    "spectral_taper_fraction": 0.1,
+    "spectral_zero_padding_factor": 4,
+    "processing_memory_mb": 32,
+    "processing_block_rows": 128,
+    "cache_directory": null,
+    "acquisition_time_unit": "s"
+  },
+  "plots": {
+    "number_of_overlay_waveforms": 12,
+    "show_phase_spectrum": true,
+    "show_filter_response": false,
     "map_max_columns": 1600,
     "map_max_rows": 1024,
     "format": ".png",
     "dpi": 300,
     "additional_formats": [],
     "pdf_raster_dpi": 150
-  },
-  "files": [
-    "experiments_on_bench/STF_pfake500_s250_multichannel/uw_data/data_tsv_files/only_s/s_70V_100nm.bscan.tsv"
-  ],
-  "output_directory": "../../../inspection_output/s_100ns"
+  }
 }

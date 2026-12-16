@@ -16,12 +16,10 @@ from lab_uw.configuration.experiment import (
     load_experiment,
     read_control_file,
 )
+from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.data_io.calibrated_source import PRODUCT, write_source
-from lab_uw.data_io.data_io import (
-    BlockMetadataHandler,
-    MechanicalDataHandler,
-    UltrasonicDataHandler,
-)
+from lab_uw.data_io.mechanical import MechanicalDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.execution.selection import build_time_paired_waveform_mech_table
 from lab_uw.modeling.modeler import UltrasonicModeler
 

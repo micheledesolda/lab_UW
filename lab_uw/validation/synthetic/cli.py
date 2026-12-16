@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import csv
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -16,12 +16,11 @@ from lab_uw.inversion.local_setup import prepare_local_material
 from lab_uw.inversion.parameters import material_selection
 from lab_uw.modeling.modeler import UltrasonicModeler
 from lab_uw.processing.spectra import compare_spectral_shapes
-from lab_uw.visualization.data import plot_spectral_comparison
-from lab_uw.visualization.inversion import (
-    _plot_local_misfit_history,
-    InversionPlotter,
+from lab_uw.validation.synthetic.metrics import (
+    integrated_travel_time_us,
+    model_validation_metrics,
+    parameter_errors,
 )
-from lab_uw.workflows.dds import run_dds_forward
 from lab_uw.validation.synthetic.models import (
     COMMON_PARAMETERS,
     apply_candidate,
@@ -30,11 +29,12 @@ from lab_uw.validation.synthetic.models import (
     load_stf,
     refined_axes,
 )
-from lab_uw.validation.synthetic.metrics import (
-    integrated_travel_time_us,
-    model_validation_metrics,
-    parameter_errors,
+from lab_uw.visualization.inversion import (
+    InversionPlotter,
+    _plot_local_misfit_history,
 )
+from lab_uw.visualization.ultrasonic import plot_spectral_comparison
+from lab_uw.workflows.dds import run_dds_forward
 
 
 def _jsonable(value: Any) -> Any:

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lab_uw.execution.selection import trace_index
 from lab_uw.inversion.objective import (
     noise_metrics,
     relative_waveform_objective,
@@ -19,8 +20,7 @@ from lab_uw.processing.windows import (
     noise_window,
     taper_weights,
 )
-from lab_uw.execution.selection import trace_index
-from lab_uw.visualization.data import plot_acquisition_differences
+from lab_uw.visualization.inspection import plot_acquisition_differences
 
 
 def _record(row):

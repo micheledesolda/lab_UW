@@ -26,7 +26,7 @@ from lab_uw.data_io.calibrated_source import (
     require_saved_source_identity,
     validate_handler,
 )
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.execution.local import local_refine_waveform, plan_saved_lanes
 from lab_uw.execution.selection import enabled
 from lab_uw.inversion.parameters import require_checkpoint_policy

@@ -3,6 +3,9 @@
 import numpy as np
 from scipy.signal import butter, sosfiltfilt, sosfreqz
 
+from ._memmap import block_rows, release_mapped_pages
+from .parameters import FilterConfig, RecordSelection
+
 
 def validate_filter_cutoffs(
     lower,
@@ -64,3 +67,33 @@ def apply_zero_phase_butterworth(
         raise ValueError(f"waveform_data must be 1D or 2D; got shape {data.shape}.")
     sos, kind = butterworth_sos(order, lower_mhz, upper_mhz, fs_mhz)
     return sosfiltfilt(sos, data, axis=-1), kind
+
+
+def filter_records(
+    data: np.ndarray,
+    indices: np.ndarray,
+    dt_us: float,
+    settings: FilterConfig,
+    destination: np.ndarray,
+    limits: RecordSelection,
+) -> str | None:
+    """Filter each requested complete record once at the original sample rate."""
+    rows = block_rows(data.shape[1], 0, limits)
+    kind = None
+    for start in range(0, len(indices), rows):
+        block = indices[start : start + rows]
+        values = data[block]
+        if not np.isfinite(values).all():
+            raise ValueError(f"Non-finite waveform samples in acquisitions {block}.")
+        if settings.lower is not None or settings.upper is not None:
+            values, kind = apply_zero_phase_butterworth(
+                values,
+                dt_us,
+                settings.lower,
+                settings.upper,
+                settings.order,
+            )
+        destination[start : start + rows] = values
+        release_mapped_pages(data)
+        release_mapped_pages(destination, flush=True)
+    return kind

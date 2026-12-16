@@ -76,7 +76,7 @@ def load_stf(specification: Mapping[str, Any], *, base_directory: Path) -> Any:
             raise ValueError("A calibrated source cannot be truncated")
         return load_source(path)
 
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 
     handler = UltrasonicDataHandler.read_stf_hdf5(
         path,

@@ -18,7 +18,7 @@ the intended destination of each responsibility.
   implementation at the stated scope.
 - Common inspection primitives, separate numerical forward and inverse
   components, DDS preparation and restart, saved-result analysis, and
-  development checks already exist. The last completed refactoring separated
+  development checks already exist. An earlier refactoring separated
   publication of accepted local results from plotting. It preserved DDS
   state, partial writes on error, and five PNGs in a synthetic Agg replay.
 - The S homogeneous-block numerical chain is reproducible. In the archived
@@ -30,8 +30,10 @@ the intended destination of each responsibility.
   their stated problems and operators. The S10938 grid campaign is suspended
   with no qualified grid. Recovery and resolution with the transferred
   measurement chain remain open.
-- The inspection commit includes the user's confirmation of desktop picking
-  and images. Governance is ready for review before the application rewrite.
+- Interventions 1–3 are complete. Inspection phase B includes the approved
+  dependency migration. The cumulative patch is `../inspection.patch`
+  against `8ed0e9a`. Later interventions remain open.
+  The earlier inspection entry has the user's desktop picking confirmation.
 
 ## Target and hand-offs
 
@@ -67,6 +69,30 @@ plots. Use a complete default and complete examples with matching structure.
 | `configuration` | Read controls, resolve paths and record effective settings. |
 | Root `validation/` and `data/` | External validation applications and shared data for examples, installation and scientific checks. Library code cannot depend on the external suite. |
 
+### Design approval before implementation
+
+Apply this sequence to intervention 3 and each subsequent intervention.
+The intervention order and scientific objectives remain as agreed.
+
+- **A. Design and approve the public interface.** Identify the domain
+  entities, responsibilities, invariants and collaborations. Review
+  existing classes, write the intended script and public signatures
+  first, and make data ownership, units, mutation and outputs explicit.
+  Obtain the software author's explicit approval of the scientific
+  abstractions and public interface before phase B.
+- **B. Implement and verify the approved interface.** Implement the
+  necessary methods and reuse independent mathematical kernels. Verify
+  the approved usage, scientific contracts, affected callers and
+  equivalence. Retire superseded code after verification.
+
+Future quality extensions, pending separate implementation and review:
+
+- Incremental Pyright with the same configuration in local checks and CI.
+- Report functions with more than five arguments, excluding `self` and `cls`.
+- Check for technical operations in external scripts' scientific procedures.
+- Review dictionaries used to transport intermediate computational state.
+- Measure dependencies and call chains along real user operations.
+
 ### Rewrite in reviewable commits
 
 1. **Governance.** Update this plan and AGENTS. Extend the existing local/CI gate.
@@ -78,11 +104,14 @@ plots. Use a complete default and complete examples with matching structure.
    unexercised dispatch. Establish measurements before setting call-depth limits.
 2. **Data classes and processing.** Read a channel from TSV and HDF5; filter
    and compute spectra through its API. Verify axes, units, and retained raw data.
-3. **Inspection and style.** Rewrite channel preparation and rendering;
-   expose the sequence in the root script. Verify preset symmetry, in-memory
-   DDS data, picks and images.
+3. **Inspection and style (phase B, complete).** Channel-owned waveforms and
+   spectra, selective processing, prepared DDS input, picks and images are
+   covered by the inspection checks below.
 4. **Source, medium and receiver.** Organize analytical and numerical forward
-   modeling around explicit objects. Exercise the existing solvers and report
+   modeling around explicit objects. Medium represents the physical
+   propagation medium and its properties. Source and Receiver own their
+   transfer functions, PZT geometry and metadata, electromechanical
+   properties, bonding and circuit. Exercise the existing solvers and report
    their supported geometry and load contracts.
 5. **Calibration.** Migrate measured-packet preparation and chain comparison,
    preserve standalone extraction and retire replaced entries after equivalence.
@@ -107,8 +136,8 @@ scientific work. They are separate from equivalence of the migration.
 ### Governance update for the inspection review
 
 The rule change uses committed tree `d780cf6` alone. Its measurements
-supersede the historical counts below. The inspection candidate remains
-a separate delta. Apply the following decisions to the numbered **rewrite
+supersede the historical counts below. Inspection changes are measured
+separately against `8ed0e9a`. Apply the following decisions to the numbered **rewrite
 interventions** above. Scientific sequences stay in the external scripts.
 Configuration owns validated parameters, paths and derived requirements.
 No generic replacement package may absorb those sequences.
@@ -116,7 +145,7 @@ No generic replacement package may absorb those sequences.
 Mirror data and graphics modules by entity when separating classes, e.g.
 `data_io/ultrasonic.py` and `visualization/ultrasonic.py`, similarly for
 mechanics. Keep common style in `visualization/_style.py`. Intervention 3
-will rename `DataPlotter` to `UltrasonicPlotter` alongside
+renamed `DataPlotter` to `UltrasonicPlotter` alongside
 `UltrasonicDataHandler`. Preserve the approved channel procedure and DDS
 in-memory path.
 
@@ -152,7 +181,7 @@ formatting can preserve structural allowances when the syntax tree remains
 equivalent and the measured violation does not grow. Ruff still checks
 formatting independently. Declared rewrites receive no structural allowance.
 
-The only approved import migration is the direct absolute import of
+The sole structural fingerprint migration covers the direct absolute import of
 `inspect_selected` in `local_optimization_FWI_velocity_1D.py:process_uw_file`
 from `lab_uw.workflows.inspection` to `lab_uw.analysis.dds_inspection`.
 The gate normalizes this unaliased single name on a private syntax tree
@@ -299,6 +328,93 @@ cycles within a single group. The metadata precedence stays dataset
 compatibility tolerance is retained. The final targeted run passed 54
 tests and the same 199 valid-input arrays and metadata matched exactly.
 
+### Inspection and publication style review evidence (previous candidate)
+
+Intervention 3 starts at `825b47d9dd21324897a2dd2e56c2e18164b255e1`.
+The root script now declares the procedure. `inspect_waveforms(config)`
+opens acquisitions through the channel API, selects examples and windows,
+runs bounded preparation and FFT, renders products and saves optional picks.
+The old `workflows/inspection_files.py` and `workflows/inspection.py` are
+retired. Their replaced responsibilities now have these owners:
+
+| Responsibility | Owner |
+|---|---|
+| Input and output control, options and validation | `configuration/inspection.py:read_inspection_config` |
+| Channel axes and an inclusive waveform slice | `data_io/schema.py:inspection_metadata` and `processing/windows.py:trace_window_slice` |
+| Full-record filtering, window and spectra, differences across blocks and temporary arrays | `processing/inspection.py:channel_products` |
+| FFT preprocessing and transforms | `processing/spectra.py:real_spectrum`, `block_spectrum` and shared `_prepare_fft_samples` |
+| Publication profile and figure dispatch | `visualization/_style.py` and `visualization/inspection.py:render_channel_figures` |
+| Mechanical association, selected record manifest and render of borrowed DDS input | `analysis/dds_inspection.py:inspect_selected` |
+
+The DDS caller stays at the same point in the driver. Its inspection
+borrows already prepared samples, copies the selected rows in bounded
+blocks, and uses the same product and rendering APIs with filtering
+disabled. The publication profile inherits the palette, semantic colors,
+font sizes, line weights and export conventions from `PlotStyle`, scoped
+to one inspection. Plot methods still use the previous axis, legend and
+unit conventions. Personal PNG/PDF settings were migrated with the same
+values, while default and demonstration profiles export only PNG.
+
+| Path or symbol | Physical lines / C901 / control depth |
+|---|---|
+| Entry `main` | 5/1/0 → 19/4/2 |
+| Standalone procedure | legacy `_inspect_files` 43/8/2 and `_inspect_file` 36/7/2 → `inspect_waveforms` 76/5/3 and `_open_channels` 29/5/3 |
+| Channel axis preparation | 51/6/1 → `inspection_metadata` 44/6/1 |
+| Channel processing | `_channel_products` 296/30/4 → `channel_products` 75/3/1 and `_fill_products` 43/8/3 |
+| FFT | `real_spectrum` 36/9/2 → 34/7/2, plus `block_spectrum` 14/1/0 and shared preprocessing 8/3/1 |
+| Figure dispatch | `_render_products` 124/17/3 → `render_channel_figures` 39/2/1 |
+| Figure groups | waveforms 64/5/2, maps 37/5/1, spectra 33/2/1, differences 39/5/2 |
+| Prepared DDS entry | `inspect_selected` 153/10/1 → 79/3/2 |
+
+The observed S TSV trace from `main` to the Butterworth designer now takes
+six calls and two file transitions. At the immediate base the same trace
+took eight calls and four file transitions. The Governance trace counted
+four file transitions through the handler to the designer. The new route
+runs through `inspect_waveforms`, `channel_products`, `_fill_products`,
+`_filter_block`, `apply_zero_phase_butterworth` and `butterworth_sos`.
+The FFT is dispatched from the block loop to `block_spectrum` in
+`processing/spectra.py`. The route to `PlotStyle.output_path_choice`
+takes six calls and three file transitions, compared with eight calls
+and four transitions at the immediate base and four file transitions
+in Governance. It runs through `render_channel_figures`, the waveform
+group, the figure lifetime guard and `DataPlotter`. The root procedure
+has two observed cross-file targets on these filter and figure routes.
+The previous per-file dispatch switched between reader and workflow
+before the channel procedure. Measured callable complexity falls while
+the production diff grows by 212 physical lines, including the expanded
+configuration reader, explicit procedure and scoped resource handling.
+
+The two original TSV presets reproduced their waveform and spectral
+arrays, windows and axes and all 186 PNG names and pixels. A synthetic
+multichannel TSV covered all direct products and one-row block
+boundaries with identical arrays and 22 PNGs. Selective waveform and
+spectrum output matched two PNGs. The prepared DDS comparison matched
+11 arrays and 10 PNGs under sentinels for reads and filtering. The
+targeted suite passed 140 tests, including filtering once, cleanup
+on failure and a simulated picker callback. The desktop interaction
+through the revised entry was not repeated. The quality gate and Sphinx
+with warnings as errors passed. The file reader can open HDF5, but
+inspection still requires recorded acquisition times for its time-based
+plots. No inversion, propagation or calibration campaign was run.
+
+The review corrections retain the first occurrence of each requested
+example in user order. Selective batches and map batches reproduce the
+same example and picker order. Recognized format suffixes are stripped
+from figure names. Inputs with the same stem get separate output
+subdirectories, and export reserves both figure and pick paths
+exclusively. Ordinary output names are unchanged.
+
+Pyright 1.1.414 with Python 3.11 analysis, basic checks and
+`reportDeprecated` enabled found zero diagnostics in the five affected
+production files and the new regression module. The earlier inspection
+candidate had two type errors and three deprecated context-manager
+annotations. The committed base had 12 type errors in the corresponding
+inspection paths, mainly optional array access and the Matplotlib
+backend registry. These are resolved on the migrated paths.
+A later gate could pin Pyright, run the same configuration locally and
+in CI, and expand its scope after characterizing existing diagnostics.
+This intervention installs no project dependency for type checking.
+
 The hand-off is acquisition and mechanics → prepared dataset →
 global starting models → local results and checkpoints → final analysis.
 Calibration supplies a separately versioned source and instrument contract.
@@ -320,10 +436,95 @@ reproducible validation cases with sources, assumptions and limits.
 
 ## 1. Inspection
 
+**Approved ownership.** Waveforms own samples, waveform and
+acquisition axes, metadata and their complex spectral representation.
+Magnitude and phase are derived from the same complex values. Define
+validity by source samples, selected records, sampling and window, and
+spectrum parameters. Invalidate the affected spectrum when any of these
+change. Reuse the channel and frame classes before proposing a new
+scientific abstraction. Acquisition APIs take general file and channel
+inputs. The script owns the experiment's file, acquisition and channel
+sequence.
+
+**Completed against 8ed0e9a.** The script exposes the acquisition and
+channel loops (29 lines, C901 4, depth 3) and channel procedure (38/7/3).
+Data and visualization now have matching ultrasonic and mechanical modules.
+Block metadata is separate. The private channel protocol keeps plotting
+independent of concrete readers. The picker shares style without inheriting
+model and inversion plots. Configuration resolves paths and products. Kernels
+share numerical parameters, FFT sample preparation and bounded storage.
+Observed calls reached `filtered → filter_records → apply_zero_phase_butterworth`,
+`compute_spectrum → transform_records → block_spectrum` and
+`plot_spectra → _render → filtered_amp_and_phase_spectrum_plot → output_path_choice`.
+
+Full S 100 ns and DDS S run-in 002 matched 186 archived PNGs pixel for pixel.
+Both TSVs processed sequentially with all nine products, three examples
+and 48 dpi matched the preceding candidate on 70 array hashes and 32 PNGs.
+Peak RSS from GNU time was 714.46 → 714.71 MiB. Concurrent cache NPY sizes
+sampled every 50 ms peaked at 122.71 MiB in both runs. These are observations,
+not bounds. Five successive reads of the S file released each sample array
+before the next read without explicit collection in the script. One-row
+multichannel blocks matched 22 PNGs. Prepared DDS matched 11 arrays and 10
+PNGs with read and filter sentinels. Agg recovered 1.25 µs and cancellation
+left no pick file. Desktop interaction was not repeated.
+
+Migrated callers also include reference loading, STF export and gain plots.
+One S trace with a fixed 15–18.7 µs pick reproduced STF datasets, calibration
+JSON and figures. Only the two HDF5 creation timestamps differed. A synthetic
+gain scan reproduced the CSV and six PNGs. No tracked serialized reference was
+found to the retired paths. External Python pickles may require conversion.
+
+**Dependency review.** The renderer receives four required arguments and an
+optional DDS flag. Configuration resolves names and display settings. Each
+selection supplies the effective products after dropping unavailable pairs.
+The filter kernel and the response curve use the same channel settings.
+The two diagnostic spectra now have one export policy in `UltrasonicPlotter`.
+Application Python is +182 lines from `8ed0e9a` and −40 from the reviewed candidate.
+The individual threshold count fell from 150 to 129. Rewritten maxima are
+79 lines, C901 10 and depth 3. The handler has 522 lines and 33 public
+members. The ultrasonic plotter has 1,067 lines and 23 direct plus nine
+inherited public members. The composite inherits 42. The modeler has 857 lines.
+
+The original 17 findings covered 14 imports. Removing the modeler's direct
+spectral renderer import retires one direction and one cycle finding.
+Static checks matched the other 13 imports to 8ed0e9a by file, scope,
+symbol (including the approved plotter rename), alias and relative level.
+They account for 13 responsibility-cycle and two direction findings. No
+concrete return path was found between the individual modules.
+
+The approved conversion replaces 12 entries with 15 symbol-specific entries
+and removes both old modeler renderer entries. DDS splits one import into
+three and wavelet splits one into two. Each retained import has multiplicity
+one. The normal check validates the exact caller, scope, symbol, alias and
+relative level even without a comparison revision. The conversion table in
+`tools/allowances.py` can be retired once CI comparisons no longer cross
+the migration. The symbol checks must remain. Obsolete allowances for
+retired implementations and rewritten units were removed. The architectural
+baseline now tracks 130 cycle entries, 25 direction entries, 101 nested
+definitions, two external method bindings, 15 retiring modules and 138
+imports of retiring packages. No limits changed.
+
+The full CI command `poetry run python tools/check.py --against` with the
+full SHA of `8ed0e9a` passed with zero new or increased findings, 590 tests,
+two existing PCA grid warnings and a warning-free Sphinx build. All 83
+gate tests also passed separately. In a clean checkout the CLI rejected
+eight altered DDS import sets and two attempts to restore broad allowances.
+Against the older upstream snapshot `a199baa`, both the
+unmodified `8ed0e9a` check and this revision report the same 16 structural
+baseline increases from earlier changes. This comparison still fails.
+No allowance for that earlier history was added.
+
+The previous 567-test run, full preset and memory measurements above are
+retained as prior evidence. The dependency revision passed 80 targeted
+tests and Sphinx with warnings as errors. Fresh comparisons matched both
+model diagnostics, four STF figures, six gain figures and their CSV, 22
+multichannel PNGs and 11 prepared DDS arrays plus ten PNGs. Agg again
+recovered 1.25 µs. These checks cover software equivalence only.
+
 - **User objective.** Inspect ultrasonic or mechanical acquisitions and
   accepted results through one viewer, including the exact data passed
   to inversion.
-- **Existing / partial / to develop.** The candidate supplies
+- **Existing / partial / to develop.** The inspection script supplies
   `inspect_waveforms.py --config` for raw calibration and DDS inputs with the
   shared viewer and external configuration. The DDS driver still sends its
   preprocessed synchronized data directly to the shared inspection API.
@@ -344,7 +545,7 @@ reproducible validation cases with sources, assumptions and limits.
   picking with the supported desktop backend. Past PNG and headless
   event equivalence remains separate from the user's desktop check.
 
-**Candidate evidence.** The local settings, including the experiment
+**Historical candidate evidence.** The local settings, including the experiment
 directory, filter, channel windows, phase and output options, were verified
 against the original standalone script and moved to
 `configs/inspection/local.json`. The two demonstration configurations read
@@ -370,6 +571,18 @@ gives the desktop command.
 
 
 ## 2. Calibration
+
+**Inspection dependencies.** Retire the `workflows.wavelet` imports of block metadata, ultrasonic inputs
+and the ultrasonic plotter when the calibration script takes over reading,
+reflection displays and export.
+
+**Ownership decision for future phases.** Source and Receiver can compute
+their transfer functions or import them from calibration. The functions
+carry their conditions of validity, including any dependence on mechanical
+coupling and the loads of both mounts. Medium owns the physical medium
+properties. These decisions guide the respective future interventions.
+The inspection intervention contains no implementation of these objects,
+instrument correction, export or DDS transfer.
 
 - **User objective.** Identify direct and reflected packets on a known
   homogeneous block, reconstruct the coupled chain analytically, then
@@ -487,6 +700,12 @@ Keep this evidence distinct from coupled-PZT fitting. See the
 
 ## 3. DDS preparation and preselection
 
+**Inspection dependencies.** Move the three `workflows.dds` reader dependencies into the preparation
+path and the `acquisition_differences` figure request into the selection
+script. Split `adaptive_results.record_gate` persistence from the request
+for `plot_adaptive_gate` together with preselection and both local runners.
+Keep the same PNG/JSON pairing, skip rules and CSV append behavior.
+
 - **User objective.** Synchronize ultrasonic and mechanical records,
   assign layer thicknesses, and select variability distinguishable
   from noise before inversion.
@@ -522,6 +741,11 @@ Keep this evidence distinct from coupled-PZT fitting. See the
   when thicknesses and synchronization are identical.
 
 ## 4. Global search
+
+**Inspection dependencies.** Move gain-scan spectral figure requests from `_plot_gain_scan_best_fits`
+to the global script. Transfer the remaining modeler output decision to the
+caller while preserving distances when output is disabled. Revisit the
+concrete STF annotation in `forward_simulation` with its input contract.
 
 - **User objective.** Select and publish starting models for local inversion.
   Choose the search algorithm independently of homogeneous or heterogeneous
@@ -561,6 +785,11 @@ Keep this evidence distinct from coupled-PZT fitting. See the
   density bound do not establish unique properties.
 
 ## 5. Local inversion
+
+**Inspection dependencies.** Migrate STF annotations in `execution.local`, `workflows.continuation` and
+`workflows.ordinary_resume` with the local input contract. Move adaptive
+figure decisions out of persistence with the sequential and independent
+callers, preserving restart and parent-only publication behavior.
 
 - **User objective.** Refine the chosen global model, resume work and
   publish profiles, diagnostics and images. Configure optimizer and

@@ -222,43 +222,85 @@ poetry run python inspect_waveforms.py --config configs/inspection/s_100ns.json 
 poetry run python inspect_waveforms.py --config configs/inspection/dds_s_runin_002.json --output /tmp/uw-inspection-dds002
 ```
 
-The two configurations address original TSVs in the shared experiment
-collection, outside the package. `data_root` is relative to the JSON file.
-`files` are relative to that root, while `output_directory` and
-`options.cache_directory` are relative to the JSON file. `--output` overrides
-the image directory. Both demonstration presets write PNG only
-(`graphics.format` is `".png"` and `graphics.additional_formats` is empty).
-The relative paths assume the two named experiment trees are siblings of
-the repository. If the collection is elsewhere, set `data_root` explicitly
-in a copy of the preset. The calibration input is the full S 100 ns ch1 record
-(100 rows, SHA-256 `c4ac995dffef741e1298df73e63191c7347717b6f10ef2461912ec266b27136b`).
-The DDS input is the full run-in 002 S record
-(9,232 rows, SHA-256 `5c50a8c60315d26eb5ab84df0c9694f41b86bf2890ed8ebb30d4ee09592de54d`).
-Neither file is copied by this workflow. The packaged DDS copy continues to
-serve the installed DDS example. The example plots choose display rows
-from the full records. The DDS driver still sends its in-memory,
-preprocessed and synchronized records directly to the shared renderer.
+The presets use the same structure as `configs/inspection/default.json`.
+Start with `input.data_root` relative to the JSON file, then choose
+`input.files` relative to that directory or an `input.experiment` location.
+Set `output.output_directory` relative to the JSON file and list the
+requested `output.image_types`. `--output` overrides that directory.
+Then specify channel and example selection, windows, processing and
+plot settings. Use null for unused input alternatives or to select all
+channels. Channel names are matched case-insensitively.
 
-`configs/inspection/local.json` preserves the previously editable local
-settings, including the PNG primary format, `additional_formats: [".pdf"]`,
-and `pdf_raster_dpi: 150`. Set `additional_formats` to an empty list for
-PNG only. Its `experiment` object selects a directory through
-`machine_name`, `experiment_name` and `data_type`. Without an output
-override it writes to `standard_images` in that experiment. Choose either
-`experiment` or `files`. The optional `channels` list selects channel
-names case-insensitively. `options` sets per-channel windows, filter, FFT,
-examples and memory; `graphics` sets image formats, map sizes and DPI.
-The available `image_types` include full-record examples, direct
-waveforms, amplitude and spectrum maps, spectrum distributions and
+Both demonstrations use the full, original TSV in the shared collection
+beside the repository. The S calibration has 100 rows and the DDS run-in
+002 S acquisition has 9,232. Set the data root explicitly when that
+collection is elsewhere. The DDS driver sends its existing preprocessed,
+synchronized samples to the same numerical and plotting APIs. Only
+the file-based entry reads acquisitions and filters them.
+
+For library use, open the acquisition with
+`lab_uw.data_io.ultrasonic.UltrasonicDataHandler.open(path)` and select
+channels with `select_channels`. Use `with channel.select_waveforms(records) as raw:`
+to scope temporary storage. The corresponding renderer
+is `lab_uw.visualization.ultrasonic.UltrasonicPlotter`. Mechanical traces
+and block metadata use `lab_uw.data_io.mechanical` and
+`lab_uw.data_io.block_metadata`. Update Python imports before replaying
+old scripts. Pickled class instances with retired module paths require
+export from the old environment.
+
+Windows are in µs, frequency is in MHz, and acquisition clocks are
+converted to seconds using the declared unit. Full traces are filtered
+before cropping. Example-only products visit only the selected rows.
+Map and difference products process bounded blocks and keep large arrays
+in temporary disk mappings. `processing.cache_directory` is relative to
+the JSON file. The supported products include waveform examples and
+overlays, amplitude and spectrum maps, spectrum distributions and
 examples, waveform and spectral differences, and difference spectra.
-Windows are in µs, frequency in MHz and acquisition clocks are
-converted to seconds. The demonstration windows are explicit and use
-the inspection filter, independently of the calibration fit protocol.
+
+The channel selection is a context manager. Use derivatives and their
+mapped arrays inside that scope. `filtered` and `window` return new handlers.
+The latter borrows the inclusive sample interval. `compute_spectrum`
+replaces the window's spectrum in place. Copy values needed after the
+next transform or scope exit. Access through `complex_spectrum` checks
+the selected samples, their indices, both axes and the sampling interval
+against a digest. A new selection or window starts without bins.
+Example-only transforms retain the requested order. Filtered traces have
+shape (records, samples), complex spectra (transformed records, bins).
+
+For a window of $N$ samples at spacing $\Delta t$ in µs, optionally remove
+each trace mean, then apply the configured Tukey taper. The unnormalized
+real-input FFT uses $L=\max(256,p\,2^{\lceil\log_2 N\rceil})$ for padding
+factor $p$. Keep frequencies $k/(L\Delta t)$ in MHz through the inclusive
+cutoff. Magnitude and wrapped phase in radians come from those same
+complex bins. Adjacent waveforms use $u_{i+1}-u_i$ at the pair midpoint.
+Spectral differences use $|X_{i+1}|-|X_i|$ and difference spectra use
+$|X_{i+1}-X_i|$. Each difference map has one fewer row. A single record
+has no adjacent pairs. The block budget covers numerical working arrays.
+The input reader, example displays and Matplotlib use additional memory.
+Temporary storage includes the full filtered rows, complex bins and at
+most one derived map at a time.
+
+The distributed presets export PNG only. The personal profile
+`configs/inspection/local.json` retains PNG plus PDF and the historical
+PDF raster DPI. With an experiment input and no output override, its
+figures go to that experiment's `standard_images` directory. The common
+inspection publication profile in `lab_uw/visualization/_style.py`
+inherits the semantic palette and typography from `PlotStyle`. The
+`plots` section can override export settings and map dimensions.
+
+Explicit `selection.example_indices` are zero-based. Figures and picks
+follow the declared order, with only the first occurrence of each index
+used. Acquisition identifiers such as `s.10` are preserved in figure
+names. Files with the same acquisition stem in one batch get separate
+`source-<id>` directories under the output root. Figure and pick exports
+fail if the destination already exists. Use a fresh output directory to
+repeat a run.
 
 Batch export uses Agg. On a desktop, use the existing arrival-time picker
 on the first filtered example for each file and channel. Use the button to
 enable each pick, click the trace, then close the figure. Picks are stored
-separately as JSON in `picks/`; they leave the configured windows intact.
+separately as JSON in `picks/`. Closing without a pick creates no file.
+The configured windows remain intact.
 
 ```bash
 MPLBACKEND=TkAgg poetry run python inspect_waveforms.py \
@@ -497,7 +539,7 @@ poetry run python - acquisition.tsv ch1 <<'PY'
 import sys
 from pathlib import Path
 
-from lab_uw.data_io.data_io import (
+from lab_uw.data_io.ultrasonic import (
     MultiChannelUltrasonicDataHandler,
     UltrasonicDataHandler,
 )

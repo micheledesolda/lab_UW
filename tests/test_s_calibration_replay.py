@@ -3,9 +3,12 @@
 import numpy as np
 import pytest
 
-from lab_uw.data_io.data_io import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.validation.reference.replay_s import (
-    _face_force, _fit_direct, _free_bar, _prepare,
+    _face_force,
+    _fit_direct,
+    _free_bar,
+    _prepare,
 )
 
 

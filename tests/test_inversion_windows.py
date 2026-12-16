@@ -37,11 +37,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def update(assembly_dict, mech_data):
+    assembly_dict["idx_wave"] = mech_data.uw_idx
+
+
+def predict(first, velocities, *, wave_type):
+    assert first["idx_wave"] == 4
+    assert velocities == [0.1, 0.2] and wave_type == "_p"
+    return {"direct": (4.0, 5.0)}
+
+
 def test_automatic_diagnostics_use_configured_global_packet():
     import pandas as pd
 
+    from lab_uw.analysis.dds_inspection import _window
     from lab_uw.processing.windows import initial_gate_window
-    from lab_uw.workflows.inspection import _window
 
     paired = pd.DataFrame({"uw_idx": [4]})
     time = np.arange(0.0, 11.0)
@@ -53,20 +63,17 @@ def test_automatic_diagnostics_use_configured_global_packet():
     )
     assembly = {"wave_type": "_p"}
 
-    def update(assembly_dict, mech_data):
-        assembly_dict["idx_wave"] = mech_data.uw_idx
-
-    def predict(first, velocities, *, wave_type):
-        assert first["idx_wave"] == 4
-        assert velocities == [0.1, 0.2] and wave_type == "_p"
-        return {"direct": (4.0, 5.0)}
-
     callbacks = dict(update_assembly=update, predict_windows=predict)
     mask, _ = initial_gate_window(
-        list(paired.itertuples(index=False)), time, params, assembly, {},
+        list(paired.itertuples(index=False)),
+        time,
+        params,
+        assembly,
+        {},
         **callbacks,
     )
     np.testing.assert_array_equal(time[mask], [4.0, 5.0, 6.0, 7.0, 8.0])
-    assert _window(paired, {"time_ax_waveform": time}, params, assembly, {},
-                   **callbacks) == (4.0, 8.0)
+    assert _window(
+        paired, {"time_ax_waveform": time}, params, assembly, {}, **callbacks
+    ) == (4.0, 8.0)
     assert assembly == {"wave_type": "_p"}

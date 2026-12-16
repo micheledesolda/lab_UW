@@ -124,7 +124,7 @@ class ReferenceCase:
 
     def source_handler(self) -> Any:
         """Return an ``UltrasonicDataHandler`` with a source-relative time axis."""
-        from lab_uw.data_io.data_io import UltrasonicDataHandler
+        from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 
         metadata = {
             "time_ax_waveform": self.wavelet_time_relative_us.copy(),
@@ -240,6 +240,105 @@ def _calibrated_wavelet_time_axis(
     return expected.copy(), not already_absolute
 
 
+def _reference_handlers(
+    tsv, h5, calibration, group, cycle, channel, mode, count, cutoffs
+):
+    """Match the calibrated source group before filtering the acquired records."""
+    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+
+    json_stem = str(calibration.get("infile_stem", ""))
+    if not json_stem:
+        raise ValueError("calibration JSON does not contain infile_stem")
+    tsv_stem = _acquisition_stem(tsv)
+    if tsv_stem != json_stem:
+        raise ValueError(f"TSV/JSON mismatch: {tsv_stem!r} != {json_stem!r}")
+    group_name = json_stem if group is None else str(group)
+
+    observed = _single_channel(UltrasonicDataHandler.read_tsv(tsv), channel)
+    if mode == "from_tsv":
+        observed.remove_mean()
+    if count is not None:
+        observed.downsample_waveforms(count)
+    if cutoffs[0] is not None or cutoffs[1] is not None:
+        observed.bandpass(*cutoffs)
+
+    stored = UltrasonicDataHandler.read_stf_hdf5(h5, name=group_name, cycle_index=cycle)
+    return json_stem, observed, stored
+
+
+def _same_optional(left, right):
+    if left is None or right is None:
+        return left is None and right is None
+    return bool(np.isclose(float(left), float(right)))
+
+
+def _wavelet_filter(handler, mode, lower, upper, order):
+    """Verify stored cutoff metadata or apply the explicit wavelet filter."""
+    if mode == "already_filtered":
+        lo = handler.metadata.get("filter_freqmin_mhz")
+        hi = handler.metadata.get("filter_freqmax_mhz")
+        if lo is None and hi is None:
+            return False
+        if not _same_optional(lo, lower) or not _same_optional(hi, upper):
+            raise ValueError(
+                "requested TSV filter does not match the filter stored with "
+                f"the effective wavelet: requested=({lower}, {upper}) MHz, "
+                f"stored=({lo}, {hi}) MHz"
+            )
+        return True
+    if mode == "apply":
+        if lower is not None or upper is not None:
+            handler.bandpass(freqmin=lower, freqmax=upper, order=order)
+    elif mode != "from_tsv":
+        raise ValueError(f"unknown wavelet_filter_mode={mode!r}")
+    return False
+
+
+def _packet_identity(observed_direct, wavelet, wavelet_filter_mode, metadata_match):
+    """Measure direct-packet consistency and enforce the extraction contract."""
+    method = "unverified"
+    direct_zero_mean = observed_direct - np.mean(observed_direct)
+    wavelet_zero_mean = wavelet - np.mean(wavelet)
+    denominator = np.linalg.norm(direct_zero_mean) * np.linalg.norm(wavelet_zero_mean)
+    correlation = (
+        float(np.dot(direct_zero_mean, wavelet_zero_mean) / denominator)
+        if denominator > 1e-15
+        else 0.0
+    )
+    scale_denominator = float(np.dot(wavelet, wavelet))
+    consistency_scale = (
+        max(0.0, float(np.dot(observed_direct, wavelet) / scale_denominator))
+        if scale_denominator > 1e-15
+        else 0.0
+    )
+    observed_norm = max(float(np.linalg.norm(observed_direct)), 1e-15)
+    error = float(
+        np.linalg.norm(observed_direct - consistency_scale * wavelet) / observed_norm
+    )
+    if wavelet_filter_mode == "already_filtered":
+        # Allow float32 storage error. Correlation alone cannot verify cutoffs.
+        if not (correlation >= 0.99999 and error <= 1e-4):
+            raise ValueError(
+                "the HDF5 effective wavelet is not the calibrated direct TSV "
+                "slice after the requested preprocessing: "
+                f"correlation={correlation:.8f}, "
+                f"scaled_l2={error:.3e}; check the HDF5 "
+                "group and the exact filter cutoffs/order"
+            )
+        method = ("metadata_and_" if metadata_match else "") + "direct_packet_identity"
+    elif correlation < 0.9:
+        raise ValueError(
+            "the selected HDF5 wavelet does not match the direct packet in the "
+            f"TSV after preprocessing (signed correlation="
+            f"{correlation:.3f}); check group name, averaging "
+            "and filter settings"
+        )
+
+    if wavelet_filter_mode == "from_tsv":
+        method = "reextracted_from_filtered_full_tsv"
+    return correlation, error, method
+
+
 def load_reference_case(
     *,
     tsv_path: Path | str,
@@ -255,95 +354,33 @@ def load_reference_case(
     filter_order: int = 4,
     wavelet_filter_mode: WaveletFilterMode = "already_filtered",
 ) -> ReferenceCase:
-    """Load and validate one matched TSV/HDF5/JSON reference case.
-
-    ``identify_effective_source_wavelet.py`` writes a wavelet sliced from the
-    already-filtered trace.  Therefore ``already_filtered`` is the safe
-    default: the raw TSV is filtered once and the HDF5 wavelet is not filtered
-    a second time.  Use ``apply`` only for an HDF5 wavelet known to be raw.
-    """
-    from lab_uw.data_io.data_io import UltrasonicDataHandler
-
-    tsv_path = Path(tsv_path)
-    stf_h5_path = Path(stf_h5_path)
-    calibration_path = Path(calibration_path)
-
-    with calibration_path.open("r", encoding="utf-8") as stream:
+    """Check a matched TSV/HDF5/JSON case. Filter full traces before extraction."""
+    with Path(calibration_path).open(encoding="utf-8") as stream:
         calibration = json.load(stream)
-
-    json_stem = str(calibration.get("infile_stem", ""))
-    if not json_stem:
-        raise ValueError("calibration JSON does not contain infile_stem")
-    tsv_stem = _acquisition_stem(tsv_path)
-    if tsv_stem != json_stem:
-        raise ValueError(
-            f"TSV/JSON mismatch: {tsv_stem!r} != {json_stem!r}"
-        )
-    group_name = json_stem if stf_name is None else str(stf_name)
-
-    observed_handler = _single_channel(
-        UltrasonicDataHandler.read_tsv(tsv_path), channel_name
+    json_stem, trace, source = _reference_handlers(
+        Path(tsv_path),
+        Path(stf_h5_path),
+        calibration,
+        stf_name,
+        cycle_index,
+        channel_name,
+        wavelet_filter_mode,
+        number_of_waveforms,
+        (freqmin_mhz, freqmax_mhz, filter_order),
     )
-    if wavelet_filter_mode == "from_tsv":
-        observed_handler.remove_mean()
-    if number_of_waveforms is not None:
-        observed_handler.downsample_waveforms(number_of_waveforms)
-    if freqmin_mhz is not None or freqmax_mhz is not None:
-        observed_handler.bandpass(
-            freqmin=freqmin_mhz,
-            freqmax=freqmax_mhz,
-            order=filter_order,
-        )
-
-    wavelet_handler = UltrasonicDataHandler.read_stf_hdf5(
-        stf_h5_path,
-        name=group_name,
-        cycle_index=cycle_index,
+    metadata_match = _wavelet_filter(
+        source, wavelet_filter_mode, freqmin_mhz, freqmax_mhz, filter_order
     )
-    wavelet_filter_verified = False
-    wavelet_filter_verification_method = "unverified"
-    if wavelet_filter_mode == "already_filtered":
-        stored_min = wavelet_handler.metadata.get("filter_freqmin_mhz")
-        stored_max = wavelet_handler.metadata.get("filter_freqmax_mhz")
-        if stored_min is not None or stored_max is not None:
-            def _same_optional(left, right):
-                if left is None or right is None:
-                    return left is None and right is None
-                return bool(np.isclose(float(left), float(right)))
-
-            if not _same_optional(stored_min, freqmin_mhz) or not _same_optional(
-                stored_max, freqmax_mhz
-            ):
-                raise ValueError(
-                    "requested TSV filter does not match the filter stored with "
-                    f"the effective wavelet: requested=({freqmin_mhz}, {freqmax_mhz}) "
-                    f"MHz, stored=({stored_min}, {stored_max}) MHz"
-                )
-            wavelet_filter_verified = True
-            wavelet_filter_verification_method = "metadata"
-    if wavelet_filter_mode == "apply":
-        if freqmin_mhz is not None or freqmax_mhz is not None:
-            wavelet_handler.bandpass(
-                freqmin=freqmin_mhz,
-                freqmax=freqmax_mhz,
-                order=filter_order,
-            )
-    elif wavelet_filter_mode not in {"already_filtered", "from_tsv"}:
-        raise ValueError(f"unknown wavelet_filter_mode={wavelet_filter_mode!r}")
-
-    observed_time = np.asarray(
-        observed_handler.metadata["time_ax_waveform"], dtype=float
-    ).reshape(-1)
-    observed = _as_single_trace(
-        observed_handler.waveform_data,
-        average=average_waveforms,
+    observed_time = np.asarray(trace.metadata["time_ax_waveform"], dtype=float).reshape(
+        -1
     )
+    observed = _as_single_trace(trace.waveform_data, average=average_waveforms)
     stored_wavelet_time = np.asarray(
-        wavelet_handler.metadata["time_ax_waveform"], dtype=float
+        source.metadata["time_ax_waveform"], dtype=float
     ).reshape(-1)
-    wavelet = _as_single_trace(wavelet_handler.waveform_data, average=True)
+    wavelet = _as_single_trace(source.waveform_data, average=True)
 
-    wavelet_time, wavelet_time_axis_reconstructed = _calibrated_wavelet_time_axis(
+    wavelet_time, reconstructed = _calibrated_wavelet_time_axis(
         observed_time_us=observed_time,
         stored_wavelet_time_us=stored_wavelet_time,
         wavelet_size=wavelet.size,
@@ -353,61 +390,11 @@ def load_reference_case(
     if wavelet_time[0] < observed_time[0] or wavelet_time[-1] > observed_time[-1]:
         raise ValueError("the HDF5 wavelet time axis lies outside the TSV record")
     observed_direct = np.interp(wavelet_time, observed_time, observed)
-    # STEEL_REFERENCE_AMPLITUDE_V1
-    # Re-extract from the newly filtered FULL record. The old HDF5 supplies
-    # only the extraction axis, so there is no second filtering of a packet.
     if wavelet_filter_mode == "from_tsv":
         wavelet = observed_direct.copy()
-        wavelet_filter_verified = True
-        wavelet_filter_verification_method = "reextracted_from_filtered_full_tsv"
-    direct_zero_mean = observed_direct - np.mean(observed_direct)
-    wavelet_zero_mean = wavelet - np.mean(wavelet)
-    denominator = np.linalg.norm(direct_zero_mean) * np.linalg.norm(wavelet_zero_mean)
-    wavelet_observed_correlation = (
-        float(np.dot(direct_zero_mean, wavelet_zero_mean) / denominator)
-        if denominator > 1e-15
-        else 0.0
+    correlation, error, method = _packet_identity(
+        observed_direct, wavelet, wavelet_filter_mode, metadata_match
     )
-    scale_denominator = float(np.dot(wavelet, wavelet))
-    consistency_scale = (
-        max(0.0, float(np.dot(observed_direct, wavelet) / scale_denominator))
-        if scale_denominator > 1e-15
-        else 0.0
-    )
-    observed_norm = max(float(np.linalg.norm(observed_direct)), 1e-15)
-    wavelet_observed_scaled_l2 = float(
-        np.linalg.norm(observed_direct - consistency_scale * wavelet) / observed_norm
-    )
-    if wavelet_filter_mode == "already_filtered":
-        # Under the extraction contract the HDF5 array is literally a slice
-        # of the filtered, averaged TSV.  A merely high correlation is not
-        # enough: it allowed an incorrect upper cutoff (for example 6 rather
-        # than 12 MHz) to pass unnoticed.  Float32 HDF5 storage still leaves
-        # several orders of magnitude of margin relative to these tolerances.
-        identity_ok = (
-            wavelet_observed_correlation >= 0.99999
-            and wavelet_observed_scaled_l2 <= 1e-4
-        )
-        if not identity_ok:
-            raise ValueError(
-                "the HDF5 effective wavelet is not the calibrated direct TSV "
-                "slice after the requested preprocessing: "
-                f"correlation={wavelet_observed_correlation:.8f}, "
-                f"scaled_l2={wavelet_observed_scaled_l2:.3e}; check the HDF5 "
-                "group and the exact filter cutoffs/order"
-            )
-        wavelet_filter_verified = True
-        if wavelet_filter_verification_method == "metadata":
-            wavelet_filter_verification_method = "metadata_and_direct_packet_identity"
-        else:
-            wavelet_filter_verification_method = "direct_packet_identity"
-    elif wavelet_observed_correlation < 0.9:
-        raise ValueError(
-            "the selected HDF5 wavelet does not match the direct packet in the "
-            f"TSV after preprocessing (signed correlation="
-            f"{wavelet_observed_correlation:.3f}); check group name, averaging "
-            "and filter settings"
-        )
 
     case = ReferenceCase(
         stem=json_stem,
@@ -419,11 +406,11 @@ def load_reference_case(
         filter_freqmin_mhz=freqmin_mhz,
         filter_freqmax_mhz=freqmax_mhz,
         wavelet_filter_mode=wavelet_filter_mode,
-        wavelet_filter_provenance_verified=wavelet_filter_verified,
-        wavelet_filter_verification_method=wavelet_filter_verification_method,
-        wavelet_time_axis_reconstructed=wavelet_time_axis_reconstructed,
-        wavelet_observed_correlation=wavelet_observed_correlation,
-        wavelet_observed_scaled_l2=wavelet_observed_scaled_l2,
+        wavelet_filter_provenance_verified=method != "unverified",
+        wavelet_filter_verification_method=method,
+        wavelet_time_axis_reconstructed=reconstructed,
+        wavelet_observed_correlation=correlation,
+        wavelet_observed_scaled_l2=error,
     )
     case.validate()
     return case

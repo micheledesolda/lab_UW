@@ -106,7 +106,7 @@ def record_gate(
         return d
     stem = _gate_stem(prefix, d)
     (output / f"{stem}.json").write_text(json.dumps(d, indent=2) + "\n")
-    from lab_uw.visualization.data import plot_adaptive_gate
+    from lab_uw.visualization.inspection import plot_adaptive_gate
 
     plot_adaptive_gate(
         time, a, b, signal_mask, noise_mask, d, output / f"{stem}.png"

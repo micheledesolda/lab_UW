@@ -60,15 +60,263 @@ review-public-members = 25
 control-depth = 3
 
 [tool.lab-uw.quality.rewritten-functions]
-"lab_uw/data_io/data_io.py" = [
+"inspect_waveforms.py" = [
+    "_channel_errors",
+    "inspect_waveforms",
+    "inspect_channel",
+    "main",
+]
+"lab_uw/analysis/dds_inspection.py" = [
+    "_window",
+    "_write_selection",
+    "_inspection_settings",
+    "_output_directories",
+    "_selected_axes",
+    "inspect_selected",
+]
+"lab_uw/configuration/inspection.py" = [
+    "DirectArrival.for_channel",
+    "InspectionConfig.__post_init__",
+    "InspectionConfig.output_roots",
+    "InspectionConfig.for_record_count",
+    "InspectionConfig.plot_settings",
+    "InspectionConfig.requires_all_waveforms",
+    "InspectionConfig.requires_direct_arrival",
+    "InspectionConfig.requires_raw_spectrum",
+    "InspectionConfig.requires_filtered_spectrum",
+    "InspectionConfig.requires_all_spectra",
+    "InspectionConfig.selection",
+    "InspectionConfig.filter",
+    "InspectionConfig.direct_arrival",
+    "InspectionConfig.spectrum",
+    "acquisition_stem",
+    "_mapping",
+    "_path",
+    "_names",
+    "_positive_number",
+    "_check_numeric_options",
+    "_check_signal_options",
+    "_input_paths",
+    "read_inspection_config",
+]
+"lab_uw/data_io/block_metadata.py" = [
+    "BlockMetadataHandler.__init__",
+    "BlockMetadataHandler.from_json",
+    "BlockMetadataHandler.get_block_params",
+    "BlockMetadataHandler.rename_block_key",
+    "BlockMetadataHandler.update_block_params",
+    "BlockMetadataHandler.save_blocks_metadata",
+    "BlockMetadataHandler.load_blocks_metadata",
+]
+"lab_uw/data_io/mechanical.py" = [
+    "MechanicalDataHandler.__init__",
+    "MechanicalDataHandler.load_mechanical_data",
+    "MechanicalDataHandler.find_and_load",
+    "MechanicalDataHandler.find_sync_values",
+]
+"lab_uw/data_io/readers/hdf5_reader.py" = [
+    "read_hdf5",
+]
+"lab_uw/data_io/schema.py" = [
+    "inspection_metadata",
+    "UWFrame.record_filter",
+]
+"lab_uw/data_io/ultrasonic.py" = [
+    "MultiChannelUltrasonicDataHandler.__init__",
+    "MultiChannelUltrasonicDataHandler.__getitem__",
+    "MultiChannelUltrasonicDataHandler.__iter__",
+    "MultiChannelUltrasonicDataHandler.__len__",
+    "MultiChannelUltrasonicDataHandler.items",
+    "MultiChannelUltrasonicDataHandler.select_channels",
+    "UltrasonicDataHandler.__init__",
+    "UltrasonicDataHandler.name",
+    "UltrasonicDataHandler.select_channels",
+    "UltrasonicDataHandler._selected_rows",
+    "UltrasonicDataHandler.select_waveforms",
+    "UltrasonicDataHandler.example_records",
+    "UltrasonicDataHandler._derived",
+    "UltrasonicDataHandler.filtered",
+    "UltrasonicDataHandler.window",
+    "UltrasonicDataHandler._rows",
+    "UltrasonicDataHandler.traces",
+    "UltrasonicDataHandler._sample_digest",
+    "UltrasonicDataHandler.compute_spectrum",
+    "UltrasonicDataHandler.spectrum_settings",
+    "UltrasonicDataHandler.complex_spectrum",
+    "UltrasonicDataHandler.spectral_examples",
+    "UltrasonicDataHandler.filter_gain",
+    "UltrasonicDataHandler.amplitude_map",
+    "UltrasonicDataHandler.difference_map",
+    "UltrasonicDataHandler.read_tsv",
+    "UltrasonicDataHandler.read_hdf5",
+    "UltrasonicDataHandler.open",
+    "UltrasonicDataHandler.read_stf_hdf5",
+    "UltrasonicDataHandler.write_hdf5",
+    "UltrasonicDataHandler.write_stf_hdf5",
+    "UltrasonicDataHandler.waveform_data",
+    "UltrasonicDataHandler.waveform_data#2",
+    "UltrasonicDataHandler.metadata",
+    "UltrasonicDataHandler.metadata#2",
+    "UltrasonicDataHandler.remove_mean",
+    "UltrasonicDataHandler.select_waveform_window",
+    "UltrasonicDataHandler.consecutive_differences",
+    "UltrasonicDataHandler._difference_axes",
+    "UltrasonicDataHandler.downsample_waveforms",
+    "UltrasonicDataHandler.truncate_time",
+    "UltrasonicDataHandler.zero_before",
+    "UltrasonicDataHandler.sampling_interval_us",
+    "UltrasonicDataHandler.copy_trace",
     "UltrasonicDataHandler.bandpass",
+    "UltrasonicDataHandler.select_by_time_ax_acquisition",
     "UltrasonicDataHandler.compute_amplitude_phase_spectrum",
 ]
-"lab_uw/data_io/readers/hdf5_reader.py" = ["read_hdf5"]
-"lab_uw/processing/spectra.py" = ["_amplitude_spectrum"]
+"lab_uw/modeling/modeler.py" = [
+    "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
+]
+"lab_uw/processing/_memmap.py" = [
+    "block_rows",
+    "_close_cache",
+    "allocate",
+    "copy_rows",
+    "release_mapped_pages",
+]
+"lab_uw/processing/filters.py" = [
+    "filter_records",
+]
+"lab_uw/processing/parameters.py" = [
+    "FilterConfig.for_channel",
+]
+"lab_uw/processing/spectra.py" = [
+    "_prepare_fft_samples",
+    "_fft_grid",
+    "transform_records",
+    "mapped_values",
+    "_amplitude_spectrum",
+    "real_spectrum",
+    "block_spectrum",
+]
+"lab_uw/processing/windows.py" = [
+    "trace_window_slice",
+]
+"lab_uw/validation/reference/case.py" = [
+    "_reference_handlers",
+    "_same_optional",
+    "_wavelet_filter",
+    "_packet_identity",
+    "load_reference_case",
+]
+"lab_uw/visualization/_style.py" = [
+    "PlotStyle._style_data_axes",
+    "PlotStyle._style_data_colorbar",
+    "PlotStyle._map_scale",
+    "PlotStyle._wavelet_axes",
+    "PlotStyle._reflection_legend",
+    "PlotStyle.output_path_choice",
+    "PlotStyle._save_figure",
+    "_render",
+]
+"lab_uw/visualization/inspection.py" = [
+    "plot_inspection_overview",
+    "plot_adaptive_gate",
+    "plot_acquisition_differences",
+    "_series",
+    "_plot_noise_comparison",
+]
+"lab_uw/visualization/interactive.py" = [
+    "ArrivalPicks.save",
+    "configure_backend",
+    "_get_pyplot",
+    "_get_button_widget",
+    "InteractivePlotter._enable_pick",
+    "InteractivePlotter._pick_trace",
+    "InteractivePlotter.manual_pick_arrival_times",
+    "_highlight",
+    "_interval_click",
+    "_confirm_interval",
+    "_reset_interval",
+    "choose_interval_graphically",
+]
+"lab_uw/visualization/mechanical.py" = [
+    "plot_shear_stress",
+    "plot_mechanical_series",
+]
+"lab_uw/visualization/ultrasonic.py" = [
+    "_ChannelData.metadata",
+    "_ChannelData.waveform_data",
+    "_ChannelData.traces",
+    "_ChannelData.spectral_examples",
+    "_ChannelData.filter_gain",
+    "_ChannelData.amplitude_map",
+    "_ChannelData.difference_map",
+    "inspection_plotter",
+    "UltrasonicPlotter._output",
+    "UltrasonicPlotter.plot_waveforms",
+    "UltrasonicPlotter.plot_direct_arrival",
+    "UltrasonicPlotter.plot_spectra",
+    "UltrasonicPlotter.plot_amplitude_maps",
+    "UltrasonicPlotter.plot_spectral_maps",
+    "UltrasonicPlotter.plot_differences",
+    "UltrasonicPlotter.pick_arrivals",
+    "UltrasonicPlotter.plot_direct_spectra",
+    "UltrasonicPlotter._bounded_map",
+    "UltrasonicPlotter._coordinate_edges",
+    "UltrasonicPlotter._experimental_heatmap",
+    "UltrasonicPlotter._overlay_indices",
+    "UltrasonicPlotter.uw_all_plot",
+    "UltrasonicPlotter.amplitude_map",
+    "UltrasonicPlotter.amplitude_spectrum_map",
+    "UltrasonicPlotter.amplitude_spectrum_distribution",
+    "UltrasonicPlotter.filtered_amp_and_phase_spectrum_plot",
+    "UltrasonicPlotter.signal_vs_filtered_signal_plot",
+    "UltrasonicPlotter.wavelet_selection_plot",
+    "UltrasonicPlotter.plot_direct_and_reflections",
+    "UltrasonicPlotter.plot_reflection_windows",
+    "UltrasonicPlotter._spectrum_legend",
+    "UltrasonicPlotter._display_spectra",
+    "UltrasonicPlotter._spectral_histogram",
+    "UltrasonicPlotter._trace_examples",
+    "UltrasonicPlotter._plot_inversion_waveform",
+    "UltrasonicPlotter._plot_inversion_spectrum",
+    "plot_spectral_comparison",
+]
+"lab_uw/workflows/source_gain_scan.py" = [
+    "_plot_gain_scan_best_fits",
+    "_record_gain_fits",
+]
+"lab_uw/workflows/wavelet.py" = [
+    "_pick_reference",
+    "_wavelet_outputs",
+    "_write_wavelet_packet",
+    "_plot_reflections",
+    "_fit_packet_decay",
+    "_plot_packet_decay",
+    "_save_packet_calibration",
+    "run_wavelet_workflow",
+]
+"tests/test_inversion_windows.py" = [
+    "test_automatic_diagnostics_use_configured_global_packet",
+]
+"tests/test_mechanical_inspection.py" = [
+    "test_selected_inspection_preserves_source_and_releases_pages",
+    "test_channel_callback_failure_closes_owned_products",
+    "test_standalone_config_reaches_filter_window_and_spectrum",
+]
+"tests/test_dds_preparation.py" = [
+    "_assert_preflight_outputs",
+    "_export_without_solver",
+    "test_driver_and_exporter_consume_same_prepared_file",
+]
 
-"tools/check.py" = ["_structure", "_check_quality", "_measure"]
-"tools/architecture.py" = ["_scan", "measure_architecture"]
+"tools/check.py" = ["_structure", "_check_quality", "_sources", "_measure", "_baseline"]
+"tools/architecture.py" = ["_scan", "_imports", "measure_architecture"]
+"tools/allowances.py" = [
+    "_bindings_for",
+    "dependency_allowances",
+    "_replace_dependency",
+    "migrate_dependencies",
+    "_precedes_conversion",
+    "baseline_grew",
+]
 "tests/test_quality_gate.py" = [
     "check",
     "test_legacy_allowance_does_not_cover_growth_or_new_functions",

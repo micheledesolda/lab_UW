@@ -7,10 +7,16 @@ Submodules
 lab\_uw.data\_io module
 -----------------------
 
-.. automodule:: lab_uw.data_io.data_io
+.. automodule:: lab_uw.data_io.ultrasonic
    :members:
    :undoc-members:
    :show-inheritance:
+
+.. automodule:: lab_uw.data_io.mechanical
+   :members:
+
+.. automodule:: lab_uw.data_io.block_metadata
+   :members:
 
 Experiment paths
 ----------------
@@ -39,7 +45,25 @@ Experiment paths
 Ultrasonic inspection
 ---------------------
 
-.. automodule:: lab_uw.workflows.inspection
+.. automodule:: lab_uw.configuration.inspection
+   :members:
+
+.. automodule:: lab_uw.visualization.ultrasonic
+   :members:
+
+.. automodule:: lab_uw.visualization.mechanical
+   :members:
+
+.. automodule:: lab_uw.visualization.inspection
+   :members:
+
+.. automodule:: lab_uw.visualization.interactive
+   :members:
+
+.. automodule:: lab_uw.processing.parameters
+   :members:
+
+.. automodule:: lab_uw.analysis.dds_inspection
    :members:
    :undoc-members:
    :show-inheritance:
