@@ -104,6 +104,78 @@ English guide. The coupled numerical block forward, measured residual
 correction, full transfer to DDS and its consistent derivative are open
 scientific work. They are separate from equivalence of the migration.
 
+### Governance update for the inspection review
+
+The rule change uses committed tree `d780cf6` alone. Its measurements
+supersede the historical counts below. The inspection candidate remains
+a separate delta. Apply the following decisions to the numbered **rewrite
+interventions** above. Scientific sequences stay in the external scripts.
+Configuration owns validated parameters, paths and derived requirements.
+No generic replacement package may absorb those sequences.
+
+Mirror data and graphics modules by entity when separating classes, e.g.
+`data_io/ultrasonic.py` and `visualization/ultrasonic.py`, similarly for
+mechanics. Keep common style in `visualization/_style.py`. Intervention 3
+will rename `DataPlotter` to `UltrasonicPlotter` alongside
+`UltrasonicDataHandler`. Preserve the approved channel procedure and DDS
+in-memory path.
+
+| Intervention | Retiring module under lab_uw | Final ownership |
+|---|---|---|
+| 3 | `workflows/inspection_files.py`, `workflows/inspection.py` | File and channel loops in `inspect_waveforms.py`, channel operations in data I/O and processing, rendering in visualization. DDS supplies prepared data. |
+| 5 | `workflows/wavelet.py` | Sequence in `calibrate_instrument.py`, packet and decay calculations in processing, figures in visualization, reference export in data I/O. |
+| 6 | `workflows/adaptive_preselection.py`, `workflows/acquisition_differences.py` | Chronological comparisons and export in `select_waveforms.py`, noise and difference calculations in processing, records in data I/O. |
+| 6–8 | `workflows/dds.py` | In 6 move source, mechanical input and pairing to data I/O and assembly steps to the selection script. In 7 move search settings to configuration and forward prediction to modeling. Migrate remaining local callers in 8. |
+| 6, 8 | `execution/selection.py` | In 6 move settings to configuration, pairing and export to data I/O, gate operations to processing. In 8 move restart identity and reuse decisions to inversion. |
+| 7 | `workflows/source_gain_scan.py` | Grid sequence in `global_inversion.py`, candidate scoring in inversion and prediction in modeling. |
+| 8 | `execution/local.py`, `execution/independent.py`, `execution/sequential.py` | Record order and resumption in `local_inversion.py`, single-record refinement and worker resources behind inversion APIs. |
+| 8 | `execution/reuse.py`, `workflows/ordinary_resume.py`, `workflows/continuation.py` | Restart and reuse invariants in inversion, checkpoint I/O in data I/O, model reconstruction in modeling, continuation sequence in the local script. |
+| 8–9 | `workflows/local_report.py` | Read saved fields through data I/O, summarize in analysis, publish from `analyze_results.py`. Preserve local result publication in 8. |
+| 8, 9 | `execution/__init__.py`, `workflows/__init__.py` | Delete each package with its last caller and implementation. Intervention 10 checks their absence from the distribution. |
+
+These assignments supersede temporary reuse instructions in the domain
+sections. Remove replaced implementations and their allowances incrementally.
+The gate freezes Python module paths and static imports into both packages
+by caller file, qualified scope, requested target and multiplicity, including
+relative and local imports in tests. Review dynamic imports, re-exports,
+computed attributes and equivalent generic modules manually.
+
+The gate checks 80 physical lines per function, Ruff C901 at 10, control
+depth at 3 and zero nested definitions. A module gets 400 lines, 600 for
+multiple behavioral classes or 1200 for exactly one spanning at least half
+the file, including decorators. The AST criteria in AGENTS exclude accessory
+records and interfaces conservatively. Review classes above 800 lines or
+25 public names, counting direct and statically inherited names separately.
+No application import is needed. A fingerprint of the ordered AST binds each
+historical limit to its original path and qualified name. Comments and
+formatting can preserve structural allowances when the syntax tree remains
+equivalent and the measured violation does not grow. Ruff still checks
+formatting independently. Declared rewrites receive no structural allowance.
+
+The only approved import migration is the direct absolute import of
+`inspect_selected` in `local_optimization_FWI_velocity_1D.py:process_uw_file`
+from `lab_uw.workflows.inspection` to `lab_uw.analysis.dds_inspection`.
+The gate normalizes this unaliased single name on a private syntax tree
+for fingerprinting only. Order, statement context, aliases, level and all
+other imports remain significant. Dependency checks see the actual source.
+The real driver retains 441 lines, C901 36, depth 5 and the existing
+`queue_selection` definition. Remove this authorization with the driver.
+The check establishes syntax compatibility only. It cannot certify the
+behavior of the replacement import.
+
+The clean remeasurement used only tracked Python sources at `d780cf6`.
+It found 39 modules over their applicable limits, 121 function length,
+71 complexity and 42 depth violations across 150 functions. Including
+owners of 119 nested definitions gives 208 distinct functions. The
+architecture baseline also records 4 external method bindings, 17 retiring
+modules, 146 imports into them, 26 forbidden imports and 134 cycle edges.
+Only the committed sources supplied historical allowances. A nested
+definition uses its enclosing function's fingerprint. The 62 gate tests
+cover boundaries, inherited members, aliases, migration and rewrites.
+The rules alone introduce zero regressions against this tree. Separate
+negative checks rejected a raised C901 allowance, a substituted fingerprint
+and an additional execution module.
+
 ### Governance review evidence
 
 The Poetry gate used by CI checks nested definitions by qualified name,

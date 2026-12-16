@@ -15,12 +15,12 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from architecture import measure_architecture
+from allowances import _start, baseline_grew, seal
+from architecture import FUNCTIONS, SCOPES, _symbols, measure_architecture
+from class_metrics import measure_classes, module_limit
 
 ARCHITECTURE_BASELINE = Path("tools/architecture-baseline.json")
 BASELINE = Path("tools/quality-baseline.json")
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-SCOPES = (*FUNCTIONS, ast.ClassDef)
 CONTROL = (
     ast.If,
     ast.For,
@@ -67,28 +67,6 @@ def _depth(node: ast.AST, depth: int = 0) -> int:
     return max(levels)
 
 
-def _symbols(
-    node: ast.AST, prefix: str = "", names: Counter | None = None
-) -> list[tuple[str, ast.AST]]:
-    if names is None:
-        names = Counter()
-    found = []
-    for child in ast.iter_child_nodes(node):
-        scope = prefix
-        if isinstance(child, SCOPES):
-            qualified = f"{prefix}.{child.name}" if prefix else child.name
-            names[qualified] += 1
-            suffix = f"#{names[qualified]}" if names[qualified] > 1 else ""
-            scope = qualified + suffix
-            found.append((scope, child))
-        found.extend(_symbols(child, scope, names))
-    return found
-
-
-def _start(node: ast.AST) -> int:
-    return min([node.lineno, *(item.lineno for item in node.decorator_list)])
-
-
 def _owner(symbols: list, row: int) -> str:
     owners = [name for name, node in symbols if _start(node) <= row <= node.end_lineno]
     return owners[-1] if owners else "<module>"
@@ -113,11 +91,15 @@ def _function_metrics(node: ast.AST) -> dict[str, int]:
 
 
 def _structure(sources: dict, limits: dict, findings: Counter, details: dict) -> dict:
+    trees = {path: ast.parse(source, filename=path) for path, source in sources.items()}
+    sizes, reviews = measure_classes(trees, limits, findings, details)
+    for review in sorted(reviews):
+        print(f"Review: {review}")
     symbols = {}
     for path, source in sources.items():
-        symbols[path] = _symbols(ast.parse(source, filename=path))
+        symbols[path] = _symbols(trees[path])
         module_lines = len(source.splitlines())
-        if module_lines > limits["module-lines"]:
+        if module_lines > module_limit(module_lines, sizes.get(path, []), limits):
             findings[path, "module-lines", "<module>"] = module_lines
         for name, node in symbols[path]:
             if not isinstance(node, FUNCTIONS):
@@ -271,7 +253,7 @@ def _measure(limits: dict, ruff: tuple) -> tuple[Counter, dict]:
     architectural, locations = measure_architecture(sources)
     findings.update(architectural)
     details.update(locations)
-    return findings, details
+    return seal(findings, sources, details), details
 
 
 def _without_rewritten_exemptions(baseline: dict, rewritten: dict) -> dict:
@@ -313,24 +295,15 @@ def _regressions(findings: dict, baseline: dict) -> list[tuple]:
     ]
 
 
-def _baseline_grew(against: str, baseline: dict, path: Path = BASELINE) -> bool:
-    _run("git", "rev-parse", "--verify", f"{against}^{{commit}}")
-    if not _run("git", "ls-tree", against, "--", str(path)):
-        return False
-    previous = _baseline(_run("git", "show", f"{against}:{path}"))
-    growth = _regressions(baseline, previous)
-    for key, value in sorted(growth):
-        print(f"Baseline increase: {' / '.join(key)} ({value})")
-    return bool(growth)
-
-
 def _check_quality(against: str | None) -> int:
     config_path = Path("pyproject.toml").resolve()
     config = tomllib.loads(config_path.read_text())
     baseline = {}
     for path in (BASELINE, ARCHITECTURE_BASELINE):
         entries = _baseline(path.read_text())
-        if against and _baseline_grew(against, entries, path):
+        if against and baseline_grew(
+            against, entries, path, _baseline, config["tool"]["lab-uw"]["quality"]
+        ):
             return 1
         baseline.update(entries)
     limits = config["tool"]["lab-uw"]["quality"]

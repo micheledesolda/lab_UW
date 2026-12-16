@@ -14,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
+def identities(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    from allowances import _identities
+
+    return _identities
+
+
+@pytest.fixture
 def check(tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     config = (ROOT / "pyproject.toml").read_text()
@@ -24,7 +32,7 @@ def check(tmp_path):
     )
     (tmp_path / "pyproject.toml").write_text(config)
     (tmp_path / "tools").mkdir()
-    for name in ("check.py", "architecture.py"):
+    for name in ("check.py", "architecture.py", "class_metrics.py", "allowances.py"):
         (tmp_path / "tools" / name).write_bytes((ROOT / "tools" / name).read_bytes())
     return partial(_run_check, tmp_path)
 
@@ -88,16 +96,24 @@ def test_new_violation_fails(check, source, rule):
     assert f"unit.py: {rule}:" in result.stdout
 
 
-def test_legacy_allowance_does_not_cover_growth_or_new_functions(check):
-    baseline = {"unit.py": [["function-lines", "legacy", 81]]}
+def test_legacy_allowance_does_not_cover_growth_or_new_functions(identities, check):
     legacy = "def legacy() -> None:\n" + "    pass\n" * 80
+    baseline = {
+        "unit.py": [
+            ["function-lines", "legacy", identities("unit.py", legacy)["legacy"], 81]
+        ]
+    }
     assert check(legacy, baseline).returncode == 0
+    changed = check(legacy.replace("pass", "return", 1), baseline)
+    assert "legacy (81; baseline 0)" in changed.stdout
     longer = check(legacy + "    pass\n", baseline)
     assert longer.returncode == 1
-    assert "legacy (82; baseline 81)" in longer.stdout
+    assert "legacy (82; baseline 0)" in longer.stdout
     new = check(legacy + "\n\n" + legacy.replace("legacy", "new_unit"), baseline)
     assert new.returncode == 1
     assert "new_unit (81; baseline 0)" in new.stdout
+    moved = check("", baseline, files={"other.py": legacy})
+    assert "other.py: function-lines: legacy (81; baseline 0)" in moved.stdout
 
 
 def _fingerprint(text):
@@ -201,17 +217,32 @@ def test_cycle_and_valid_one_way_imports(check):
     assert "import-direction" not in cycle.stdout
 
 
-def test_legacy_nested_definition_is_scoped_and_line_independent(check):
-    baseline = {"unit.py": [["nested-definition", "old.inner", 1]]}
+def test_legacy_nested_definition_is_scoped_and_line_independent(identities, check):
     source = "def old():\n    def inner():\n        return 1\n\n    return inner\n"
+    baseline = {
+        "unit.py": [
+            [
+                "nested-definition",
+                "old.inner",
+                identities("unit.py", source)["old.inner"],
+                1,
+            ]
+        ]
+    }
     accepted = check("# Shift.\n" + source, architecture=baseline)
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    edited = check(
+        source.replace("return inner", "return inner()"), architecture=baseline
+    )
+    assert "old.inner (1; baseline 0)" in edited.stdout
     result = check(source.replace("old", "new"), architecture=baseline)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "new.inner (1; baseline 0)" in result.stdout
 
 
-def test_rewritten_method_cannot_use_its_nested_definition_exemption(check, tmp_path):
+def test_rewritten_method_cannot_use_its_nested_definition_exemption(
+    identities, check, tmp_path
+):
     config = tmp_path / "pyproject.toml"
     section = "[tool.lab-uw.quality.rewritten-functions]\n"
     config.write_text(
@@ -224,7 +255,16 @@ def test_rewritten_method_cannot_use_its_nested_definition_exemption(check, tmp_
         "            return 1\n\n"
         "        return original\n"
     )
-    baseline = {"unit.py": [["nested-definition", "Worker.run.original", 1]]}
+    baseline = {
+        "unit.py": [
+            [
+                "nested-definition",
+                "Worker.run.original",
+                identities("unit.py", source)["Worker.run.original"],
+                1,
+            ]
+        ]
+    }
     result = check(source, architecture=baseline)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Worker.run.original (1; baseline 0)" in result.stdout
@@ -274,9 +314,11 @@ def test_one_way_architectural_dependency_is_forbidden(check, source, target):
     ],
 )
 def test_rewritten_function_cannot_inherit_structural_allowance(
-    check, tmp_path, rule, value, source
+    identities, check, tmp_path, rule, value, source
 ):
-    baseline = {"unit.py": [[rule, "subject", value]]}
+    baseline = {
+        "unit.py": [[rule, "subject", identities("unit.py", source)["subject"], value]]
+    }
     historical = check(source, baseline)
     assert historical.returncode == 0, historical.stdout + historical.stderr
 

@@ -53,6 +53,10 @@ max-complexity = 10
 [tool.lab-uw.quality]
 function-lines = 80
 module-lines = 400
+multi-class-lines = 600
+principal-class-lines = 1200
+review-class-lines = 800
+review-public-members = 25
 control-depth = 3
 
 [tool.lab-uw.quality.rewritten-functions]
@@ -62,3 +66,13 @@ control-depth = 3
 ]
 "lab_uw/data_io/readers/hdf5_reader.py" = ["read_hdf5"]
 "lab_uw/processing/spectra.py" = ["_amplitude_spectrum"]
+
+"tools/check.py" = ["_structure", "_check_quality", "_measure"]
+"tools/architecture.py" = ["_scan", "measure_architecture"]
+"tests/test_quality_gate.py" = [
+    "check",
+    "test_legacy_allowance_does_not_cover_growth_or_new_functions",
+    "test_legacy_nested_definition_is_scoped_and_line_independent",
+    "test_rewritten_method_cannot_use_its_nested_definition_exemption",
+    "test_rewritten_function_cannot_inherit_structural_allowance",
+]

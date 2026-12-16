@@ -81,17 +81,45 @@ def _known_target(target: str, modules: set[str]) -> str | None:
     return None
 
 
-def _scan(node: ast.AST, package: str, scope: tuple, in_function: bool):
-    if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
-        scope = (*scope, node.name)
-        if isinstance(node, FUNCTIONS):
-            if in_function:
-                yield "nested-definition", ".".join(scope), node.lineno
-            in_function = True
+SCOPES = (*FUNCTIONS, ast.ClassDef)
+
+
+def _symbols(
+    node: ast.AST, prefix: str = "", names: Counter | None = None
+) -> list[tuple[str, ast.AST]]:
+    if names is None:
+        names = Counter()
+    found = []
+    for child in ast.iter_child_nodes(node):
+        scope = prefix
+        if isinstance(child, SCOPES):
+            qualified = f"{prefix}.{child.name}" if prefix else child.name
+            names[qualified] += 1
+            suffix = f"#{names[qualified]}" if names[qualified] > 1 else ""
+            scope = qualified + suffix
+            found.append((scope, child))
+        found.extend(_symbols(child, scope, names))
+    return found
+
+
+def _scan(tree, package):
+    scopes = dict(_symbols(tree))
+    for name, node in scopes.items():
+        parent = name.rpartition(".")[0]
+        if parent and (
+            isinstance(node, ast.ClassDef) or isinstance(scopes[parent], FUNCTIONS)
+        ):
+            yield "nested-definition", name, node.lineno
+    owners = {node: name for name, node in scopes.items()}
+    yield from _imports(tree, package, owners, "<module>")
+
+
+def _imports(node, package, owners, scope):
+    scope = owners.get(node, scope)
     for target in _targets(node, package):
         yield "import", (scope, target), node.lineno
     for child in ast.iter_child_nodes(node):
-        yield from _scan(child, package, scope, in_function)
+        yield from _imports(child, package, owners, scope)
 
 
 def _reachable(start: str, graph: dict[str, set[str]]) -> set[str]:
@@ -120,6 +148,16 @@ def _record_cycles(edges, findings: Counter, details: dict) -> None:
                 )
 
 
+def _retiring(name: str) -> bool:
+    return name.split(".")[:2] in (["lab_uw", "workflows"], ["lab_uw", "execution"])
+
+
+def _record_import(module, requested, scope, path, line, findings, details):
+    key = (path, "retiring-import", scope, requested)
+    findings[key] += 1
+    details[key] = f"line {line}: {module} → {requested}"
+
+
 def measure_architecture(sources: dict[str, str]) -> tuple[Counter, dict]:
     """Return per-symbol findings and concrete imports on responsibility cycles."""
     paths = {
@@ -135,41 +173,53 @@ def measure_architecture(sources: dict[str, str]) -> tuple[Counter, dict]:
     }
     findings, details = Counter(), {}
     edges = defaultdict(dict)
-    for path, module in paths.items():
+    for path in sources:
+        module = _module(path)
+        if _retiring(module):
+            findings[path, "retiring-module", module] = 1
         package = (
             module
             if PurePosixPath(path).stem == "__init__"
             else module.rpartition(".")[0]
         )
-        for kind, value, line in _scan(ast.parse(sources[path]), package, (), False):
+        for kind, value, line in _scan(ast.parse(sources[path]), package):
             if kind == "nested-definition":
                 key = (path, kind, value)
                 findings[key] += 1
                 details[key] = f"line {line}: {value}"
                 continue
             scope, requested = value
-            target = _known_target(requested, modules)
-            external = EXTERNAL_OWNERS.get(requested.split(".")[0])
-            forbidden = (
-                target is not None
-                and _forbidden(module, target)
-                or external is not None
-                and _owner(module) in KERNELS
-            )
-            if forbidden:
-                key = (
-                    path,
-                    "import-direction",
-                    ".".join(scope) or "<module>",
-                    requested,
-                )
-                findings[key] += 1
-                details[key] = f"line {line}: {module} → {requested}"
-            if target is None or target == module:
+            if _retiring(requested):
+                _record_import(module, requested, scope, path, line, findings, details)
+            if path not in paths:
                 continue
-            before, after = _owner(module), _owner(target)
-            if before != after:
-                edges[before, after][path, target] = line
-
+            _edge(
+                module, requested, scope, path, line, modules, edges, findings, details
+            )
     _record_cycles(edges, findings, details)
     return findings, details
+
+
+def _edge(module, requested, scope, path, line, modules, edges, findings, details):
+    target = _known_target(requested, modules)
+    external = EXTERNAL_OWNERS.get(requested.split(".")[0])
+    forbidden = (
+        target is not None
+        and _forbidden(module, target)
+        or external is not None
+        and _owner(module) in KERNELS
+    )
+    if forbidden:
+        key = (
+            path,
+            "import-direction",
+            scope,
+            requested,
+        )
+        findings[key] += 1
+        details[key] = f"line {line}: {module} → {requested}"
+    if target is None or target == module:
+        return
+    before, after = _owner(module), _owner(target)
+    if before != after:
+        edges[before, after][path, target] = line

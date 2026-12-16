@@ -6,28 +6,118 @@
   [development_plan.md](development_plan.md), unico piano attivo. Amplia la
   lettura solo per verificare una dipendenza, un contratto o un dato. Aggiorna
   la scheda con esito, verifiche e limiti. Evita piani e inventari paralleli.
-- Ogni script nella radice espone main(argv=None) e una procedura leggibile che
-  compone i passi scientifici in ordine. Gli script usano la libreria e non si
-  importano fra loro. Kernel indipendenti da CLI, I/O e grafica. I renderer
-  ricevono i dati espliciti. Gli import evitano effetti applicativi.
+- Ogni script nella radice espone `main(argv=None)`, usa la libreria e
+  mantiene una procedura scientifica leggibile. Gli script non si importano
+  fra loro e gli import evitano effetti applicativi.
 - Default ed esempi di uno script hanno identiche sezioni, chiavi e ordine,
   anche per opzioni disattivate. Segui la sequenza del piano.
-- Una sola implementazione per operazione. Usa proprietari riconoscibili,
-  dipendenze esplicite e helper privati. Definisci le funzioni a livello di
-  modulo e i metodi nella classe. Sono vietate le definizioni di funzioni dentro funzioni o metodi. Evita lambda e
-  contenitori generici introdotti come espedienti. Estrai moduli solo per
-  responsabilità, riuso concreto o confini di dipendenza. Dopo aver migrato i
-  chiamanti, rimuovi il codice sostituito e le facciate storiche. Prima di
-  ritirare una funzionalità verifica gli usi, anche se mancano chiamanti interni.
+
+## Object-oriented scientific software design
+
+Design from the scientific domain and intended public usage, applying
+Domain-Driven Design, Responsibility-Driven Design and Outside-in Development.
+
+1. Identify objects from the physical and experimental entities represented
+   by the software. State their responsibilities and relationships.
+2. Inspect and extend existing classes before introducing abstractions.
+   Keep alternative mathematical representations with the entity unless they
+   have independent ownership and lifecycle. Classes must represent an
+   entity with its own responsibilities and invariants.
+3. Write the intended public API usage first. Scientific abstractions and
+   their public interfaces require explicit approval by the software author
+   before implementation.
+4. Assign operations and derived quantities to the objects that own their
+   inputs and invariants. Specify when derived values are valid and how
+   changes to their inputs invalidate them.
+5. Keep mathematical kernels independent of CLI, I/O and graphics. Object
+   methods may delegate numerical work to reusable kernels. Renderers receive
+   explicit scientific data.
+6. Prefer explicit domain objects and typed attributes over dictionaries used
+   to transport intermediate computational state.
+7. Distinguish operations that modify an object in place from operations that
+   return a new object.
+8. Keep resource management, caching, batching, memory mapping and backend
+   configuration behind the relevant public APIs.
+9. Avoid generic managers, coordinators, dispatchers, workflow containers,
+   classes consisting only of static functions, and classes that merely
+   group operations, intermediate results or alternative representations.
+10. Use inheritance for genuinely substitutable types. Prefer composition
+    for collaborating scientific objects.
+11. Never introduce nested function definitions. Define functions at module
+    scope and methods at class scope. Avoid lambda and generic state
+    containers used as workarounds.
+12. Keep one implementation per operation. Migrate callers and verify their
+    use before removing superseded implementations, compatibility facades
+    and unnecessary forwarding layers.
+13. Reducing local cyclomatic complexity must not increase fragmentation
+    of the scientific procedure. Extract functions only for independently
+    understandable responsibilities.
+14. Configuration objects may expose derived properties describing the
+    computations required by the requested products. Keep these decisions
+    centralized and independent of numerical execution.
+
+A scientist familiar with the experiment must be able to read each root
+script's main procedure as an ordered sequence of domain operations and
+identify its inputs, transformations, physical assumptions and outputs.
+
+Scientific workflows belong to the external user-facing scripts.
+Their scientific sequence must be explicitly readable in those
+scripts. The library provides reusable domain objects, numerical
+methods and specialized operations.
+
+Configuration owns parameters, validation, paths and derived
+computational requirements. It must not orchestrate scientific
+execution.
+
+Do not introduce workflow, execution, orchestration, pipeline,
+coordinator or equivalent generic modules to relocate the
+scientific procedure away from the user-facing scripts.
+
+Retire `lab_uw.workflows` and `lab_uw.execution` incrementally. Never add
+modules or dependencies there. Remove each replaced implementation and
+its allowances as soon as the last caller migrates. Keep data and plot
+modules symmetric by entity and share graphic style centrally.
 
 ## Qualità verificabile
 
-| Nuove unità di produzione | Massimo |
+| Nuove unità Python | Massimo |
 |---|---:|
 | Righe fisiche per funzione o metodo, inclusi decoratori, firma e docstring | 80 |
-| Righe fisiche per modulo | 400 |
+| Definizioni annidate | 0 |
+| Righe fisiche per modulo ordinario | 400 |
+| Modulo con più classi comportamentali | 600 |
+| Modulo con una sola classe comportamentale su almeno il 50% delle righe | 1200 |
 | Complessità ciclomatica per funzione (Ruff C901) | 10 |
 | Livelli di annidamento di controllo | 3 |
+
+- Applica le soglie anche a test, strumenti e funzioni asincrone. Conta
+  tutte le righe del modulo e gli intervalli AST dal primo decoratore
+  all'ultima istruzione, incluse righe vuote e commenti interni.
+- Conta solo classi direttamente nel corpo del modulo con almeno un metodo
+  concreto proprio, anche privato o di classe. Escludi nomi che iniziano
+  con `__`, accessori, metodi statici, astratti, overload e corpi limitati
+  a costanti, `pass` o `raise`. Escludi prudenzialmente tutte le dataclass
+  e le gerarchie riconosciute di Protocol, NamedTuple, TypedDict, enum ed
+  eccezioni. Un metodo di servizio può rendere comportamentale un semplice
+  record ordinario. Verifica in revisione la responsabilità effettiva.
+  Sono vietati classi fittizie, riempitivi e frammentazione artificiale.
+- Richiedi revisione esplicita oltre 800 righe di classe o 25 membri
+  pubblici distinti. Conta i nomi senza prefisso `_` di metodi, proprietà
+  e campi assegnati o annotati direttamente nella classe. Conta una volta
+  gli accessori, le ridefinizioni e i nomi ereditati da più basi. Separa
+  gli ereditati risolvibili nel repository. Attributi di istanza dinamici,
+  import indiretti e basi esterne richiedono revisione manuale.
+- Vietate classi locali e definizioni annidate. Definisci i metodi nella
+  classe proprietaria. Non assegnare funzioni esterne come metodi, neppure
+  tramite alias, `staticmethod`, `classmethod` o `setattr`.
+- Le deroghe strutturali di funzione richiedono percorso, nome qualificato,
+  regola, limite storico e impronta AST. Commenti e formattazione possono
+  conservare la deroga se non cambiano l'AST e non aumenta la misura.
+  Autorizza singole migrazioni di import in `tools/allowances.py` per file,
+  funzione, percorso precedente, destinazione e simbolo. Mantieni ordine,
+  contesto, livello relativo e alias. Controlla sempre le dipendenze reali.
+  Le riscritture dichiarate restano senza deroghe. Usa `--against` con
+  la base concordata per controllare anche gli aumenti delle baseline.
 
 - Usa PEP 8 e PEP 257, nomi descrittivi, type hint sulle API pubbliche e
   Ruff a 88 colonne. Valida ingressi e unità al confine responsabile.
