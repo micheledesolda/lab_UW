@@ -2,7 +2,7 @@
 
 ## Current operating state
 
-This is the sole active plan. The operational baseline is commit
+This is the sole active plan. The original operational baseline was commit
 `36b77b7f2e5072b76b95c7896cf90869c24f2376` on
 `validation/dds-numerical`. The sibling archive
 `../lab_UW_current_20261214_190313.o1EKBQ.zip` preserves the withdrawn
@@ -32,7 +32,9 @@ the intended destination of each responsibility.
   measurement chain remain open.
 - Interventions 1–3 are complete. Inspection phase B includes the approved
   dependency migration. The cumulative patch is `../inspection.patch`
-  against `8ed0e9a`. Later interventions remain open.
+  against `8ed0e9a`. The design baseline for intervention 4 is
+  `22abfbe`. Implementation has not started. Domain section numbers
+  below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
 
 ## Target and hand-offs
@@ -62,7 +64,7 @@ plots. Use a complete default and complete examples with matching structure.
 | `data_io` | Data classes and their read, write and access methods. Preserve channel and multichannel representations, raw samples, identifiers, units and distinct acquisition and waveform times. Read restart state here. |
 | `processing` | One implementation of each signal operation on explicit arrays and axes. A channel convenience method delegates to it. Preserve access to raw and prepared data. |
 | `visualization` | Render explicit data and collect picks. Extend the existing PlotStyle with shared semantic colours, publication dimensions, typography and export settings applied explicitly at startup. |
-| `modeling` | Source, Medium and Receiver classes. HomogeneousBlock and DDS are medium models. Both analytical and numerical solvers consume the same physical description where applicable. Tx/Rx expose their responses and mechanical loads. The constitutive PZT equations belong here. |
+| `modeling` | Physical chain, constitutive PZT equations and compatible solvers as defined in intervention 4 below. |
 | Calibration | The root script orchestrates. Shared identification functions may warrant one calibration module. Construct the medium and predict signals through modeling. Estimate parameters and residual correction against measured calibration data. |
 | `inversion` | Global and local search, objective, derivative, optimizer, record sequences, reuse and restart policy. Redistribute execution by these responsibilities. |
 | `analysis` | Saved results, mechanical observations and scientific interpretation. |
@@ -71,13 +73,18 @@ plots. Use a complete default and complete examples with matching structure.
 
 ### Design approval before implementation
 
-Apply this sequence to intervention 3 and each subsequent intervention.
+Apply both phases to every intervention and each proposed commit in 4.
 The intervention order and scientific objectives remain as agreed.
 
 - **A. Design and approve the public interface.** Identify the domain
   entities, responsibilities, invariants and collaborations. Review
   existing classes, write the intended script and public signatures
   first, and make data ownership, units, mutation and outputs explicit.
+  Present actual calling code, attributes, public methods, ownership of
+  each calculation, implementations to replace or remove, numerical
+  equivalence checks and expected complexity and dependency changes.
+  Apply AGENTS.md throughout. Keep procedures in external scripts and
+  avoid new workflow packages, orchestration layers and compatibility facades.
   Obtain the software author's explicit approval of the scientific
   abstractions and public interface before phase B.
 - **B. Implement and verify the approved interface.** Implement the
@@ -107,14 +114,10 @@ Future quality extensions, pending separate implementation and review:
 3. **Inspection and style (phase B, complete).** Channel-owned waveforms and
    spectra, selective processing, prepared DDS input, picks and images are
    covered by the inspection checks below.
-4. **Source, medium and receiver.** Organize analytical and numerical forward
-   modeling around explicit objects. Medium represents the physical
-   propagation medium and its properties. Source and Receiver own their
-   transfer functions, PZT geometry and metadata, electromechanical
-   properties, bonding and circuit. Exercise the existing solvers and report
-   their supported geometry and load contracts.
-5. **Calibration.** Migrate measured-packet preparation and chain comparison,
-   preserve standalone extraction and retire replaced entries after equivalence.
+4. **Physical measurement chain.** Review 4A–4D below separately.
+5. **Calibration.** Identify the instrument response and exchange it via
+   HDF5 as specified in Calibration. Preserve standalone packet extraction
+   and retire replaced entries after equivalence.
 6. **DDS selection.** Separate synchronization, thickness assignment and noise
    selection. Check saved vs in-memory inputs, including absent stress.
 7. **Global inversion.** Expose candidate generation, prediction, scoring and
@@ -132,6 +135,179 @@ Each commit migrates callers, removes replaced code and updates the relevant
 English guide. The coupled numerical block forward, measured residual
 correction, full transfer to DDS and its consistent derivative are open
 scientific work. They are separate from equivalence of the migration.
+
+### Physical measurement chain (intervention 4, design only)
+
+The four proposed commits below each require the design review above.
+The same physical description supports analytical and numerical predictions,
+calibration experiments and DDS inversions. Define it independently of grids,
+optimizers and rendering. Preserve behavior at fixed inputs throughout the
+rewrite. Future studies and changes of scientific defaults require separate
+comparisons.
+
+#### 4A. Physical media, geometry and DDS assembly
+
+Use `Medium` for shared physical contracts only. All DDS-specific operations,
+including gouge thickness updates, belong to `DDS`. The specializations of
+`Medium` are
+`HomogeneousMedium`, `GougeLayer` and `DDS`. Compose geometry, material
+properties and constituent parts. A homogeneous material has an assigned
+geometry, currently a steel `RectangularPrism` for calibration. Defer
+`HalfCylinder` until aluminium laser vibrometry experiments require spatial
+mapping of the emitted field, independent Tx/Rx identification, oblique
+incidence and different polarizations. Add no speculative geometry or
+additional abstract class.
+
+Move physical assembly from `workflows.dds.prepare_dds_assembly`, the
+record adapter and the physical part of
+`VelocityModel1D_DDS.compute_layer_positions` into DDS. Resolve all physical
+boundaries before constructing `Grid1D`. The current modeler builds the grid
+before reconstructing those boundaries in `modeling/geometry.py`.
+
+- Order from Tx to Rx is `side1, gouge1, central, gouge2, side2`. Each
+  solid is a homogeneous medium with its own geometry, material and toothed
+  contact faces. The central block has two such faces. JSON metadata must
+  declare full dimensions, face references, coordinate origin, positive
+  direction and units separately from the acoustic path.
+- At normal incidence the 1D path runs between PZT bonding surfaces.
+  Each lateral `z_pzt2grove` runs from the bond to the tooth tips. Add the
+  full central thickness and both gouge gaps to these two lengths. Tooth
+  heights are already included in the solids. Subtract them once per
+  toothed face to obtain the homogeneous cores. Rear recesses for PZT,
+  spring-loaded pin and circuit board lie outside this path and contain
+  no gouge. Preserve the legacy extended stack for equivalence checks.
+- Define each free layer's thickness provisionally as the mean distance
+  between opposing tooth tips. Check this datum against the specimen
+  geometry and mechanical measurements. Compare the nine mechanical
+  regions, core and full travel times and predicted windows with the
+  existing assembly, including unequal lateral blocks.
+
+**Materials.** Allow scalars and spatial profiles. In DDS units, density
+`rho` is in g/cm³, wave speed `c` in cm/µs and kinematic viscosity `nu`
+in cm²/µs. Convert to SI at the PZT boundary using factors 1000, 10000 and
+100 respectively, lengths in cm by 0.01 and times in µs by 1e-6. Check
+round trips and preserve both physical and constitutive inversion
+coordinates. In SI derive modulus `M = rho * c**2` (Pa), dynamic
+viscosity `eta = rho * nu` (Pa s) and specific acoustic impedance
+`Z = rho * c` (Pa s/m). Label the shear modulus G in figures and text.
+For Kelvin–Voigt material the loss tangent is
+`tan(delta) = omega * nu / c**2` with `omega = 2*pi*f`. Future conversions
+to frequency-dependent Q, inverse Q or attenuation must state frequency
+and definition before equating any of these measures.
+
+**Toothed contacts.** The solid faces own tooth geometry. DDS describes
+the material in the spaces between teeth separately from freely deforming
+gouge between opposing tips. The experimental interpretation is
+“Uncomminuted gouge material trapped between the teeth.” Microstructural
+observations support this interpretation locally. Sliding of the central
+block can carry material into and out of these regions. Assess how much
+space and time post-experimental microscopy actually samples.
+
+Every physical DDS includes teeth. Keep these numerical alternatives
+independent of the material hypothesis.
+
+| Representation | Numerical meaning and limits |
+|---|---|
+| `homogenized` | Uniform metal–gouge transition with volume fractions from actual geometry. Density may use volume averaging. Justify and validate modulus and dissipation laws separately. Do not average velocities arithmetically. |
+| `ramp` | Depth-dependent effective properties from tooth geometry. Preserve the existing oriented linear interpolation of squared speed followed by a square root, linear density and kinematic viscosity ramps, endpoint choices and single-node rules in `assign_groove_*`. With variable density this need not interpolate modulus linearly. |
+| `transfer_matrix` | Equivalent response from propagation through the two-dimensional toothed geometry. Validate the generator and its reduction separately. |
+
+Allow initialization from adjacent gouge, retention of onset-of-shear
+properties, independently prescribed confined material or independently
+inverted effective transitions. Preserve local inversion updates within
+the four transition regions in `inversion/medium_properties.py`. Include
+dependence on adjacent inverted parameters in derivatives whenever the
+transition law links them. Report effective and intrinsic properties
+separately throughout inversion and analysis. No subtraction of metal
+velocity is justified without a validated homogenization law.
+
+#### 4B. Discretization, thickness evolution and profile transport
+
+Keep the measured value, physical model thickness and grid representation
+separate. Apply the mechanical convention in DDS preparation below through
+`updated_medium = medium.with_gouge_thicknesses(h1, h2)`. DDS recomputes
+physical boundaries and preserves the previous medium. Never feed numerical
+rounding back into the measurement or physical geometry.
+
+- Preserve `shrink_grid_if_gouge_shrinks` for equivalence. Check the
+  0.51 dx tolerance, rounded interval counts, removal at the central ends
+  of both gouges, remapped indices, fields including density and Tx/Rx
+  positions. Today snapping can change `sample_dimensions` independently
+  of the thickness scalars. Keep snapped lengths on the numerical side.
+  Future rediscretization must allow both adding and removing points.
+- `data_io.adaptive_results._gouge_profiles` copies speed and damping
+  using only `idx_dict["gouge_1"]` and `idx_dict["gouge_2"]`, with scalar
+  thickness and normalized coordinate `eta` (distinct from viscosity).
+  Effective-surface intervals are disjoint, with the final endpoint
+  included. Legacy closed intervals can share boundary nodes with grooves.
+  Verify both conventions when comparing extracted interiors.
+- A normalized coordinate alone specifies a location. Carrying unchanged
+  values at fixed normalized positions across records assumes affine
+  normal deformation, which can stretch localized bands and does not
+  ensure mass conservation. Current node deletion differs from this rule.
+  In intervention 10 test uniform compaction, localized compaction or
+  dilation and bands of nearly fixed physical width. Quantify effects
+  on recovered profiles and subsequent PCA.
+- Compare initialization from an accepted seed, reuse without a new
+  solve (`execution.reuse`), exact checkpoint restoration of state and
+  operators, and transfer onto a different grid separately. Check physical
+  coordinate interpolation and domain rejection in `workflows.continuation`
+  against saved profiles. Interpolated continuation cannot certify exact
+  restart.
+
+#### 4C. Source, receiver and instrumental responses
+
+`Source` and `Receiver` represent transducers and measurement systems.
+Each owns its computed or imported transfer functions, calibration
+provenance and validity, position, orientation, polarization, active area
+and spatial distribution, PZT dimensions, type and constants, electrodes,
+bond, circuit, termination and mechanical loading. Use attributes for
+responses and excitation settings. Introduce no transfer-function or
+electrical-excitation class. Use `UltrasonicDataHandler` for actual waveforms.
+
+Separate the commanded pulse (currently nominal −70 V with a 100 ns
+plateau), voltage actually applied, electromechanical Tx response and
+emitted mechanical drive. Allow future record-dependent settings and
+arbitrary TiePie voltage waveforms. Support surface traction and distributed
+body force with explicit area or volume normalization. Rx converts bond
+surface velocity or displacement in 1D into voltage. Declare Fourier sign,
+normalization, axes and response units (V per m/s or V per m). Defer
+general spatial sensitivity and directional response to multiple dimensions.
+
+Distinguish explicitly modeled transducers, condensed responses with
+mechanical loads, and a simplified effective source. Condensation can
+exclude PZT and bond layers from the propagation mesh. In a frequency
+domain convention with positive drive into the medium and reaction
+opposing local port velocity, the equivalent forces satisfy
+
+    F_T = H_T * V_in - Z_T * v_T
+    F_R = -Z_R * v_R
+
+Map each local orientation to the solver axis. Document the voltage
+reference, drive response (N/V), mechanical impedances (N s/m), velocities
+(m/s), forces (N) and area for conversion to traction (Pa) against the
+implemented signs. Check both reactions against `instrumentation/coupled.py`.
+Precompute excitation and drive only where justified. Total force can
+depend on the medium response at both mounts.
+
+#### 4D. UltrasonicModeler composition and analytical/numerical solvers
+
+`UltrasonicModeler` composes Source, Medium and Receiver before selecting
+a solver. Compare analytical and numerical predictions for compatible
+geometries and loads. Keep `Grid1D` and `SimulationTime` numerical. Allow
+prescribed resolution or derive it from bandwidth, points per wavelength
+and stability constraints. Keep grids stable across inversion trials
+where appropriate and isolate trial state from the accepted model.
+Declare supported free, fixed, absorbing and instrumental load boundaries.
+
+Compare time axes, electrical excitation, applied mechanical source,
+displacement, velocity, predicted receiver voltage and optional wavefields
+where available. Verify the homogeneous block and DDS forward paths,
+units, timing and amplitudes at unchanged inputs. Move the remaining
+figure export request to the external caller, preserving distances when
+output is disabled. Review the concrete STF annotation in
+`forward_simulation` against the approved source inputs. Keep rendering
+outside the modeler.
 
 ### Governance update for the inspection review
 
@@ -154,8 +330,8 @@ in-memory path.
 | 3 | `workflows/inspection_files.py`, `workflows/inspection.py` | File and channel loops in `inspect_waveforms.py`, channel operations in data I/O and processing, rendering in visualization. DDS supplies prepared data. |
 | 5 | `workflows/wavelet.py` | Sequence in `calibrate_instrument.py`, packet and decay calculations in processing, figures in visualization, reference export in data I/O. |
 | 6 | `workflows/adaptive_preselection.py`, `workflows/acquisition_differences.py` | Chronological comparisons and export in `select_waveforms.py`, noise and difference calculations in processing, records in data I/O. |
-| 6–8 | `workflows/dds.py` | In 6 move source, mechanical input and pairing to data I/O and assembly steps to the selection script. In 7 move search settings to configuration and forward prediction to modeling. Migrate remaining local callers in 8. |
-| 6, 8 | `execution/selection.py` | In 6 move settings to configuration, pairing and export to data I/O, gate operations to processing. In 8 move restart identity and reuse decisions to inversion. |
+| 4, 6–8 | `workflows/dds.py` | In 4 move physical assembly to DDS. In 6 move source and mechanical input and pairing to data I/O and expose construction in the selection script. In 7 move search settings to configuration and forward prediction to modeling. Migrate remaining local callers in 8. |
+| 4, 6, 8 | `execution/selection.py` | In 4 separate geometry updates from record fields. In 6 move settings to configuration, pairing and export to data I/O, gate operations to processing. In 8 move restart identity and reuse decisions to inversion. |
 | 7 | `workflows/source_gain_scan.py` | Grid sequence in `global_inversion.py`, candidate scoring in inversion and prediction in modeling. |
 | 8 | `execution/local.py`, `execution/independent.py`, `execution/sequential.py` | Record order and resumption in `local_inversion.py`, single-record refinement and worker resources behind inversion APIs. |
 | 8 | `execution/reuse.py`, `workflows/ordinary_resume.py`, `workflows/continuation.py` | Restart and reuse invariants in inversion, checkpoint I/O in data I/O, model reconstruction in modeling, continuation sequence in the local script. |
@@ -576,20 +752,29 @@ gives the desktop command.
 and the ultrasonic plotter when the calibration script takes over reading,
 reflection displays and export.
 
-**Ownership decision for future phases.** Source and Receiver can compute
-their transfer functions or import them from calibration. The functions
-carry their conditions of validity, including any dependence on mechanical
-coupling and the loads of both mounts. Medium owns the physical medium
-properties. These decisions guide the respective future interventions.
-The inspection intervention contains no implementation of these objects,
-instrument correction, export or DDS transfer.
+**Intervention 5.** Calibration is an experimental analysis separate from
+numerical validation. The PZT calibration remains scientifically open.
+Software equivalence alone cannot establish predictive accuracy.
+Expose this sequence in `calibrate_instrument.py`.
 
-- **User objective.** Identify direct and reflected packets on a known
-  homogeneous block, reconstruct the coupled chain analytically, then
-  correct the instrument response by inverting the numerical forward on
-  measured data. Export Tx, Rx and source with applicability metadata.
-  Assume identical instruments and mounting protocol for transfer to DDS.
-  Record evidence for that assumption and uncertainty in individual mounts.
+1. Inspect measured direct arrivals and reflections.
+2. Construct the homogeneous reference experiment described in 4A–4D.
+3. Reproduce the measured response with the analytical model.
+4. Identify physically justified parameters, including velocity if unknown.
+5. Compare analytical and numerical forwards and resolve propagation errors.
+6. If needed, estimate a constrained residual instrumental correction
+   against measured data from a physically justified amplitude, phase and
+   timing approximation. Never absorb numerical errors into this correction.
+7. Test prediction on observations excluded from estimation.
+8. Export the transferable calibration.
+
+Distinguish separately identifiable Tx and Rx responses from a combined
+response. Transfer to DDS assumes equivalent transducers, mounting and
+bonding. Record evidence, mount variability and limits of validity under
+changed coupling and loads. Select either electrical input through Tx
+or calibrated mechanical forcing explicitly in the DDS forward. Apply
+the Tx drive response exactly once across preparation and prediction.
+
 - **Existing / partial / to develop.** Historical reference replay, wavelet
   picking/export, scalar STF calibration and the existing inverse
   source/receiver and STF routines are available within their contracts.
@@ -603,8 +788,16 @@ instrument correction, export or DDS transfer.
   → identified packets, assigned or estimated medium velocity with its
   uncertainty, measured and predicted traces and spectra, fitted
   family with uncertainty, correction with stated domain, and a
-  serializable calibration containing source, Tx/Rx responses, both loads,
-  units, orientation, usable band, operators and provenance.
+  single HDF5 file per sensor pair and mounting configuration with
+  multiple excitation settings. Include source, receiver, excitation,
+  reference medium, calibration results, validity conditions, observations
+  and provenance. Preserve physical and corrected responses, both loads,
+  axes, units, orientation, usable bandwidth, operators, assumptions
+  and uncertainties. For each response, applicability metadata must
+  distinguish an excitation-independent instrumental response supported
+  by evidence from an effective calibration valid only for specified
+  excitation settings. Record the applicable settings and enforce them
+  on reuse. Identification across excitations may fail.
 - **Migration.** Reuse `workflows.wavelet`, the shared S preparation and
   `lab_uw.instrumentation`. Separate report I/O from prediction when
   reuse requires it. Keep the historical HDF5 received packet and NPZ
@@ -638,7 +831,8 @@ instrument correction, export or DDS transfer.
   explicit coupling to the measured observable. The Tx and Rx loads both
   react on the medium. Independent scalar filters require a validated
   approximation bound. The legacy received wavelet already includes
-  propagation on the block. The explicit chain starts at the command.
+  propagation on the block. The explicit electrical path starts at the declared
+  voltage reference.
 
 ### Coupled Green-to-voltage reproduction
 
@@ -700,6 +894,32 @@ Keep this evidence distinct from coupled-PZT fitting. See the
 
 ## 3. DDS preparation and preselection
 
+**Mechanical input contract (interventions 4 and 6).** Synchronization
+and thickness are required. The supplied thickness is the mean for ONE
+layer. Set `h1 = h2 = h_measured` after converting mm to cm by dividing
+by ten. Never halve the input. Preserve the selected column, correction
+convention, measured value and units in prepared data, results and
+restart identity. Select displacement and record identifiers independently.
+
+At `22abfbe`, `execution.selection.update_assembly_dict_with_mech_data`
+tries `rgt_lt_mm`, `ec_disp_mm` and `records_na` together. An attribute
+failure switches all three to `lt_ec_mm`, `lp_disp_mm` and the row index.
+Freeze historical inputs for equivalence. In a separate scientific change
+in intervention 6, make `lt_ec_mm` the configurable default (elastic
+deformation of apparatus and blocks). Retain `rgt_lt_mm` explicitly
+(additional geometrical thinning). Reject missing selected data clearly.
+For record 10938 in `lab_uw/examples/dds_s/mechanical/window.tsv`,
+`lt_ec_mm` gives 0.840429 mm per layer and `rgt_lt_mm` gives 0.790647 mm
+per layer.
+
+Trace the change through `local_optimization_FWI_velocity_1D.py`,
+`workflows.dds`, preselection and its archive checks, inspection windows,
+acquisition differences, gain scans, sequential and independent execution,
+`workflows.continuation` and `validation/elastic/operational.py`. Align
+the separate column preference in `visualization/mechanical.py`. Check
+paired identities, geometry, windows, selection and saved/rebuilt results
+for each setting.
+
 **Inspection dependencies.** Move the three `workflows.dds` reader dependencies into the preparation
 path and the `acquisition_differences` figure request into the selection
 script. Split `adaptive_results.record_gate` persistence from the request
@@ -743,9 +963,7 @@ Keep the same PNG/JSON pairing, skip rules and CSV append behavior.
 ## 4. Global search
 
 **Inspection dependencies.** Move gain-scan spectral figure requests from `_plot_gain_scan_best_fits`
-to the global script. Transfer the remaining modeler output decision to the
-caller while preserving distances when output is disabled. Revisit the
-concrete STF annotation in `forward_simulation` with its input contract.
+to the global script. Modeler output ownership is covered in 4D.
 
 - **User objective.** Select and publish starting models for local inversion.
   Choose the search algorithm independently of homogeneous or heterogeneous
@@ -756,11 +974,11 @@ concrete STF annotation in `forward_simulation` with its input contract.
 - **Inputs and products.** Prepared DDS dataset, geometry, material domain,
   selected forward, search strategy, window and scale → ranked candidates,
   objective components, maps and reconstructible initial models.
-  Propagate uncertainty in total gouge thickness and in its partition
-  between the two layers. Use a declared set of admissible thickness
-  pairs, including variation of the split at fixed total and variation
-  of the total. Carry the thickness assumptions and resulting spread
-  in scores and seeds into local inversion and final analysis.
+  Keep the equal-layer convention above in the current user interface.
+  Preserve existing candidate calculations for regression. Defer unequal
+  partitioning to a future uncertainty study without adding a split control.
+  Then vary total thickness and its split at fixed total separately and
+  propagate score and seed spread into local inversion and analysis.
 - **Initialization strategies.** Use the same prepared and selected
   acquisitions in both strategies. In the sequential strategy, run the
   global search on the first selected acquisition and use its seed for
@@ -777,9 +995,8 @@ concrete STF annotation in `forward_simulation` with its input contract.
 - **Demonstration and acceptance.** Use a small DDS synthetic and a recorded
   run-in search. Verify candidate ordering, reproducibility of scores,
   minimum, axes and reconstructed seed. Compare both initialization
-  strategies on identical selected records and track seed sensitivity
-  to both thickness uncertainties. Preserve P/S and three material
-  families: KV fixed density, elastic with zero damping, KV active density.
+  strategies on identical selected records at fixed geometry. Preserve P/S
+  and three material families including KV fixed density, elastic with zero damping, KV active density.
   The S10938 gain scan exposes joint sensitivity to gain, density,
   thickness and damping. Interior minima and the P2 optimum at the
   density bound do not establish unique properties.
@@ -890,14 +1107,14 @@ callers, preserving restart and parent-only publication behavior.
   path mappings. Use the [method](docs/validation/s10938_method.rst)
   and [reproduction guide](docs/validation/s10938_reproduction.rst).
 - **Open investigations.** Keep S10938 thickness alternatives
-  (`rgt_lt` 0.790647 mm and `lt_ec` 0.840429 mm), gain/window sensitivity,
+  from DDS preparation, gain/window sensitivity,
   equivalent-delay internal bands, and cavity versus central density
   as separate controlled studies. The teeth 2D→1D benchmark is planned.
   Audit the 2D generator, check P–SV versus SH conventions and convergence,
   start with ideal operators, and separate angular redistribution, mode
-  conversion and dissipation. Progress from flat interfaces and
-  zero damping to KV and internal bands. Matrix banks alone leave
-  generator verification open.
+  conversion and dissipation. Use flat interfaces only as idealized numerical
+  controls. Progress from zero damping to KV and internal bands. Matrix banks
+  alone leave generator verification open.
 
 ## 8. Installation and distribution checks
 
@@ -938,7 +1155,7 @@ the declared checks. See [AGENTS.md](AGENTS.md) for executable quality rules.
 Open decisions include script names and CLI/configuration schemas, the
 viewer interface and backend, the external collection location, distribution
 and licensing, the identifiable calibration family and correction domain,
-and the exchange format for the source, paired responses and loads.
+and the detailed HDF5 schema for the source, paired responses and loads.
 The DDS coupling is contingent on calibration applicability and the
 consistent forward/adjoint. Qualifying a grid and setting numeric
 recovery thresholds depend on the declared mechanism and observables.
