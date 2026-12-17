@@ -130,7 +130,6 @@ directory. Explicit paths override these conventions.
 | `identify_effective_source_wavelet.py` | Uses the reference B-scan, block metadata, and interactive direct-arrival picking. `lab_uw.workflows.wavelet` prepares the data. Outputs include `stf.h5`, `*_reference_calibration.json`, and figures. |
 | `validate-reference` | Uses a steel trace, wavelet, packet JSON and geometry. Fits the scale on the direct arrival and checks reflections. `--source-duration-us` exports a `*.source.npz` usable as DDS `calibrated_source_path`. |
 | `validate-reference pzt-block` | Regenerates the Green response for the 50 mm steel block, calculates coupled voltage, and compares with fixtures. The [PZT guide](validation/pzt_instrumentation.rst) describes the case, numerical checks, and scientific limits. |
-| `run_local_stf_inversion` and `run_local_source_receiver_inversion` in `lab_uw.inversion.instrument_response` | Use an initialized model, observation and comparison window. Their API controls iterations, constraints, and diagnostics for in-memory updates of the STF shape or spatial weights. |
 
 The installed reference command and `python -m lab_uw.validation.reference`
 share the same argument dispatch. Select an ordinary wavelet with

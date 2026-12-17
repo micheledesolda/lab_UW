@@ -390,6 +390,9 @@ control-depth = 3
     "Source1D.transfer_to",
     "Receiver1D.transfer_to",
 ]
+"tests/test_effective_surface_modeler.py" = [
+    "EffectiveSurfaceModelerTests.test_legacy_block_forward_plots_the_requested_trace",
+]
 "tests/test_grid_adaptation.py" = [
     "catalog",
     "specimen",

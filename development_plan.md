@@ -470,15 +470,14 @@ Keep optimizer arithmetic, order, stopping and rollback unchanged.
    operators use that grid directly. The replacement carries no previous
    model, wavefield or optimization state. Exclude private grid data from
    the existing checkpoint payload. No operational migration in this step.
-2. **4B.2b pending.** Move the update ahead of local fitting and adaptive reuse. Remove
-   manual deletion from `run_medium_properties_inversion`, source bounds
-   from DDS and rebuild eligible regions. Remove the initial shrink calls
-   in `run_local_source_receiver_inversion` and `run_local_stf_inversion`.
-   Delete `_shrink_calibration_grid`, which omits density, permits partial
-   writes and catches BaseException. Preserve fixed versus fitted operator
-   semantics. Migrate `reuse_without_forward` with its early branch in
-   `execution.local`. Preserve origin, skipped evaluation and invalidation
-   semantics. Detect insertion and redistribution as well as removal.
+2. **4B.2b, instrumental cleanup.** Retire the unused joint instrument
+   and STF-only inversions, their modeler entry points, dedicated plot
+   and calibration grid contraction. The latter suppressed failures and
+   omitted density. No calibration replacement is part of 4B. Retain the
+   operational forward, adjoints, spatial operators and wavelet extraction.
+   Material inversion and reuse still use the historical contraction.
+   Before migrating them, source bounds from DDS, rebuild eligible regions
+   and preserve skipped evaluation, provenance and invalidation semantics.
    Remove the old shrink implementation at its last caller.
 3. **4B.2c pending.** Migrate `rebuild_saved_model`, its prepared and ordinary callers and
    persistence. Separate saved profile projection from exact runtime
@@ -1104,6 +1103,9 @@ reflection displays and export.
 **Intervention 5.** Calibration is an experimental analysis separate from
 numerical validation. The PZT calibration remains scientifically open.
 Software equivalence alone cannot establish predictive accuracy.
+Design any instrumental correction from first principles in intervention 5.
+Source owns the temporal mechanical forcing and its spatial distribution.
+Receiver owns the mechanical-to-electrical response and spatial sensitivity.
 Expose this sequence in `calibrate_instrument.py`.
 
 1. Inspect measured direct arrivals and reflections.
@@ -1130,8 +1132,7 @@ the Tx drive response exactly once across preparation and prediction.
   Keep measured adhesive and protocol data in the block catalog. Store
   effective fitted bonding parameters only in the calibration HDF5.
 - **Existing / partial / to develop.** Historical reference replay, wavelet
-  picking/export, scalar STF calibration and the existing inverse
-  source/receiver and STF routines are available within their contracts.
+  picking/export and scalar STF calibration remain available.
   The coupled PZT model and Green-to-voltage reconstruction are verified
   numerically. The fixed-profile S 100 ns experiment is archived.
   Numerical instrument correction for this coupled chain, complete
@@ -1360,6 +1361,48 @@ to the global script. Modeler output ownership is covered in 4D.
   density bound do not establish unique properties.
 
 ## 5. Local inversion
+
+**4B.2b review against c5be7e0.** Instrumental cleanup passed 693 tests,
+the architecture gate and Sphinx. Keep the material strategies pending
+review. DDS configurations require projected L-BFGS (`material_search`).
+Direct calls still default to `joint`, also the historical checkpoint
+interpretation when the selector is absent. Preserve that meaning and
+reject incompatible restarts. Single-field updates need explicit active
+parameter selection before retiring legacy search. Preserve the same-step
+interaction diagnostic of `cross_talk` independently of search if required.
+
+Use `MaterialInversion` for observations, interval, feasible set, accepted
+and trial states and optimization history. Keep spatial parameterization
+(homogeneous or profiles), active coordinates (physical or constitutive,
+with optional density) and search method independent. Preserve the existing
+optimizer parameterization key as the coordinate choice. Global search
+integration belongs to intervention 7. Before changing the oversized local
+routine, separate feasible-set construction, forward/adjoint evaluation
+and acceptance from search. Preserve projection, line search, recovery,
+stopping and checkpoint identity. Coordinate geometry through the modeler.
+Migrate ignored spatial step arguments with the continuation caller.
+
+**Synthetic evidence.** Use the P-wave DDS in `test_calibrated_gain.gain_case`,
+unnormalized traces, interpolation radius 4, velocity limits 0.18 and
+0.65 cm/µs, maximum viscosity 0.0006 cm²/µs and a rectangular 2–6 µs
+window. Start both layers at (c, nu, rho) = (0.36, 0.0002, 2.2) in
+cm/µs, cm²/µs and g/cm³. Target active entries (0.348, 0.00033, 2.36),
+zero viscosity for elasticity. In heterogeneous interiors add
+`(-1)**i * linspace(-1, 1, n)` times (0.012, 0.00008, 0.08) for layers
+i = 1, 2. Fit c and nu through all ramps where active, density only in
+interiors within [1.8, 3.2]. Use noise-free predictions with the test
+_STF at gain 1.4 or the 0.5 µs calibrated fixture at unit gain.
+Use DDS optimizer defaults, legacy steps 0.0072 and 0.00001, reduction
+factor 2, 1% step thresholds and gap threshold 1e-8.
+
+Count full, receiver-only and adjoint solves equally through completed
+iterations. For homogeneous fixed-density Kelvin–Voigt with ordinary
+source and gamma zero, J starts at 0.145698. Within 69 calls alternating
+reaches 4.45e-5 (68 calls) versus 1.76e-4 for L-BFGS at its gain stop.
+At 400 alternating iterations J reaches 4.95e-6 but relative viscosity
+error is 27.66% versus 11.39% for L-BFGS. Misfit alone cannot settle
+retirement. These synthetic runs establish neither experimental accuracy
+nor convergence at an iteration cap.
 
 Carry calibration, thickness and seed uncertainty through recovery.
 Separate sensitivity to initialization from parameter resolution and

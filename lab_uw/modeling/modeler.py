@@ -8,7 +8,7 @@ import numpy as np
 
 from lab_uw.data_io.calibrated_source import validate_handler
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
-from lab_uw.inversion import instrument_response, medium_properties
+from lab_uw.inversion import medium_properties
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
     _compute_waveform_misfit,
@@ -792,99 +792,4 @@ class UltrasonicModeler:
             movie_output_path=movie_output_path,
             retain_wavefield=retain_wavefield,
             plot_name_prefix=plot_name_prefix,
-        )
-
-    # ------------------------------------------------------------------
-    def run_local_source_receiver_inversion(
-        self,
-        n_iterations: int,
-        dw_max_start: float = 0,
-        dw_threshold: float = 0,
-        ds_max_start: float = 0,
-        ds_threshold: float = 0,
-        stf_duration: float = 4.0,  # [µs]
-        reduce_factor: float = 2.0,
-        misfit_threshold: float = 1.0,
-        normalize_waveform: bool = False,
-        enable_plotting: bool = True,
-        make_movie: bool = False,
-        plot_output_path: Optional[str] = None,
-        movie_output_path: Optional[str] = "simulation_movie.mp4",
-    ) -> None:
-        """
-        Local waveform inversion for:
-        1) source time function
-        2) source spatial function
-        3) receiver spatial function
-
-        Velocity and damping are kept fixed.
-        """
-
-        if self.synthetic_waveform is None:
-            raise RuntimeError(
-                "No forward-simulation results. Call `forward_simulation()` first."
-            )
-        self._require_legacy_adjoint_configuration()
-
-        return instrument_response.run_local_source_receiver_inversion(
-            self,
-            n_iterations=n_iterations,
-            dw_max_start=dw_max_start,
-            dw_threshold=dw_threshold,
-            ds_max_start=ds_max_start,
-            ds_threshold=ds_threshold,
-            stf_duration=stf_duration,
-            reduce_factor=reduce_factor,
-            misfit_threshold=misfit_threshold,
-            normalize_waveform=normalize_waveform,
-            enable_plotting=enable_plotting,
-            make_movie=make_movie,
-            plot_output_path=plot_output_path,
-            movie_output_path=movie_output_path,
-        )
-
-    def run_local_stf_inversion(
-        self,
-        n_iterations: int,
-        dw_max_start: float = 0,
-        dw_threshold: float = 0,
-        stf_duration: float = 4.0,  # [µs]
-        reduce_factor: float = 2.0,
-        misfit_threshold: float = 1.0,
-        normalize_waveform: bool = False,
-        smooth_gradient: bool = True,
-        gradient_smoothing_halfwidth: int = 2,
-        enable_plotting: bool = True,
-        make_movie: bool = False,
-        plot_output_path: Optional[str] = None,
-        movie_output_path: Optional[str] = "simulation_movie.mp4",
-    ) -> None:
-        """
-        Local waveform inversion for the source time function only.
-
-        Velocity, damping, source spatial function and receiver spatial
-        function are kept fixed.
-        """
-
-        if self.synthetic_waveform is None:
-            raise RuntimeError(
-                "No forward-simulation results. Call `forward_simulation()` first."
-            )
-        self._require_legacy_adjoint_configuration()
-
-        return instrument_response.run_local_stf_inversion(
-            self,
-            n_iterations=n_iterations,
-            dw_max_start=dw_max_start,
-            dw_threshold=dw_threshold,
-            stf_duration=stf_duration,
-            reduce_factor=reduce_factor,
-            misfit_threshold=misfit_threshold,
-            normalize_waveform=normalize_waveform,
-            smooth_gradient=smooth_gradient,
-            gradient_smoothing_halfwidth=gradient_smoothing_halfwidth,
-            enable_plotting=enable_plotting,
-            make_movie=make_movie,
-            plot_output_path=plot_output_path,
-            movie_output_path=movie_output_path,
         )
