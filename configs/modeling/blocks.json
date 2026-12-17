@@ -1,0 +1,222 @@
+{
+  "format_version": 1,
+  "units": {
+    "length": "cm",
+    "rho": "g/cm3",
+    "c_s": "cm/us",
+    "c_p": "cm/us",
+    "nu": "cm2/us"
+  },
+  "coordinates": {
+    "lateral_z": "bond_to_tips",
+    "central_z": "tip_plane_to_tip_plane",
+    "origin": "entry_surface",
+    "tooth_height": "root_to_tip",
+    "position_cm": "local_xyz"
+  },
+  "blocks": {
+    "steel_reference_Q80": {
+      "geometry": {
+        "geometry": "rectangular_prism",
+        "x_cm": null,
+        "y_cm": null,
+        "z_cm": 5.0,
+        "toothed_faces": [],
+        "tooth_height_cm": null,
+        "bonding_to_tips_cm": null
+      },
+      "material": {
+        "rho": 7.85,
+        "c_s": 0.3143,
+        "c_p": 0.59,
+        "nu": null
+      },
+      "transducers": {},
+      "provenance": {
+        "source": "lab_uw/instrumentation/profiles/reference_Q80.json",
+        "revision": "f8d95c3",
+        "sha256": "3c928e27a623cd33fcb1058001c85d80145080a86eae278e04cc6d45bfd0f4df",
+        "entry": "properties"
+      }
+    },
+    "MDS_side1": {
+      "geometry": {
+        "geometry": "rectangular_prism",
+        "x_cm": 5,
+        "y_cm": 5,
+        "z_cm": 3.0,
+        "toothed_faces": [
+          "z+"
+        ],
+        "tooth_height_cm": 0.05,
+        "bonding_to_tips_cm": 1.615
+      },
+      "material": {
+        "rho": 7.85,
+        "c_s": 0.32,
+        "c_p": 0.5751,
+        "nu": null
+      },
+      "transducers": {
+        "MDS_side1_P": {
+          "identifier": "MDS_side1_P",
+          "pzt_type": null,
+          "material": null,
+          "wave_type": "P",
+          "polarization": null,
+          "orientation": null,
+          "width_cm": 0.5,
+          "length_cm": 0.7,
+          "thickness_cm": 0.05,
+          "position_cm": null,
+          "physical_constants": {
+            "c_s": 0.208,
+            "c_p": 0.425
+          },
+          "bonding": {
+            "mounting_id": "MDS_side1_P_original",
+            "adhesive_material": null,
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          }
+        },
+        "MDS_side1_S": {
+          "identifier": "MDS_side1_S",
+          "pzt_type": null,
+          "material": "PIC255",
+          "wave_type": "S",
+          "polarization": null,
+          "orientation": null,
+          "width_cm": 0.5,
+          "length_cm": 0.5,
+          "thickness_cm": 0.025,
+          "position_cm": null,
+          "physical_constants": {
+            "c_s": null,
+            "c_p": null
+          },
+          "bonding": {
+            "mounting_id": "MDS_side1_S_original",
+            "adhesive_material": null,
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          }
+        }
+      },
+      "provenance": {
+        "source": "lab_uw/examples/dds_s/blocks.json",
+        "revision": "f8d95c3",
+        "sha256": "0ced38b4d87784caee0c4a41fb30e75f46ae52617054b84b9c856899634c2039",
+        "entry": "guglielmi_side1",
+        "mounts": "Author-confirmed P/S dimensions and S material. Historic PZT speeds belong to P only. IDs are local catalog labels."
+      }
+    },
+    "MDS_side2": {
+      "geometry": {
+        "geometry": "rectangular_prism",
+        "x_cm": 5,
+        "y_cm": 5,
+        "z_cm": 3.0,
+        "toothed_faces": [
+          "z+"
+        ],
+        "tooth_height_cm": 0.05,
+        "bonding_to_tips_cm": 1.615
+      },
+      "material": {
+        "rho": 7.85,
+        "c_s": 0.32,
+        "c_p": 0.5751,
+        "nu": null
+      },
+      "transducers": {
+        "MDS_side2_P": {
+          "identifier": "MDS_side2_P",
+          "pzt_type": null,
+          "material": null,
+          "wave_type": "P",
+          "polarization": null,
+          "orientation": null,
+          "width_cm": 0.5,
+          "length_cm": 0.7,
+          "thickness_cm": 0.05,
+          "position_cm": null,
+          "physical_constants": {
+            "c_s": 0.208,
+            "c_p": 0.425
+          },
+          "bonding": {
+            "mounting_id": "MDS_side2_P_original",
+            "adhesive_material": null,
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          }
+        },
+        "MDS_side2_S": {
+          "identifier": "MDS_side2_S",
+          "pzt_type": null,
+          "material": "PIC255",
+          "wave_type": "S",
+          "polarization": null,
+          "orientation": null,
+          "width_cm": 0.5,
+          "length_cm": 0.5,
+          "thickness_cm": 0.025,
+          "position_cm": null,
+          "physical_constants": {
+            "c_s": null,
+            "c_p": null
+          },
+          "bonding": {
+            "mounting_id": "MDS_side2_S_original",
+            "adhesive_material": null,
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          }
+        }
+      },
+      "provenance": {
+        "source": "lab_uw/examples/dds_s/blocks.json",
+        "revision": "f8d95c3",
+        "sha256": "0ced38b4d87784caee0c4a41fb30e75f46ae52617054b84b9c856899634c2039",
+        "entry": "guglielmi_side2",
+        "mounts": "Author-confirmed P/S dimensions and S material. Historic PZT speeds belong to P only. IDs are local catalog labels."
+      }
+    },
+    "central_block_titanium": {
+      "geometry": {
+        "geometry": "rectangular_prism",
+        "x_cm": 5,
+        "y_cm": 8,
+        "z_cm": 3.0,
+        "toothed_faces": [
+          "z-",
+          "z+"
+        ],
+        "tooth_height_cm": 0.05,
+        "bonding_to_tips_cm": null
+      },
+      "material": {
+        "rho": 4.5,
+        "c_s": 0.307,
+        "c_p": 0.61,
+        "nu": null
+      },
+      "transducers": {},
+      "provenance": {
+        "source": "lab_uw/examples/dds_s/blocks.json",
+        "revision": "f8d95c3",
+        "sha256": "0ced38b4d87784caee0c4a41fb30e75f46ae52617054b84b9c856899634c2039",
+        "entry": "central_block_titanium"
+      }
+    }
+  }
+}

@@ -844,7 +844,7 @@ def run_wavelet_workflow(
 
     paths = ProjectPaths.from_base(base_dir)
     blocks = paths.base_dir / "metadata" / block_metadata_filename
-    (block,) = BlockMetadataHandler.load_blocks_metadata(blocks, (block_id,))
+    block = BlockMetadataHandler.reference_block(blocks, block_id, wave_type[-1])
     directory = paths.data_dir(machine_name, experiment_name, data_type + wave_type)
     files = paths.list_files(directory)
     source, windows, overlay, decay, calibration = _wavelet_outputs(
@@ -879,7 +879,7 @@ def run_wavelet_workflow(
         _plot_reflections(
             plotter, time, trace, interval, reflections, result, name, windows, overlay
         )
-        thickness = float(block["z"])
+        thickness = float(block["z_cm"])
         one_way = 0.5 * spacing
         velocity = thickness / one_way
         print(

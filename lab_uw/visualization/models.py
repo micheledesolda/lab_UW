@@ -2,10 +2,10 @@
 
 from typing import Dict, Optional, Tuple
 
-from matplotlib import animation
-from matplotlib.patches import Rectangle
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import animation
+from matplotlib.patches import Rectangle
 
 from ._style import PlotStyle
 
@@ -201,7 +201,6 @@ class ModelPlotter(PlotStyle):
         idx_dict: Dict[str, np.ndarray],
         dx: float,
         pzt_layer_width: float,
-        pla_layer_width: float,
         outfile_path: Optional[str] = None,
         quantity: str = "velocity",
     ) -> None:
@@ -230,31 +229,71 @@ class ModelPlotter(PlotStyle):
             raise ValueError("quantity must be either 'velocity' or 'damping'")
         labels = plot_labels[quantity]
 
-        fig, ax = plt.subplots(figsize=self.settings['figure_size'])
+        fig, ax = plt.subplots(figsize=self.settings["figure_size"])
 
         ax.plot(
             x,
             c,
             label=labels["curve"],
-            color=self.get_color('synthetic'),
-            linewidth=2 * self.settings['line_width'],
+            color=self.get_color("synthetic"),
+            linewidth=2 * self.settings["line_width"],
             zorder=5,
         )
 
+        extents = self._shade_layers(ax, x, dx, idx_dict)
+        width = float(x[-1] - x[0])
+        self._label_contacts(ax, extents, width)
+        self._mark_sensors(ax, x, dx, pzt_layer_width, width)
+        self._label_model_axes(ax, labels)
+        fig.tight_layout()
+        self.output_path_choice(fig=fig, outfile_path=outfile_path)
+
+    def _label_model_axes(self, ax, labels):
+        ax.set_title(
+            labels["title"],
+            fontsize=self.settings["fontsize_title"],
+            color=self.get_color("primary"),
+            pad=34,
+        )
+        ax.set_xlabel(
+            "Position (cm)",
+            fontsize=self.settings["fontsize_labels"],
+            color=self.get_color("primary"),
+        )
+        ax.set_ylabel(
+            labels["ylabel"],
+            fontsize=self.settings["fontsize_labels"],
+            color=self.get_color("primary"),
+        )
+        ax.grid(alpha=0.2, color=self.get_color("shadow"))
+        ax.legend(
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.005),
+            fontsize=self.settings["fontsize_ticks"],
+            facecolor=self.get_color("background"),
+            edgecolor=self.get_color("shadow"),
+            framealpha=0.85,
+        )
+        ax.tick_params(
+            axis="both",
+            which="major",
+            labelsize=self.settings["fontsize_ticks"],
+            colors=self.get_color("shadow"),
+        )
+
+    def _shade_layers(self, ax, x, dx, idx_dict):
         layer_defs = [
-            ('pla_1', 'shadow'),
-            ('pzt_1', 'synthetic'),
-            ('side_block_1', 'misfit_light'),
-            ('groove_sb1', 'shadow'),
-            ('gouge_1', 'highlight'),
-            ('groove_cb1', 'shadow'),
-            ('central_block', 'misfit_light'),
-            ('groove_cb2', 'shadow'),
-            ('gouge_2', 'highlight'),
-            ('groove_sb2', 'shadow'),
-            ('side_block_2', 'misfit_light'),
-            ('pzt_2', 'synthetic'),
-            ('pla_2', 'shadow'),
+            ("pzt_1", "synthetic"),
+            ("side_block_1", "misfit_light"),
+            ("groove_sb1", "shadow"),
+            ("gouge_1", "highlight"),
+            ("groove_cb1", "shadow"),
+            ("central_block", "misfit_light"),
+            ("groove_cb2", "shadow"),
+            ("gouge_2", "highlight"),
+            ("groove_sb2", "shadow"),
+            ("side_block_2", "misfit_light"),
+            ("pzt_2", "synthetic"),
         ]
 
         region_extents = {}
@@ -295,55 +334,62 @@ class ModelPlotter(PlotStyle):
                 transform=axis_transform,
                 ha="center",
                 va="top",
-                fontsize=self.settings['fontsize_ticks'],
-                color=self.get_color('primary'),
+                fontsize=self.settings["fontsize_ticks"],
+                color=self.get_color("primary"),
                 bbox={
                     "boxstyle": "round,pad=0.18",
-                    "facecolor": self.get_color('background'),
+                    "facecolor": self.get_color("background"),
                     "edgecolor": "none",
                     "alpha": 0.72,
                 },
                 zorder=7,
             )
 
-        domain_width = float(x[-1] - x[0])
+        return region_extents
 
-        def region_center(key: str) -> Optional[float]:
-            if key not in region_extents:
-                return None
-            start, end = region_extents[key]
-            return 0.5 * (start + end)
+    @staticmethod
+    def _region_center(region_extents, key: str) -> Optional[float]:
+        if key not in region_extents:
+            return None
+        start, end = region_extents[key]
+        return 0.5 * (start + end)
 
-        def annotate_region(
-            text: str,
-            key: str,
-            *,
-            text_x: float,
-            text_y: float,
-        ) -> None:
-            center = region_center(key)
-            if center is None:
-                return
-            ax.annotate(
-                text,
-                xy=(center, 0.13),
-                xycoords=axis_transform,
-                xytext=(text_x, text_y),
-                textcoords=axis_transform,
-                ha="center",
-                va="bottom",
-                fontsize=self.settings['fontsize_ticks'],
-                color=self.get_color('primary'),
-                arrowprops={
-                    "arrowstyle": "->",
-                    "color": self.get_color('primary'),
-                    "linewidth": 0.9,
-                    "shrinkA": 2,
-                    "shrinkB": 2,
-                },
-                zorder=8,
-            )
+    def _annotate_region(
+        self,
+        ax,
+        region_extents,
+        text: str,
+        key: str,
+        *,
+        text_x: float,
+        text_y: float,
+    ) -> None:
+        axis_transform = ax.get_xaxis_transform()
+        center = self._region_center(region_extents, key)
+        if center is None:
+            return
+        ax.annotate(
+            text,
+            xy=(center, 0.13),
+            xycoords=axis_transform,
+            xytext=(text_x, text_y),
+            textcoords=axis_transform,
+            ha="center",
+            va="bottom",
+            fontsize=self.settings["fontsize_ticks"],
+            color=self.get_color("primary"),
+            arrowprops={
+                "arrowstyle": "->",
+                "color": self.get_color("primary"),
+                "linewidth": 0.9,
+                "shrinkA": 2,
+                "shrinkB": 2,
+            },
+            zorder=8,
+        )
 
+    def _label_contacts(self, ax, region_extents, domain_width):
+        axis_transform = ax.get_xaxis_transform()
         # Gouge layers and grooves are too thin for internal text.  Each
         # gouge
         # is identified separately.  The label shared by each groove
@@ -356,14 +402,16 @@ class ModelPlotter(PlotStyle):
             (1, "gouge_1", ("groove_sb1", "groove_cb1"), -1.0),
             (2, "gouge_2", ("groove_cb2", "groove_sb2"), 1.0),
         ):
-            gouge_center = region_center(gouge_key)
+            gouge_center = self._region_center(region_extents, gouge_key)
             available_grooves = [
-                region_center(key)
+                self._region_center(region_extents, key)
                 for key in groove_keys
-                if region_center(key) is not None
+                if self._region_center(region_extents, key) is not None
             ]
             if gouge_center is not None:
-                annotate_region(
+                self._annotate_region(
+                    ax,
+                    region_extents,
                     f"Gouge layer {layer_number}",
                     gouge_key,
                     text_x=gouge_center + direction * 0.055 * domain_width,
@@ -380,13 +428,15 @@ class ModelPlotter(PlotStyle):
                     )
                 else:
                     groove_text_x = float(np.mean(available_grooves))
-                annotate_region(
+                self._annotate_region(
+                    ax,
+                    region_extents,
                     "Grooves",
                     groove_keys[0],
                     text_x=groove_text_x,
                     text_y=0.48,
                 )
-                second_center = region_center(groove_keys[1])
+                second_center = self._region_center(region_extents, groove_keys[1])
                 if second_center is not None:
                     ax.annotate(
                         "",
@@ -396,7 +446,7 @@ class ModelPlotter(PlotStyle):
                         textcoords=axis_transform,
                         arrowprops={
                             "arrowstyle": "->",
-                            "color": self.get_color('primary'),
+                            "color": self.get_color("primary"),
                             "linewidth": 0.9,
                             "shrinkA": 2,
                             "shrinkB": 2,
@@ -404,15 +454,17 @@ class ModelPlotter(PlotStyle):
                         zorder=8,
                     )
 
-        transmitter_pos = pzt_layer_width + pla_layer_width
-        receiver_pos = x[-1] - pzt_layer_width - pla_layer_width
+    def _mark_sensors(self, ax, x, dx, pzt_layer_width, domain_width):
+        axis_transform = ax.get_xaxis_transform()
+        transmitter_pos = pzt_layer_width
+        receiver_pos = x[-1] - pzt_layer_width
 
         # Compact transducer markers replace the former full-height
         # lines.
         marker_width = max(4.0 * float(dx), 0.012 * domain_width)
         transducer_markers = (
-            (transmitter_pos, "Source", self.get_color('highlight')),
-            (receiver_pos, "Receiver", self.get_color('accent')),
+            (transmitter_pos, "Source", self.get_color("highlight")),
+            (receiver_pos, "Receiver", self.get_color("accent")),
         )
         for position, text, color in transducer_markers:
             center = float(
@@ -429,7 +481,7 @@ class ModelPlotter(PlotStyle):
                     0.075,
                     transform=axis_transform,
                     facecolor=color,
-                    edgecolor=self.get_color('primary'),
+                    edgecolor=self.get_color("primary"),
                     linewidth=0.8,
                     clip_on=False,
                     zorder=9,
@@ -442,45 +494,10 @@ class ModelPlotter(PlotStyle):
                 transform=axis_transform,
                 ha="center",
                 va="bottom",
-                fontsize=self.settings['fontsize_ticks'],
-                color=self.get_color('primary'),
+                fontsize=self.settings["fontsize_ticks"],
+                color=self.get_color("primary"),
                 zorder=9,
             )
-
-        ax.set_title(
-            labels["title"],
-            fontsize=self.settings['fontsize_title'],
-            color=self.get_color('primary'),
-            pad=34,
-        )
-        ax.set_xlabel(
-            "Position (cm)",
-            fontsize=self.settings['fontsize_labels'],
-            color=self.get_color('primary'),
-        )
-        ax.set_ylabel(
-            labels["ylabel"],
-            fontsize=self.settings['fontsize_labels'],
-            color=self.get_color('primary'),
-        )
-        ax.grid(alpha=0.2, color=self.get_color('shadow'))
-        ax.legend(
-            loc='lower center',
-            bbox_to_anchor=(0.5, 1.005),
-            fontsize=self.settings['fontsize_ticks'],
-            facecolor=self.get_color('background'),
-            edgecolor=self.get_color('shadow'),
-            framealpha=0.85,
-        )
-        ax.tick_params(
-            axis='both',
-            which='major',
-            labelsize=self.settings['fontsize_ticks'],
-            colors=self.get_color('shadow'),
-        )
-
-        fig.tight_layout()
-        self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
     def plot_synthetic_spatial_function(
         self,

@@ -1,4 +1,4 @@
-"""JSON field declarations for control format version 1."""
+"""Versioned DDS control fields and physical block selection."""
 
 
 # Field kinds describe the accepted JSON, without experiment defaults.
@@ -44,11 +44,11 @@ PROFILE = {
     ),
 }
 EXPERIMENT = _fields(
-    text="machine_name experiment_name wave_type",
+    text="machine_name experiment_name wave_type side1 central side2",
     names="blocks",
     selection="uw_files",
-    optional_text="mechanical_file",
-    path="base_directory uw_directory mechanical_directory blocks_metadata",
+    optional_text="mechanical_file tx_sensor rx_sensor",
+    path="base_directory uw_directory mechanical_directory blocks_metadata blocks_file",
 )
 _SOURCE_RECEIVER = _fields(
     integer=(
@@ -296,3 +296,90 @@ RECORD_SELECTION = {
     },
     "adaptive_runner": SECTIONS["local_inversion"]["adaptive_inversion"],
 }
+
+
+def control_schema(document):
+    """Select the versioned control layout before parsing paths."""
+    schema = {
+        **SECTIONS,
+        "experiment": EXPERIMENT,
+        "format_version": "integer",
+        "profiles": {name: PROFILE for name in ("common", "_s", "_p")},
+        "mechanical_selection": MECHANICAL,
+    }
+    if isinstance(document, dict) and "format_version" in document:
+        version = document["format_version"]
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError("Unsupported control format_version (1 or 2)")
+    else:
+        version = 1
+    if version == 2:
+        schema.pop("mechanical_selection")
+        schema["record_selection"] = RECORD_SELECTION
+        schema["local_inversion"] = {
+            key: kind
+            for key, kind in SECTIONS["local_inversion"].items()
+            if key != "adaptive_inversion"
+        }
+        schema["diagnostics"] = {
+            key: kind
+            for key, kind in SECTIONS["diagnostics"].items()
+            if key
+            not in {
+                "mechanical_selection_inspection",
+                "adaptive_noise_preselection",
+                "wave_difference_diagnostic",
+            }
+        }
+    return schema, version
+
+
+REQUIRED_RUNTIME = (
+    "embedding_mode",
+    "absorbing",
+    "boundary_condition",
+    "source_injection",
+    "receiver_quantity",
+    "points_per_wavelength",
+    "source_receiver_config",
+    "normalize_waveform",
+    "num_waveform2process",
+    "minimum_SNR",
+    "direct_window_padding_us",
+    "local_spectral_gamma",
+    "local_objective_taper_fraction",
+    "run_local_inversion",
+    "n_iterations",
+    "local_optimizer",
+    "adaptive_inversion",
+    "diagnostic_plot_only",
+    "local_retain_wavefield",
+    "local_spectral_diagnostics_enabled",
+    "plot_save_interval",
+    "movie_save_interval",
+    "l2norm_plot",
+    "local_anchor_stride",
+    "local_records_per_worker",
+)
+
+
+def block_selection(experiment, paths):
+    if "blocks" in experiment:
+        if len(experiment["blocks"]) != 3 or any(
+            key in experiment for key in ("side1", "central", "side2", "blocks_file")
+        ):
+            raise ValueError("Expected three unambiguous block identifiers")
+        left, right, central = experiment["blocks"]
+        return dict(
+            side1=left,
+            side2=right,
+            central=central,
+            blocks_file=experiment.get("blocks_metadata")
+            or paths.base_dir / "metadata/blocks_metadata.json",
+        )
+    keys = ("side1", "central", "side2", "blocks_file")
+    if not all(experiment.get(k) for k in keys):
+        raise ValueError("Missing block identifiers or blocks_file")
+    if "blocks_metadata" in experiment:
+        raise ValueError("Ambiguous block catalog")
+    return {key: experiment[key] for key in keys}

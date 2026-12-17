@@ -8,12 +8,12 @@
     "uw_directory": "../../lab_uw/examples/dds_s/waves",
     "mechanical_directory": "../../lab_uw/examples/dds_s/mechanical",
     "mechanical_file": "window.tsv",
-    "blocks_metadata": "../../lab_uw/examples/dds_s/blocks.json",
-    "blocks": [
-      "guglielmi_side1",
-      "guglielmi_side2",
-      "central_block_titanium"
-    ]
+    "blocks_file": "../modeling/blocks.json",
+    "side1": "MDS_side1",
+    "central": "central_block_titanium",
+    "side2": "MDS_side2",
+    "tx_sensor": null,
+    "rx_sensor": null
   },
   // I valori predefiniti generano le diagnostiche e salvano la preselezione.
   "record_selection": {

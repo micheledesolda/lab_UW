@@ -1,8 +1,11 @@
 """Contracts of ordinary DDS resume before any output or model reconstruction."""
 
+import csv
+import json
 import pickle
 from copy import deepcopy
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
@@ -14,6 +17,11 @@ import local_optimization_FWI_velocity_1D as driver
 from lab_uw.configuration import experiment
 from lab_uw.data_io.adaptive_results import is_global_result_row, load_pickle_stream
 from lab_uw.execution import selection
+from lab_uw.modeling.geometry import (
+    compute_dds_travel_time,
+    physical_dds,
+    with_dds_gouge_thicknesses,
+)
 from lab_uw.workflows import dds, ordinary_resume
 
 
@@ -226,3 +234,80 @@ def test_complete_stream_without_unused_runtime(
     assert not (tmp_path / "cli-images").exists()
     assert path.read_bytes() == original
     assert source.read_bytes() == source_bytes
+
+
+def test_explicit_stack_requires_the_selected_sensor_constants():
+    config = experiment.load_experiment()
+    config["params"]["embedding_mode"] = "legacy_stack"
+    with pytest.raises(ValueError, match="PZT"):
+        dds.prepare_dds_assembly(config)
+    config["wave_type"] = "_p"
+    assembly = dds.prepare_dds_assembly(config)
+    assert assembly["side1_params"]["pzt_velocity_p"] == 0.425
+    assert assembly["mounted_sensors"]["rx"]["identifier"] == "MDS_side2_P"
+    config["tx_sensor"] = "MDS_side1_S"
+    with pytest.raises(ValueError, match="sensor"):
+        dds.prepare_dds_assembly(config)
+
+
+def test_record_10938_mechanical_columns_and_restart():
+    config = experiment.load_experiment()
+    assembly = dds.prepare_dds_assembly(config)
+    with (config["mechanical_directory"] / config["mechanical_file"]).open() as stream:
+        rows = csv.DictReader(stream, delimiter="\t")
+        next(rows)
+        row = next(row for row in rows if int(float(row["records_na"])) == 10938)
+    assert float(row["rgt_lt_mm"]) == pytest.approx(0.790646702)
+    assert float(row["lt_ec_mm"]) == pytest.approx(0.840428942)
+    assert compute_dds_travel_time(assembly) == pytest.approx(19.227504071661237)
+    record = SimpleNamespace(uw_idx=0, **{k: float(v) for k, v in row.items()})
+    selection.update_assembly_dict_with_mech_data(assembly, record)
+    medium = physical_dds(json.loads(json.dumps(assembly)))
+    assert assembly["thickness_column"] == "rgt_lt_mm"
+    assert assembly["measured_thickness_cm"] == record.rgt_lt_mm / 10
+    assert medium.length_cm == pytest.approx(6.388129340376302)
+    assert (
+        medium.gouge1.thickness_cm
+        == medium.gouge2.thickness_cm
+        == record.rgt_lt_mm / 10
+    )
+    trial = with_dds_gouge_thicknesses(assembly, 0.06, 0.09)
+    assert physical_dds(trial).total_gouge_thickness_cm == pytest.approx(0.15)
+    assert assembly["sample_dimensions"] == list(medium.layer_thicknesses_cm)
+    del record.rgt_lt_mm
+    selection.update_assembly_dict_with_mech_data(assembly, record)
+    assert assembly["thickness_column"] == "lt_ec_mm"
+    assert physical_dds(assembly).length_cm == pytest.approx(6.39808578846)
+    assert assembly["ec_disp_mm"] == record.ec_disp_mm
+
+
+def test_profile_transport_requires_a_physical_decision():
+    assembly = dds.prepare_dds_assembly(experiment.load_experiment())
+    assembly.update(gouge_thickness_1=0.1, gouge_thickness_2=0.1)
+    medium = physical_dds(assembly)
+    layer = medium.gouge1.with_properties(c_p=[0.3, 0.32], normalized_position=[0, 1])
+    trial = medium.with_gouges(layer, medium.gouge2)
+    with pytest.raises(ValueError, match="transport"):
+        trial.with_gouge_thicknesses(0.09, 0.09)
+
+
+@pytest.mark.parametrize("missing_digest", [False, True])
+def test_preselection_requires_known_and_unchanged_mounts(tmp_path, missing_digest):
+    config = experiment.load_experiment()
+    saved = dds.prepare_dds_assembly(config)
+    if missing_digest:
+        del saved["catalog_sha256"]
+    doc = json.loads(config["blocks_file"].read_text())
+    tx = doc["blocks"][config["side1"]]["transducers"]["MDS_side1_S"]
+    tx["bonding"]["mounting_id"] = "replacement"
+    path = tmp_path / "blocks.json"
+    path.write_text(json.dumps(doc))
+    config["blocks_file"] = path
+    params = config["params"]
+    params["adaptive_noise_preselection"]["input_npz"] = "saved.npz"
+    with patch(
+        "lab_uw.workflows.adaptive_preselection.load_preselection",
+        return_value={"assembly": saved},
+    ):
+        with pytest.raises(ValueError, match="mounting"):
+            dds.load_dds_preselection(params, None, config)

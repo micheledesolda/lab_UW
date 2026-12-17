@@ -1,12 +1,13 @@
 """Numerical DDS entry points and their process boundary."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+from test_effective_surface_modeler import _STF, _assembly
 
 from lab_uw.modeling.geometry import (
     extended_dds_velocity_limits,
@@ -15,29 +16,31 @@ from lab_uw.modeling.geometry import (
 )
 from lab_uw.workflows.dds import run_dds_forward
 
-from test_effective_surface_modeler import _assembly, _STF
-
 
 @pytest.mark.parametrize("fallback", [None, False, 0])
 def test_velocity_policies_resolve_each_limit(fallback):
-    assembly = _assembly(.3)
+    assembly = _assembly(0.3)
     assembly["embedding_mode"] = "legacy_stack"
-    assembly["side1_params"].update(pzt_velocity_p=.6, pla_velocity_p=.2)
+    assembly["side1_params"].update(pzt_velocity_p=0.6)
 
-    assert extended_dds_velocity_limits({}, assembly) == (.2, .6)
+    assert extended_dds_velocity_limits({}, assembly) == (0.3, 0.6)
     assert extended_dds_velocity_limits(
-        {"min_velocity2simulate": fallback, "max_velocity2simulate": .7},
+        {"min_velocity2simulate": fallback, "max_velocity2simulate": 0.7},
         assembly,
-    ) == (.2, .7)
-    assert legacy_dds_velocity_limits(assembly, .4, fallback) == (.4, .6)
-    assert legacy_dds_velocity_limits(assembly, fallback, .5) == (.2, .5)
-    assert legacy_dds_velocity_limits({}, ".4", ".5") == (.4, .5)
+    ) == (0.3, 0.7)
+    assert legacy_dds_velocity_limits(assembly, 0.4, fallback) == (0.4, 0.6)
+    assert legacy_dds_velocity_limits(assembly, fallback, 0.5) == (0.3, 0.5)
+    assert legacy_dds_velocity_limits({}, ".4", ".5") == (0.4, 0.5)
     assert legacy_dds_velocity_limits(
-        {}, ".4", ".5", cast_configured=False,
+        {},
+        ".4",
+        ".5",
+        cast_configured=False,
     ) == (".4", ".5")
     assert extended_dds_velocity_limits(
-        {"min_velocity2simulate": .4, "max_velocity2simulate": .5}, assembly,
-    ) == (.2, .6)
+        {"min_velocity2simulate": 0.4, "max_velocity2simulate": 0.5},
+        assembly,
+    ) == (0.3, 0.6)
 
 
 @pytest.mark.parametrize("wave_type", ["_p", "_s"])

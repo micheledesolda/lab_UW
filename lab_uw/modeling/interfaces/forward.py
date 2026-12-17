@@ -107,9 +107,6 @@ def temporal_trace(
 
 
 def forward_with_bank(model, args):
-    from ..geometry import VelocityModel1D_DDS
-    from ..grid import Grid1D
-    from ..operators import Source1D, Receiver1D
     from ...inversion.objective import fit_trace_scale, relative_waveform_objective
 
     args = dict(args)
@@ -133,28 +130,7 @@ def forward_with_bank(model, args):
     assembly = candidate_assembly(args["assembly_dict"], row, mode, options)
     lengths = mechanical_geometry(assembly)
     total = float(np.sum(assembly["sample_dimensions"]))
-    validate_operators(args.get("source_receiver_config"), total)
-    if (
-        args["geometry_type"].lower() != "dds"
-        or args["embedding_mode"] != "effective_surface"
-        or args["absorbing"]
-        or args["store_wavefield"]
-        or args["make_movie"]
-    ):
-        raise ValueError(
-            "Bank forward requires DDS effective_surface, receiver-only mode, no absorbing boundary or movie"
-        )
-    for k, expected in [
-        ("boundary_condition", "free"),
-        ("source_injection", "body_force"),
-        ("receiver_quantity", "velocity"),
-    ]:
-        if args.get(k) not in (None, expected):
-            raise ValueError(f"Bank forward requires {k}={expected}")
-    if args.get("montecarlo"):
-        raise ValueError(
-            "Monte Carlo source/receiver changes are not supported by this bank operator"
-        )
+    _validate_bank_domain(args, total)
     options["frequency_cutoff_mhz"] = args["frequency_cutoff"]
     stf = args["stf_handler"]
     t = np.asarray(args["observed_time"], float)
@@ -187,6 +163,70 @@ def forward_with_bank(model, args):
         taper_fraction=args["objective_taper_fraction"],
         eps=1e-12,
     )
+    vm, timing, grid, sh, rh = _bank_partition(
+        args, row, mode, total, assembly, stf, source, tt
+    )
+    _publish_bank_geometry(model, args, assembly, vm, timing, grid, sh, rh)
+    model.synthetic_waveform = predicted
+    model.raw_synthetic_waveform = raw
+    model.trace_scale = float(scale)
+    model.reference_trace_scale = float(scale)
+    model.objective_components = objective
+    model.misfit = float(objective["total"])
+    model.wavefield_forward = None
+    model.teeth_bank_options = {k: v for k, v in options.items() if k != "_bank"}
+    model.teeth_bank_metadata = dict(
+        meta, trace_scale=float(scale), material=row, diagnostic_profile_only=True
+    )
+    if args["enable_plotting"]:
+        _plot_bank_trace(model, args, t, predicted, index)
+    return predicted, None, vm, timing, grid, sh, rh
+
+
+def _plot_bank_trace(model, args, t, predicted, index):
+    path = Path(args["plot_output_path"])
+    path.mkdir(parents=True, exist_ok=True)
+    model.plotter.plot_simulation_waveform(
+        t=t,
+        sp_simulated=predicted,
+        sp_recorded=args["observed_waveform"],
+        misfit_interval=args["misfit_interval"],
+        outfile_path=path / f"bank_{index:03d}",
+    )
+
+
+def _validate_bank_domain(args, total):
+    validate_operators(args.get("source_receiver_config"), total)
+    if (
+        args["geometry_type"].lower() != "dds"
+        or args["embedding_mode"] != "effective_surface"
+        or args["absorbing"]
+        or args["store_wavefield"]
+        or args["make_movie"]
+    ):
+        raise ValueError(
+            "Bank forward requires DDS effective_surface, receiver-only mode, "
+            "no absorbing boundary or movie"
+        )
+    for k, expected in [
+        ("boundary_condition", "free"),
+        ("source_injection", "body_force"),
+        ("receiver_quantity", "velocity"),
+    ]:
+        if args.get(k) not in (None, expected):
+            raise ValueError(f"Bank forward requires {k}={expected}")
+    if args.get("montecarlo"):
+        raise ValueError(
+            "Monte Carlo source/receiver changes are not supported "
+            "by this bank operator"
+        )
+
+
+def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
+    from ..geometry import VelocityModel1D_DDS
+    from ..grid import Grid1D
+    from ..operators import Receiver1D, Source1D
+
     # Compatibility objects describe the nominal z partition only. Their ramp
     # arrays are NOT the operator used to produce the multimodal bank trace.
     velocity = row["cp" if mode == 0 else "cs"] / 10
@@ -205,12 +245,10 @@ def forward_with_bank(model, args):
         h_groove_side=0.05,
         h_groove_central=0.05,
         pzt_layer_width=0.0,
-        pla_layer_width=0.0,
         block_velocity=vblocks,
         gouge_velocity=(velocity, velocity),
         gouge_damping=(float(row.get("damping_cm2_us", 0.0)),) * 2,
         pzt_velocity=vblocks["side1"],
-        pla_velocity=vblocks["side1"],
         block_density={
             region: assembly[f"{region}_params"]["density_g_cm3"]
             for region in ("side1", "central", "side2")
@@ -241,6 +279,10 @@ def forward_with_bank(model, args):
     )
     rh.create_spatial_function(grid.spatial_axis, grid.dx)
     timing = SimpleNamespace(simulation_time=tt, dt=tt[1] - tt[0], num_t=len(tt))
+    return vm, timing, grid, sh, rh
+
+
+def _publish_bank_geometry(model, args, assembly, vm, timing, grid, sh, rh):
     for k in (
         "geometry_type",
         "observed_time",
@@ -274,33 +316,11 @@ def forward_with_bank(model, args):
     model.boundary_impedance = None
     model.store_wavefield = False
     model.points_per_wavelength = grid.ppt
-    model.synthetic_waveform = predicted
-    model.raw_synthetic_waveform = raw
-    model.trace_scale = float(scale)
-    model.reference_trace_scale = float(scale)
-    model.objective_components = objective
-    model.misfit = float(objective["total"])
-    model.wavefield_forward = None
     model.velocity_model_handler = vm
     model.grid_handler = grid
     model.sim_time_handler = timing
     model.source_handler = sh
     model.receiver_handler = rh
-    model.teeth_bank_options = {k: v for k, v in options.items() if k != "_bank"}
-    model.teeth_bank_metadata = dict(
-        meta, trace_scale=float(scale), material=row, diagnostic_profile_only=True
-    )
-    if args["enable_plotting"]:
-        path = Path(args["plot_output_path"])
-        path.mkdir(parents=True, exist_ok=True)
-        model.plotter.plot_simulation_waveform(
-            t=t,
-            sp_simulated=predicted,
-            sp_recorded=args["observed_waveform"],
-            misfit_interval=args["misfit_interval"],
-            outfile_path=path / f"bank_{index:03d}",
-        )
-    return predicted, None, vm, timing, grid, sh, rh
 
 
 def forward_with_continuous(model, args):

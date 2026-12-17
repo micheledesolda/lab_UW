@@ -38,7 +38,6 @@ from lab_uw.validation.reference.objective import (
 GEOMETRY_GRID_FIELDS = {
     "steel_velocity_cm_per_us",
     "pzt_velocity_cm_per_us",
-    "pla_velocity_cm_per_us",
 }
 CONFIG_FIELDS = {field.name for field in fields(ReferenceForwardConfig)}
 GRID_ALIASES = {

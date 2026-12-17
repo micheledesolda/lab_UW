@@ -3,11 +3,11 @@
 import numpy as np
 
 
-def model_grid_length(sample_dimensions, embedding_mode, pla_width, pzt_width) -> float:
+def model_grid_length(sample_dimensions, embedding_mode, pzt_width) -> float:
     """Return the physical span in cm of the FD grid."""
     total_length = float(np.sum(sample_dimensions))
     if embedding_mode == "legacy_stack":
-        total_length += 2 * pla_width + 2 * pzt_width
+        total_length += 2 * pzt_width
     return total_length
 
 

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -29,7 +30,7 @@ class ModelPlottingTests(unittest.TestCase):
             key: np.arange(boundaries[i], boundaries[i + 1], dtype=int)
             for i, key in enumerate(keys)
         }
-        for key in ("pla_1", "pzt_1", "pzt_2", "pla_2"):
+        for key in ("pzt_1", "pzt_2"):
             idx_dict[key] = np.array([], dtype=int)
         return x, dx, idx_dict
 
@@ -39,24 +40,18 @@ class ModelPlottingTests(unittest.TestCase):
         damping[idx_dict["gouge_1"]] = 0.0010
         damping[idx_dict["gouge_2"]] = 0.0015
 
-        captured = {}
         plotter = ModelPlotter(settings={"fontsize_ticks": 8})
-
-        def capture(*, fig, outfile_path=None, format=None):
-            captured["figure"] = fig
-
-        plotter.output_path_choice = capture
+        plotter.output_path_choice = Mock()
         plotter.plot_velocity_model(
             x=x,
             c=damping,
             idx_dict=idx_dict,
             dx=dx,
             pzt_layer_width=0.0,
-            pla_layer_width=0.0,
             quantity="damping",
         )
 
-        figure = captured["figure"]
+        figure = plotter.output_path_choice.call_args.kwargs["fig"]
         axis = figure.axes[0]
         self.assertEqual(axis.get_title(), "Kelvin–Voigt damping model")
         self.assertIn(r"\nu(x)", axis.get_ylabel())
@@ -74,10 +69,12 @@ class ModelPlottingTests(unittest.TestCase):
             for text in axis.texts
             if text.get_text() == "Grooves"
         ]
-        self.assertTrue(all(
-            central_start < position < central_end
-            for position in groove_label_positions
-        ))
+        self.assertTrue(
+            all(
+                central_start < position < central_end
+                for position in groove_label_positions
+            )
+        )
         self.assertIn("Source", text_labels)
         self.assertIn("Receiver", text_labels)
         self.assertGreaterEqual(
@@ -91,22 +88,17 @@ class ModelPlottingTests(unittest.TestCase):
     def test_velocity_plot_retains_velocity_units(self):
         x, dx, idx_dict = self._geometry()
         velocity = np.full_like(x, 0.57)
-        captured = {}
         plotter = ModelPlotter(settings={"fontsize_ticks": 8})
-        plotter.output_path_choice = (
-            lambda *, fig, outfile_path=None, format=None:
-            captured.setdefault("figure", fig)
-        )
+        plotter.output_path_choice = Mock()
         plotter.plot_velocity_model(
             x=x,
             c=velocity,
             idx_dict=idx_dict,
             dx=dx,
             pzt_layer_width=0.0,
-            pla_layer_width=0.0,
             quantity="velocity",
         )
-        figure = captured["figure"]
+        figure = plotter.output_path_choice.call_args.kwargs["fig"]
         axis = figure.axes[0]
         self.assertEqual(axis.get_title(), "Velocity model")
         self.assertIn(r"c(x)", axis.get_ylabel())

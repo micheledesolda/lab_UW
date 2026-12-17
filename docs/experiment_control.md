@@ -70,8 +70,8 @@ the interval during execution.
 
 ### Shared rules
 
-- For active density, every block in `experiment.blocks_metadata` needs
-  `density_g_cm3`. The forward model uses these densities for the blocks
+- For active density, every selected block in `experiment.blocks_file` needs
+  `material.rho` (g/cm³). The forward model uses these densities for the blocks
   and the candidate density for the gouge. For a P2 bank, the declared
   densities must match the matrices. `use_bank_metal_properties` applies
   to velocity only.
@@ -115,7 +115,8 @@ the interval during execution.
 Defaults are rooted at `experiments_<machine_name>/<experiment_name>`:
 `uw_data/data_tsv_files_p` or `_s`, `mechanical_data` with basename
 `<experiment_name>_data_rp`, and `data_analysis/inversion_mechanical_interval.json`.
-Block metadata live under `<base>/metadata/blocks_metadata.json`.
+The shipped controls resolve `experiment.blocks_file` relative to the control
+file, at `../modeling/blocks.json`.
 Output goes to `data_analysis/<outfolder_name>` and the corresponding
 `<outfolder_name>_images_and_movie` directory. When `stf_h5_path` is null,
 the ordinary STF comes from `source_time_functions_p/stf.h5` or
@@ -568,3 +569,79 @@ files. The waveform axis is in µs and the magnitudes are unnormalized.
 `bandpass` replaces samples on its receiver and returns that handler.
 Here only the copied trace is filtered. The original acquisition and
 its trace remain available.
+
+## Inspecting a physical specimen and DDS before discretization
+
+Run from the repository root with the default DDS control. The example uses
+the historical mechanical input for record 10938. No waveform or grid is needed.
+
+```python
+from lab_uw.configuration.experiment import load_experiment
+from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.modeling.medium import HomogeneousMedium, GougeLayer
+from lab_uw.modeling.dds import DDS
+
+config = load_experiment()
+blocks = BlockMetadataHandler.open(config["blocks_file"])
+steel = HomogeneousMedium.from_metadata(blocks["steel_reference_Q80"])
+side1, central, side2 = (
+    HomogeneousMedium.from_metadata(blocks[config[key]])
+    for key in ("side1", "central", "side2")
+)
+h = 0.7906467018815103 / 10  # rgt_lt_mm per layer, converted to cm
+medium = DDS(side1, GougeLayer(h), central, GougeLayer(h), side2)
+print(steel.length_cm, medium.regions_cm, medium.core_travel_time_us("S"))
+```
+
+The example gives a 5 cm reference, nine ordered DDS intervals and
+19.227504 µs through the three solid cores. Local lateral +z runs from
+bond to tooth tips. DDS reverses side2 and puts the origin at the Tx bond.
+The external envelope includes cavities outside the rectangular acoustic
+volume. Use the central tip planes and the mean gap between opposing tips.
+Each layer receives the measured thickness. The alternate input
+`lt_ec_mm` gives 0.840429 mm per layer. Numerical snapping is separate.
+
+The lateral blocks are `MDS_side1` and `MDS_side2`. Their sensor and mounting
+IDs use the same prefixes. Only `provenance.entry` refers to the original
+archive keys. Regenerate products bound to the previous catalog digest.
+
+Catalog version 1 groups geometry, material, permanently mounted transducers
+and provenance. Map old x/y/z to x_cm/y_cm/z_cm, z_pzt2grove to
+bonding_to_tips_cm, h_grooves to tooth_height_cm, density_g_cm3 to rho
+and velocity_s/p to c_s/p. Explicitly supply side1, central and side2
+IDs. Choose tx_sensor and rx_sensor by ID or leave null for a unique
+matching wave type on each side. The two PZT speeds in the historical
+lateral records describe the P sensor alone. The S sensor supports
+effective_surface. An explicit stack requires known compatible thicknesses
+and wave speeds on both mounts. For variable-density DDS propagation
+with explicit layers, supply matching `physical_constants.rho` in g/cm³.
+The density-normalized operator uses unity throughout. The separate
+reference waveform solver uses speeds only. Solid `nu: null` means
+unknown and `nu: 0` means explicitly elastic. Both use the elastic
+approximation. Nonzero solid viscosity is unsupported.
+
+The P sensor measures 5 × 7 × 0.5 mm and the PIC255 S sensor measures
+5 × 5 × 0.25 mm. Only thickness sets the axial layer width. The scalar
+1D stack selects the speed for the requested wave type. Sensor orientation,
+polarization, local position, transverse size and bond data are retained
+as metadata. They do not set a directional response, aperture, operator
+offset or adhesive layer. The effective surface has no PZT grid nodes.
+Unknown values stay null. Preserve
+measured bonding data per sensor and change mounting_id after rebonding.
+
+Use cm, µs and g. Convert rho, speed and kinematic viscosity to SI by
+multiplying by 1000, 10000 and 100 respectively. Convert the native
+modulus, impedance and dynamic viscosity by 1e11, 1e7 and 1e5 respectively.
+Access missing properties only after identification. Use
+`layer.with_properties(normalized_position=[0, 1], c_s=[0.12, 0.15])`
+for a two-point profile. Use `medium.with_gouges(layer1, layer2)` at
+fixed thickness or `medium.with_gouge_thicknesses(h1, h2)` for scalar
+models. These return new objects. Profile resizing requires explicit transport.
+
+For active DDS runs, migrate external flat records to the versioned catalog.
+Keep the original S10938 evidence untouched. Regenerate preselections
+and restart products if catalog bytes, block placement or mounting identity
+change or cannot be verified. Archive the exact catalog alongside controls.
+The explicit PZT domain now terminates in receiver PZT. Even a formerly
+zero-width backing could affect an inclusive endpoint and velocity limits.
+Recompute such references before comparing predictions.

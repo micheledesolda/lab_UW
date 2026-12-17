@@ -84,7 +84,7 @@ def _resolve_record(control, record):
                 Path(configuration["mechanical_directory"])
                 / configuration["mechanical_file"]
             ),
-            "block_metadata": _fingerprint(configuration["blocks_metadata"]),
+            "block_metadata": _fingerprint(configuration["blocks_file"]),
             "source": _fingerprint(source_file),
             "source_selection": {
                 key: configuration["polarization"].get(key)

@@ -145,7 +145,6 @@ def build_dds_assembly(
         velocity_key: float(velocities["side1"]),
         "density_g_cm3": float(densities["side1"]),
         "pzt_layer_width": 0.0,
-        "pla_layer_width": 0.0,
     }
     central = {
         "h_grooves": central_groove,
@@ -157,7 +156,6 @@ def build_dds_assembly(
         velocity_key: float(velocities["side2"]),
         "density_g_cm3": float(densities["side2"]),
         "pzt_layer_width": 0.0,
-        "pla_layer_width": 0.0,
     }
     assembly = {
         "side1_params": side1,

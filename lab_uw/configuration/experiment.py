@@ -1,10 +1,10 @@
 """Versioned input for the DDS experiment script and map exporter."""
 
-from copy import deepcopy
 import hashlib
 import json
 import math
 import os
+from copy import deepcopy
 from pathlib import Path
 from typing import get_args
 from uuid import uuid4
@@ -14,8 +14,13 @@ import numpy as np
 from lab_uw.data_io.paths import ProjectPaths
 
 from ._schema import (
-    EXPERIMENT, MECHANICAL, PROFILE, PROFILE_PARAMS, RECORD_SELECTION,
-    SECTIONS, _fields,
+    PROFILE_PARAMS,
+    RECORD_SELECTION,
+    REQUIRED_RUNTIME,
+    SECTIONS,
+    _fields,
+    block_selection,
+    control_schema,
 )
 
 DEFAULT_CONTROL_RELATIVE_PATH = Path("configs/experiments/dds.json")
@@ -445,57 +450,16 @@ def _unpack_record_selection(document):
     ]
 
 
-def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
-    """Resolve and validate a document without experimental I/O.
-
-    Overlay profile fields onto common values. Resolve paths relative
-    to the control file and return independent runtime values. The
-    input document is left intact.
-    """
-    control_path = Path(control_path).expanduser().resolve()
-    directory = control_path.parent
-    schema = {
-        **SECTIONS, "experiment": EXPERIMENT, "format_version": "integer",
-        "profiles": {name: PROFILE for name in ("common", "_s", "_p")},
-        "mechanical_selection": MECHANICAL,
-    }
-    if isinstance(document, dict) and "format_version" in document:
-        version = document["format_version"]
-        if type(version) is not int or version not in (1, 2):
-            raise ValueError("Unsupported control format_version (1 or 2)")
-    else:
-        version = 1
-    if version == 2:
-        schema.pop("mechanical_selection")
-        schema["record_selection"] = RECORD_SELECTION
-        schema["local_inversion"] = {
-            key: kind for key, kind in SECTIONS["local_inversion"].items()
-            if key != "adaptive_inversion"
-        }
-        schema["diagnostics"] = {
-            key: kind for key, kind in SECTIONS["diagnostics"].items()
-            if key not in {
-                "mechanical_selection_inspection",
-                "adaptive_noise_preselection", "wave_difference_diagnostic",
-            }
-        }
+def _resolve_sections(document, directory):
+    schema, version = control_schema(document)
     resolved = _read_section(document, schema, directory, "control")
     _require(resolved, schema, "control")
     if version == 2:
         _unpack_record_selection(resolved)
-    experiment = resolved["experiment"]
-    _require(
-        experiment, ("machine_name", "experiment_name", "wave_type", "blocks"),
-        "experiment",
-    )
-    machine = experiment["machine_name"]
-    name = experiment["experiment_name"]
-    wave_type = experiment["wave_type"]
-    if wave_type not in ("_p", "_s"):
-        raise ValueError("experiment.wave_type must be '_p' or '_s'")
-    if len(experiment["blocks"]) != 3:
-        raise ValueError(
-            "experiment.blocks must name side1, side2 and central")
+    return resolved, version
+
+
+def _polarization_settings(resolved, wave_type):
     profiles = resolved["profiles"]
     _require(profiles, ("_s", "_p"), "profiles")
     settings = {}
@@ -503,69 +467,49 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
     for key in ("_s", "_p"):
         specific = profiles[key]
         profile = {
-            **deepcopy(common), **specific,
-            **common.get("source", {}), **specific.get("source", {}),
+            **deepcopy(common),
+            **specific,
+            **common.get("source", {}),
+            **specific.get("source", {}),
         }
         profile.pop("source", None)
-        _require(profile, (*PROFILE_PARAMS, "source_amplitude"),
-                 f"profiles.{key}")
+        _require(profile, (*PROFILE_PARAMS, "source_amplitude"), f"profiles.{key}")
         if profile["source_amplitude"] <= 0:
-            raise ValueError(
-                f"profiles.{key}.source_amplitude must be positive")
+            raise ValueError(f"profiles.{key}.source_amplitude must be positive")
         if not profile.get("calibrated_source_path"):
             _require(
-                profile, ("stf_name", "stf_cycle_index", "stf_truncate_us"),
+                profile,
+                ("stf_name", "stf_cycle_index", "stf_truncate_us"),
                 f"profiles.{key}",
             )
             if not profile.get("stf_h5_path"):
-                _require(profile, ("stf_machine", "stf_experiment"),
-                         f"profiles.{key}")
+                _require(profile, ("stf_machine", "stf_experiment"), f"profiles.{key}")
         if (
             profile["waveform_duration_us"] <= 0
             or profile["misfit_duration_us"] <= 0
             or profile.get("stf_truncate_us", 1) <= 0
         ):
-            raise ValueError(
-                f"profiles.{key}: time durations must be positive")
+            raise ValueError(f"profiles.{key}: time durations must be positive")
         for bound in ("minimum_velocity_cm_us", "maximum_velocity_cm_us"):
             if profile[bound] is not None and profile[bound] <= 0:
                 raise ValueError(f"profiles.{key}.{bound} must be positive")
         settings[key] = _validate_profile_grids(key, profile)
-    polarization = settings[wave_type]
+    return settings[wave_type]
 
-    paths = ProjectPaths.from_base(experiment.get("base_directory"))
-    analysis = paths.analysis_root(machine, name)
-    output = resolved["output"]
-    _require(output, ("outfolder_name",), "output")
-    outfolder = output.pop("outfolder_name")
-    results = output.pop("results_directory", None) or analysis / outfolder
-    images = output.pop("images_directory", None) or analysis / (
-        outfolder + "_images_and_movie"
-    )
-    params = {key: value for group in SECTIONS
-              for key, value in resolved[group].items()}
-    params.update({key: polarization[source]
-                   for source, key in PROFILE_PARAMS.items()})
+
+def _runtime_parameters(resolved, polarization, analysis, machine, name):
+    params = {
+        key: value for group in SECTIONS for key, value in resolved[group].items()
+    }
+    params.update({key: polarization[source] for source, key in PROFILE_PARAMS.items()})
     for key in ("teeth_bank", "teeth_continuous"):
         options = params.get(key)
         if options is not None and options.get("misfit_interval_us") is None:
             options.pop("misfit_interval_us", None)
-    _require(params, (
-        "embedding_mode", "absorbing", "boundary_condition",
-        "source_injection",
-        "receiver_quantity", "points_per_wavelength", "source_receiver_config",
-        "normalize_waveform", "num_waveform2process", "minimum_SNR",
-        "direct_window_padding_us", "local_spectral_gamma",
-        "local_objective_taper_fraction", "run_local_inversion",
-        "n_iterations",
-        "local_optimizer", "adaptive_inversion", "diagnostic_plot_only",
-        "local_retain_wavefield", "local_spectral_diagnostics_enabled",
-        "plot_save_interval", "movie_save_interval", "l2norm_plot",
-        "local_anchor_stride", "local_records_per_worker",
-    ), "runtime parameters")
-    params["source_receiver_config"]["source_amplitude"] = (
-        polarization["source_amplitude"]
-    )
+    _require(params, REQUIRED_RUNTIME, "runtime parameters")
+    params["source_receiver_config"]["source_amplitude"] = polarization[
+        "source_amplitude"
+    ]
     mechanical = resolved["mechanical_selection"]
     _require(mechanical, ("enabled", "reselect"), "mechanical_selection")
     mechanical.setdefault("time_interval_s", None)
@@ -577,34 +521,72 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
     if params.get("teeth_bank_enabled"):
         bank = params.setdefault("teeth_bank", {})
         if bank.get("directory") is None:
-            bank["directory"] = Path(
-                os.getenv("LAB_UW_TEETH_BANK")
-                or DEFAULT_CONTROL_FILE.parents[3]
-                / "teeth_parameter_sweep/matrices"
-            ).expanduser().resolve()
+            bank["directory"] = (
+                Path(
+                    os.getenv("LAB_UW_TEETH_BANK")
+                    or DEFAULT_CONTROL_FILE.parents[3]
+                    / "teeth_parameter_sweep/matrices"
+                )
+                .expanduser()
+                .resolve()
+            )
     if params.get("teeth_continuous_enabled"):
         options = params.setdefault("teeth_continuous", {})
         model_directory = os.getenv("LAB_UW_TEETH_CONTINUOUS")
         if options.get("model_directory") is None and model_directory:
-            options["model_directory"] = Path(
-                model_directory).expanduser().resolve()
+            options["model_directory"] = Path(model_directory).expanduser().resolve()
+    return params
+
+
+def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
+    """Resolve and validate a document without experimental I/O.
+
+    Overlay profile fields onto common values. Resolve paths relative
+    to the control file and return independent runtime values. The
+    input document is left intact.
+    """
+    control_path = Path(control_path).expanduser().resolve()
+    directory = control_path.parent
+    resolved, version = _resolve_sections(document, directory)
+    experiment = resolved["experiment"]
+    _require(
+        experiment,
+        ("machine_name", "experiment_name", "wave_type"),
+        "experiment",
+    )
+    machine = experiment["machine_name"]
+    name = experiment["experiment_name"]
+    wave_type = experiment["wave_type"]
+    if wave_type not in ("_p", "_s"):
+        raise ValueError("experiment.wave_type must be '_p' or '_s'")
+    polarization = _polarization_settings(resolved, wave_type)
+    paths = ProjectPaths.from_base(experiment.get("base_directory"))
+    analysis = paths.analysis_root(machine, name)
+    output = resolved["output"]
+    _require(output, ("outfolder_name",), "output")
+    outfolder = output.pop("outfolder_name")
+    results = output.pop("results_directory", None) or analysis / outfolder
+    images = output.pop("images_directory", None) or analysis / (
+        outfolder + "_images_and_movie"
+    )
+    params = _runtime_parameters(resolved, polarization, analysis, machine, name)
     calibrated = polarization.get("calibrated_source_path") is not None
     if calibrated and (
         polarization["source_amplitude"] != 1
         or params["embedding_mode"] != "effective_surface"
         or params["absorbing"]
     ):
-        raise ValueError(
-            "Calibrated source requires unit gain and effective surface")
+        raise ValueError("Calibrated source requires unit gain and effective surface")
     _validate_runtime(params, wave_type)
     stf = polarization.get("stf_h5_path")
-    if (
-        stf is None
-        and {"stf_machine", "stf_experiment"} <= polarization.keys()
-    ):
-        stf = paths.analysis_root(
-            polarization["stf_machine"], polarization["stf_experiment"]
-        ) / f"source_time_functions{wave_type}" / "stf.h5"
+    if stf is None and {"stf_machine", "stf_experiment"} <= polarization.keys():
+        stf = (
+            paths.analysis_root(
+                polarization["stf_machine"], polarization["stf_experiment"]
+            )
+            / f"source_time_functions{wave_type}"
+            / "stf.h5"
+        )
 
     files = experiment.get("uw_files", polarization.get("uw_basename"))
     # Retain the historical basename convention and the original index.
@@ -623,16 +605,14 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
         "base_directory": paths.base_dir,
         "polarization": polarization,
         "uw_files": files,
-        "uw_directory": experiment.get("uw_directory") or paths.data_dir(
-            machine, name, "uw_data/data_tsv_files" + wave_type
-        ),
+        "uw_directory": experiment.get("uw_directory")
+        or paths.data_dir(machine, name, "uw_data/data_tsv_files" + wave_type),
         "mechanical_directory": experiment.get("mechanical_directory")
         or paths.data_dir(machine, name, "mechanical_data"),
-        "mechanical_file": experiment.get("mechanical_file")
-        or f"{name}_data_rp",
-        "blocks_metadata": experiment.get("blocks_metadata")
-        or paths.base_dir / "metadata/blocks_metadata.json",
-        "blocks": tuple(experiment["blocks"]),
+        "mechanical_file": experiment.get("mechanical_file") or f"{name}_data_rp",
+        **block_selection(experiment, paths),
+        "tx_sensor": experiment.get("tx_sensor"),
+        "rx_sensor": experiment.get("rx_sensor"),
         "stf_h5_path": stf,
         "outdir_path_l2norm": results,
         "outdir_path_image": images,

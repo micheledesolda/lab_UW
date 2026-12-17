@@ -33,7 +33,8 @@ the intended destination of each responsibility.
 - Interventions 1–3 are complete. Inspection phase B includes the approved
   dependency migration. The cumulative patch is `../inspection.patch`
   against `8ed0e9a`. The design baseline for intervention 4 is
-  `22abfbe`. Implementation has not started. Domain section numbers
+  `22abfbe`. The 4A candidate against `f8d95c3` awaits independent review.
+  Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
 
@@ -147,22 +148,40 @@ comparisons.
 
 #### 4A. Physical media, geometry and DDS assembly
 
-Use `Medium` for shared physical contracts only. All DDS-specific operations,
-including gouge thickness updates, belong to `DDS`. The specializations of
-`Medium` are
-`HomogeneousMedium`, `GougeLayer` and `DDS`. Compose geometry, material
-properties and constituent parts. A homogeneous material has an assigned
-geometry, currently a steel `RectangularPrism` for calibration. Defer
-`HalfCylinder` until aluminium laser vibrometry experiments require spatial
-mapping of the emitted field, independent Tx/Rx identification, oblique
-incidence and different polarizations. Add no speculative geometry or
-additional abstract class.
+Limit 4A to four immutable scientific classes. `HomogeneousMedium`,
+`GougeLayer` and `DDS` inherit from `Medium`. The base owns physical
+length and ordered regions in cm, shared material validation and reusable
+constitutive calculations on explicit inputs. Only material-bearing
+constituents expose local velocity, modulus, impedance and dynamic
+viscosity. DDS has no unique effective material independent of the
+transition representation. It composes three homogeneous solids and two
+gouge layers and owns all DDS-specific operations.
 
-Move physical assembly from `workflows.dds.prepare_dds_assembly`, the
-record adapter and the physical part of
-`VelocityModel1D_DDS.compute_layer_positions` into DDS. Resolve all physical
-boundaries before constructing `Grid1D`. The current modeler builds the grid
-before reconstructing those boundaries in `modeling/geometry.py`.
+Keep geometry, dimensions, toothed faces, tooth height and bonding datum
+on `HomogeneousMedium`. No geometry or contact-surface class is needed.
+Transverse dimensions may be absent until a solution requires them.
+Defer half-cylinder geometry for aluminium laser vibrometry, spatial
+wavefield mapping, independent Tx/Rx identification, oblique incidence
+and different polarizations.
+
+Construct geometry-only gouge layers before material identification.
+`GougeLayer.with_properties` accepts `normalized_position` together with
+scalar or profile properties. Preserve omitted values, validate the
+resulting coordinates and shapes and prevent mutation through shared
+arrays. Use `DDS.with_gouges` for material replacements at fixed geometry.
+Use `DDS.with_gouge_thicknesses` for geometric evolution under 4B's
+transport rules. Require an explicit transport decision for changed
+profile-bearing layers. All replacements preserve the previous model.
+Use `core_travel_time_us` for solid core contributions excluding transitions.
+
+Resolve physical lengths and boundaries independently of `Grid1D`.
+The record adapter still supplies measured gaps and the five dimensions
+used by existing consumers. Calling modeling from execution.selection
+would add a responsibility cycle. The modeler constructs the physical
+DDS from these inputs before grid creation and checks solid lengths.
+Retire the duplicated physical calculation in 4B. Move record selection
+to the external driver in intervention 6. `VelocityModel1D_DDS.compute_layer_positions` retains numerical
+coordinates and shares the physical region split with DDS.
 
 - Order from Tx to Rx is `side1, gouge1, central, gouge2, side2`. Each
   solid is a homogeneous medium with its own geometry, material and toothed
@@ -170,17 +189,96 @@ before reconstructing those boundaries in `modeling/geometry.py`.
   declare full dimensions, face references, coordinate origin, positive
   direction and units separately from the acoustic path.
 - At normal incidence the 1D path runs between PZT bonding surfaces.
-  Each lateral `z_pzt2grove` runs from the bond to the tooth tips. Add the
-  full central thickness and both gouge gaps to these two lengths. Tooth
+  Each lateral `bonding_to_tips_cm` runs from the bond to the tooth tips.
+  A rectangular prism approximates this acoustic volume. Full mechanical
+  envelope dimensions do not describe the substantial rear recesses
+  and other cavities. The approximation cannot resolve scattering,
+  lateral modes or load variations caused by these features. Sum both
+  lateral acoustic lengths, full central thickness and both gouge gaps. Tooth
   heights are already included in the solids. Subtract them once per
   toothed face to obtain the homogeneous cores. Rear recesses for PZT,
   spring-loaded pin and circuit board lie outside this path and contain
-  no gouge. Preserve the legacy extended stack for equivalence checks.
+  no gouge. The explicit stack extends the path only through the PZTs.
 - Define each free layer's thickness provisionally as the mean distance
   between opposing tooth tips. Check this datum against the specimen
   geometry and mechanical measurements. Compare the nine mechanical
   regions, core and full travel times and predicted windows with the
   existing assembly, including unequal lateral blocks.
+
+**4A candidate and migration.** `modeling/medium.py` and `modeling/dds.py`
+implement the physical contract. See `docs/experiment_control.md` for the
+executable example and field migration. The three DDS controls select
+`configs/modeling/blocks.json` version 1. `BlockMetadataHandler.open`
+reads units, local axes, sensor and mounting identities. Catalog lookup
+supplies independent metadata to `HomogeneousMedium.from_metadata`.
+Lateral +z points from bond to tips. Reverse side2 in DDS. Retain the
+legacy control order side1, side2, central only when decoding old controls.
+Record catalog SHA-256, placement and selected mounts separately from
+the control digest. Regenerate incompatible preselections and restarts.
+Active lateral block, sensor and mount IDs use MDS_side1 and MDS_side2.
+Check provenance entries against the original keys and source digests.
+Preserve the S10938 archive, its path mappings and checksums. Historical
+reference replay may read original bench files. Equivalence of the Q80
+steel template to external on_bench_STF2 remains unverified.
+
+- Per-block transducers have independent IDs and measured bonding records.
+  Catalog labels are local. Only P inherits the former PZT speeds. S is
+  PIC255 with unknown speeds. Use effective surface for S pending measurements.
+  No PLA remains in active inputs, layers, velocity bounds or plots.
+  Confirmed sizes in mm are P 5 × 7 × 0.5 and S 5 × 5 × 0.25. The four
+  SI instrumentation profiles use the S dimensions. Their constants
+  belong to those model hypotheses. Neither they nor the P speeds
+  establish measured S constants on the MDS mounts.
+- All eleven dds.json revisions on the ancestry of f8d95c3 and both
+  gain-scan controls at that base select effective_surface. This is
+  configuration evidence only. Actual campaigns require saved settings.
+  At the FD boundary preserve unknown solid nu separately from explicit
+  zero and reject nonzero nu. Variable-density explicit DDS stacks use
+  matching PZT rho from the catalog. Unknown rho blocks that operation.
+  No explicit layers participate in effective_surface.
+- Keep the FD and saved-state field projection in `modeling.geometry`
+  through 4B and inversion migrations 7–8. The workflows adapter resolves
+  experiment roles until its driver migration. Retain legacy reference
+  inputs for archived validation. Preserving historical elastic block
+  behavior does not imply a measured zero viscosity.
+- Compared against `f8d95c3` with exact array equality on 95 outputs.
+  Use default 002_runin_S, record 10938, each thickness below, S speeds
+  0.11/0.14/0.17 cm/µs in both gaps, nu 0.0002, rho 1.9, PPW 4, velocity
+  limits 0.1–0.32, maximum damping 0.0005, normalized 18 < t < 28 µs
+  clipped at 24.96 µs. Compared trace, dimensions, event windows, times,
+  grids, fields, sources, predictions and objectives. At 0.14 the respective
+  objectives for rgt_lt_mm and lt_ec_mm were 0.5629232 and 0.7336574.
+  A synthetic effective-surface joint step (test_effective_surface_modeler
+  assembly 0.38, sine at 1 MHz, 0.02 µs sampling, 3–6 µs window, PPW 12,
+  2 MHz, unnormalized, dc 0.001, da 0.00001) reduced J from 1.831432 to
+  1.829400 identically. No full experimental inversion was repeated.
+- Explicit endpoint exception. For 0.5 cm steel at 0.5 cm/µs and two
+  0.05 cm PZTs at 0.425 cm/µs the synthetic P reference agreed for free
+  and legacy_fixed ends. A deliberately synthetic endpoint probe used
+  1/16 cm (0.0625 cm) per PZT so the total 0.625 cm was exactly
+  representable in binary. No sensor has that thickness. The endpoint changed
+  from zero-width PLA (0.27) to PZT (0.425). Relative waveform L2 changes
+  were 49.38% and 66.63% respectively. Using S thickness 0.025 cm and
+  synthetic speed 0.19 cm/µs gave 35.78% and 45.97% respectively, again
+  with only the final speed changed from 0.27. Free steel agreed throughout.
+  These synthetic results compare against f8d95c3. They do not measure
+  experimental errors. A separate FD defect copied the penultimate node
+  over the receiver when only one PZT node was resolved. The final node
+  now retains its own velocity and density in both material handlers.
+  Reproduce with reference objective test calibration, 8 PPW, 2 MHz,
+  0.025 µs sampling over [0,7), sin(14t) exp(−4t) on [0,0.7) shifted
+  by 1 µs. Removing unused backing can also raise the minimum speed.
+  The separate full S PZT numerical reference passed 5243 frequency bins.
+  These checks establish software behavior only.
+- Quality review (root scripts and library). Physical Python lines
+  45,575 → 45,972. Functions over an individual limit 117 → 106.
+  Among changed or removed definitions versus changed or added ones,
+  maxima went from 287 lines, C901 23 and depth 4 to 80, 9 and 3.
+  Responsibility cycle edges stayed at 130 and forbidden imports at 25.
+  The gate found no increases. The earlier ordinary suite passed 600
+  tests with two PCA plotting warnings. The final targeted run passed
+  149 tests including 21 physical media cases. The 95 comparisons
+  remained exact. Sphinx and diff checks passed.
 
 **Materials.** Allow scalars and spatial profiles. In DDS units, density
 `rho` is in g/cm³, wave speed `c` in cm/µs and kinematic viscosity `nu`
@@ -203,8 +301,8 @@ observations support this interpretation locally. Sliding of the central
 block can carry material into and out of these regions. Assess how much
 space and time post-experimental microscopy actually samples.
 
-Every physical DDS includes teeth. Keep these numerical alternatives
-independent of the material hypothesis.
+Every physical DDS includes teeth. Numerical solvers own the following
+effective representations independently of the material hypothesis.
 
 | Representation | Numerical meaning and limits |
 |---|---|
@@ -213,8 +311,9 @@ independent of the material hypothesis.
 | `transfer_matrix` | Equivalent response from propagation through the two-dimensional toothed geometry. Validate the generator and its reduction separately. |
 
 Allow initialization from adjacent gouge, retention of onset-of-shear
-properties, independently prescribed confined material or independently
-inverted effective transitions. Preserve local inversion updates within
+properties or independently prescribed confined material. Only inversion
+configuration may request independent estimation of effective transition
+properties. Preserve local inversion updates within
 the four transition regions in `inversion/medium_properties.py`. Include
 dependence on adjacent inverted parameters in derivatives whenever the
 transition law links them. Report effective and intrinsic properties
@@ -229,6 +328,20 @@ separate. Apply the mechanical convention in DDS preparation below through
 physical boundaries and preserves the previous medium. Never feed numerical
 rounding back into the measurement or physical geometry.
 
+- Retire the duplicate derivation of the five dimensions in
+  `execution.selection`, the solid time sum in `solid_assembly`, the
+  dictionary fallback in `compute_dds_travel_time` and repeated core
+  lengths in `region_lengths`. Project from DDS once. Remove mutable
+  `physical_blocks`, `side1_params`, `central_params`, `side2_params`
+  and `sample_dimensions` as competing sources of geometry in 4B.
+  Keep serialization at the persistence boundary during 7–8 migration.
+- Validate interface convergence before changing legacy inclusive
+  overlaps or disjoint effective intervals. Check grid phase, exact
+  coordinates, adjacent floating-point values, both endpoints, zero
+  and one-node layers, ramp sampling, density, damping and face flux.
+  Test reflection, transmission, timing, amplitudes and adjoint consistency
+  with refinement and both boundary conditions. Endpoint assignment
+  alone does not establish adequate resolution.
 - Preserve `shrink_grid_if_gouge_shrinks` for equivalence. Check the
   0.51 dx tolerance, rounded interval counts, removal at the central ends
   of both gouges, remapped indices, fields including density and Tx/Rx
@@ -256,6 +369,12 @@ rounding back into the measurement or physical geometry.
   restart.
 
 #### 4C. Source, receiver and instrumental responses
+
+Reserve `configs/modeling/instruments.json` for the spring-loaded pin,
+PCB, cables, electrical terminations, generator and acquisition electronics.
+The experiment owns excitation. Construct Source and Receiver from mounted
+sensor records plus physical instrumentation or calibrated responses.
+Electrical calculations stay outside the homogeneous solid.
 
 `Source` and `Receiver` represent transducers and measurement systems.
 Each owns its computed or imported transfer functions, calibration
@@ -775,6 +894,11 @@ changed coupling and loads. Select either electrical input through Tx
 or calibrated mechanical forcing explicitly in the DDS forward. Apply
 the Tx drive response exactly once across preparation and prediction.
 
+- **Mounting and instrumentation (intervention 5).** Bind the calibration
+  to the 4C instrument configuration, selected sensors and mounting IDs.
+  Rebonding creates a new mounting ID and requires reassessing applicability.
+  Keep measured adhesive and protocol data in the block catalog. Store
+  effective fitted bonding parameters only in the calibration HDF5.
 - **Existing / partial / to develop.** Historical reference replay, wavelet
   picking/export, scalar STF calibration and the existing inverse
   source/receiver and STF routines are available within their contracts.
@@ -904,6 +1028,7 @@ restart identity. Select displacement and record identifiers independently.
 At `22abfbe`, `execution.selection.update_assembly_dict_with_mech_data`
 tries `rgt_lt_mm`, `ec_disp_mm` and `records_na` together. An attribute
 failure switches all three to `lt_ec_mm`, `lp_disp_mm` and the row index.
+4A decouples these inputs and retains rgt_lt_mm when present.
 Freeze historical inputs for equivalence. In a separate scientific change
 in intervention 6, make `lt_ec_mm` the configurable default (elastic
 deformation of apparatus and blocks). Retain `rgt_lt_mm` explicitly

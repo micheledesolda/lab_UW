@@ -18,7 +18,7 @@ from lab_uw.execution.selection import (
     preprocessing_waveform_count,
     update_assembly_dict_with_mech_data,
 )
-from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.modeling.geometry import solid_assembly
 
 
 def load_dds_source(configuration):
@@ -60,31 +60,32 @@ def read_dds_mechanics(configuration):
 
 
 def prepare_dds_assembly(configuration):
-    """Read the block geometry before any record-specific update."""
-    side1, side2, central = BlockMetadataHandler.load_blocks_metadata(
-        configuration["blocks_metadata"], configuration["blocks"],
-    )
+    """Resolve the actual bonded sensors and preserve their mounting identities."""
+    catalog = BlockMetadataHandler.open(configuration["blocks_file"])
     wave_type = configuration["wave_type"]
-    velocity_key = "velocity" + wave_type
-    assembly = {
-        "side1_params": side1,
-        "side2_params": side2,
-        "central_params": central,
-        "block_names": {
-            region: metadata.get("material") or metadata.get("name") or key
-            for region, metadata, key in zip(
-                ("side_block_1", "side_block_2", "central_block"),
-                (side1, side2, central), configuration["blocks"],
-            )
-        },
-        "wave_type": wave_type,
-        "transmitter_position": side1["z_pzt2grove"],
-        "receiver_position": side2["z_pzt2grove"],
-        "embedding_mode": configuration["params"]["embedding_mode"],
-        velocity_key: side1[velocity_key],
-    }
-    assembly["steel_only_time_wave"] = compute_dds_travel_time(assembly)
+    embedding = configuration["params"]["embedding_mode"]
+    entries = [catalog[configuration[key]] for key in ("side1", "central", "side2")]
+    sensors = [
+        catalog.mounted_sensor(
+            entries[i]["name"], wave_type[-1].upper(), configuration.get(role)
+        )
+        for i, role in ((0, "tx_sensor"), (2, "rx_sensor"))
+    ]
+    assembly = solid_assembly(entries, sensors, wave_type, embedding)
+    assembly["catalog_sha256"] = catalog.sha256
+    configuration["params"]["block_identity"] = _block_identity(assembly)
     return assembly
+
+
+def _block_identity(assembly):
+    return {
+        "catalog_sha256": assembly["catalog_sha256"],
+        "blocks": assembly["block_names"],
+        "mounts": {
+            role: sensor["bonding"]["mounting_id"]
+            for role, sensor in assembly["mounted_sensors"].items()
+        },
+    }
 
 
 def iter_dds_files(
@@ -145,6 +146,15 @@ def load_dds_preselection(
         update_assembly_dict_with_mech_data,
         configuration=configuration,
     )
+    base = saved["assembly"]
+    if configuration and configuration.get("blocks_file"):
+        if "catalog_sha256" not in base:
+            raise ValueError("Missing catalog and mounting identity in preselection")
+        identity = _block_identity(base)
+        current = prepare_dds_assembly(configuration)
+        if _block_identity(current) != identity:
+            raise ValueError("Block catalog or mounting differs from preselection")
+        params["block_identity"] = identity
     print(
         f"Loaded saved adaptive preselection: {path} "
         f"({len(saved['paired'])} selected waves). Starting sequential "

@@ -101,12 +101,15 @@ control-depth = 3
 ]
 "lab_uw/data_io/block_metadata.py" = [
     "BlockMetadataHandler.__init__",
-    "BlockMetadataHandler.from_json",
-    "BlockMetadataHandler.get_block_params",
-    "BlockMetadataHandler.rename_block_key",
-    "BlockMetadataHandler.update_block_params",
-    "BlockMetadataHandler.save_blocks_metadata",
-    "BlockMetadataHandler.load_blocks_metadata",
+    "BlockMetadataHandler.open",
+    "BlockMetadataHandler.__getitem__",
+    "_unique_pairs",
+    "_sensor",
+    "_check_constants",
+    "_validate_bond",
+    "BlockMetadataHandler._decode",
+    "BlockMetadataHandler.mounted_sensor",
+    "BlockMetadataHandler.reference_block",
 ]
 "lab_uw/data_io/mechanical.py" = [
     "MechanicalDataHandler.__init__",
@@ -172,6 +175,16 @@ control-depth = 3
 ]
 "lab_uw/modeling/modeler.py" = [
     "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
+    "UltrasonicModeler.forward_simulation",
+    "UltrasonicModeler._predict_interfaces",
+    "UltrasonicModeler._check_calibration",
+    "UltrasonicModeler._check_teeth_options",
+    "UltrasonicModeler._set_boundary_conditions",
+    "UltrasonicModeler._predict_trace",
+    "UltrasonicModeler._plot_prediction",
+    "UltrasonicModeler._prepare_fd_problem",
+    "UltrasonicModeler._bind_geometry",
+    "UltrasonicModeler._transducer_operators",
 ]
 "lab_uw/processing/_memmap.py" = [
     "block_rows",
@@ -323,4 +336,145 @@ control-depth = 3
     "test_legacy_nested_definition_is_scoped_and_line_independent",
     "test_rewritten_method_cannot_use_its_nested_definition_exemption",
     "test_rewritten_function_cannot_inherit_structural_allowance",
+]
+"lab_uw/configuration/_schema.py" = [
+    "control_schema",
+    "block_selection",
+]
+"lab_uw/configuration/experiment.py" = [
+    "_resolve_sections",
+    "_polarization_settings",
+    "_runtime_parameters",
+    "resolve_experiment",
+]
+"lab_uw/execution/selection.py" = [
+    "_encode_identity",
+    "resume_identity",
+    "_record_digest",
+    "update_assembly_dict_with_mech_data",
+]
+"lab_uw/modeling/dds.py" = [
+    "region_lengths",
+    "_resized",
+    "DDS.__post_init__",
+    "DDS.layer_thicknesses_cm",
+    "DDS.length_cm",
+    "DDS.total_gouge_thickness_cm",
+    "DDS.region_boundaries_cm",
+    "DDS.regions_cm",
+    "DDS.core_travel_time_us",
+    "DDS.with_gouges",
+    "DDS.with_gouge_thicknesses",
+]
+"lab_uw/modeling/geometry.py" = [
+    "_numerical_block",
+    "_pzt_density",
+    "solid_assembly",
+    "_physical_layer",
+    "physical_dds",
+    "_dds_densities",
+    "_dds_material",
+    "build_material_model",
+    "_contraction_indices",
+    "shrink_grid_if_gouge_shrinks",
+    "compute_dds_travel_time",
+    "_dds_assembly_velocities",
+    "with_dds_gouge_thicknesses",
+    "_retained_indices",
+    "VelocityModel1DBase.__init__",
+    "VelocityModel1DBase.plot",
+    "VelocityModel1D_SingleBlock.__init__",
+    "VelocityModel1D_SingleBlock.compute_layer_positions",
+    "VelocityModel1D_SingleBlock.define_region_indices",
+    "VelocityModel1D_SingleBlock.assign_densities",
+    "VelocityModel1D_SingleBlock.assign_velocities",
+    "VelocityModel1D_SingleBlock.apply_smoothing_between",
+    "VelocityModel1D_DDS.__init__",
+    "VelocityModel1D_DDS._assign_densities",
+    "VelocityModel1D_DDS.compute_layer_positions",
+    "VelocityModel1D_DDS.define_region_indices",
+    "VelocityModel1D_DDS.assign_velocities",
+    "VelocityModel1D_DDS.assign_densities",
+    "VelocityModel1D_DDS.apply_smoothing_between",
+    "VelocityModel1D_SingleBlock.build_velocity_model",
+    "VelocityModel1D_DDS.build_velocity_model",
+    "VelocityModel1D_DDS.assign_groove_damping",
+    "_require_elastic_solid",
+]
+"lab_uw/modeling/grid.py" = [
+    "model_grid_length",
+]
+"lab_uw/modeling/interfaces/forward.py" = [
+    "forward_with_bank",
+    "_plot_bank_trace",
+    "_validate_bank_domain",
+    "_bank_partition",
+    "_publish_bank_geometry",
+]
+"lab_uw/modeling/medium.py" = [
+    "_positive",
+    "_profile",
+    "Medium.length_cm",
+    "Medium.regions_cm",
+    "Medium._validate_properties",
+    "Medium._required",
+    "Medium._speed",
+    "Medium._modulus",
+    "Medium._impedance",
+    "Medium._viscosity",
+    "HomogeneousMedium.__post_init__",
+    "HomogeneousMedium._validate_faces",
+    "HomogeneousMedium.from_metadata",
+    "HomogeneousMedium.length_cm",
+    "HomogeneousMedium.core_length_cm",
+    "HomogeneousMedium.regions_cm",
+    "HomogeneousMedium.velocity",
+    "HomogeneousMedium.modulus",
+    "HomogeneousMedium.impedance",
+    "HomogeneousMedium.dynamic_viscosity",
+    "HomogeneousMedium.core_travel_time_us",
+    "GougeLayer.__reduce__",
+    "GougeLayer.__post_init__",
+    "GougeLayer.length_cm",
+    "GougeLayer.regions_cm",
+    "GougeLayer.velocity",
+    "GougeLayer.modulus",
+    "GougeLayer.impedance",
+    "GougeLayer.dynamic_viscosity",
+    "GougeLayer.with_properties",
+]
+"lab_uw/validation/elastic/operational.py" = [
+    "_resolve_record",
+]
+"lab_uw/validation/reference/forward.py" = [
+    "load_reference_geometry",
+    "_layered_velocity",
+    "_domain_and_positions",
+    "run_reference_forward",
+    "_reference_domain",
+    "_reference_operators",
+    "_simulate_reference",
+    "ReferenceGeometry.validate",
+]
+"lab_uw/validation/synthetic/models.py" = [
+    "build_dds_assembly",
+]
+"lab_uw/visualization/models.py" = [
+    "ModelPlotter.plot_velocity_model",
+    "ModelPlotter._label_model_axes",
+    "ModelPlotter._shade_layers",
+    "ModelPlotter._region_center",
+    "ModelPlotter._annotate_region",
+    "ModelPlotter._label_contacts",
+    "ModelPlotter._mark_sensors",
+]
+"lab_uw/workflows/dds.py" = [
+    "prepare_dds_assembly",
+    "_block_identity",
+    "load_dds_preselection",
+]
+"lab_uw/workflows/ordinary_resume.py" = [
+    "_validate_saved_profiles",
+    "_require_same_mount",
+    "_validate_resume_seeds",
 ]

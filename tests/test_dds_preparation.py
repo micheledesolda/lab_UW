@@ -3,6 +3,7 @@
 import json
 import pickle
 import sys
+from functools import partial, partialmethod
 from unittest.mock import Mock
 
 import numpy as np
@@ -16,12 +17,42 @@ from lab_uw.configuration.experiment import (
     load_experiment,
     read_control_file,
 )
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.data_io.calibrated_source import PRODUCT, write_source
 from lab_uw.data_io.mechanical import MechanicalDataHandler
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.execution.selection import build_time_paired_waveform_mech_table
 from lab_uw.modeling.modeler import UltrasonicModeler
+
+
+def read_tsv(time, reads, path):
+    reads.append(path)
+    values = np.stack(
+        [(1 + index) * np.sin(3.0 * time + 0.1 * index) + 2.0 for index in range(3)]
+    )
+    return UltrasonicDataHandler(
+        values,
+        {
+            "time_ax_waveform": time.copy(),
+            "sampling_rate": 0.05,
+            "time_ax_acquisition": np.arange(3, dtype=float),
+        },
+    )
+
+
+def read_stf(calibrated, source_wave, source_time, *args, **kwargs):
+    assert not calibrated
+    return UltrasonicDataHandler(
+        source_wave[None, :].copy(),
+        {
+            "time_ax_waveform": source_time.copy(),
+            "sampling_rate": 0.05,
+        },
+    )
+
+
+def count_filter(handler, filters, bandpass, **kwargs):
+    filters.append((handler.waveform_data.shape, kwargs.get("order")))
+    return bandpass(handler, **kwargs)
 
 
 def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
@@ -32,81 +63,75 @@ def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
     for name in ("rec02.tsv", f"{basename}.tsv", "rec2.tsv"):
         (folder / name).touch()
     document["experiment"].update(
-        base_directory=".", uw_directory="traces", wave_type=f"_{wave}",
+        blocks_file=str(DEFAULT_CONTROL_FILE.parents[1] / "modeling/blocks.json"),
+        base_directory=".",
+        uw_directory="traces",
+        wave_type=f"_{wave}",
         uw_files=[basename],
     )
     selection = document["record_selection"]
     for name in ("inspection", "consecutive_comparison", "preselection"):
         selection[name]["mode"] = "off"
     document["output"].update(
-        results_directory="dds-results", images_directory="dds-images",
+        results_directory="dds-results",
+        images_directory="dds-images",
         l2norm_plot=False,
     )
     control = tmp_path / "control.json"
-    time = np.arange(0., 120., .05)
-    source_time = np.arange(0., 20., .05)
-    source_wave = 2.5 * np.sin(3. * source_time)
+    time = np.arange(0.0, 120.0, 0.05)
+    source_time = np.arange(0.0, 20.0, 0.05)
+    source_wave = 2.5 * np.sin(3.0 * source_time)
     if calibrated:
         common = document["profiles"]["common"]
-        document["profiles"][f"_{wave}"]["source"]["source_amplitude"] = 1.
+        document["profiles"][f"_{wave}"]["source"]["source_amplitude"] = 1.0
         source_path = tmp_path / "calibrated.npz"
         common["source"]["calibrated_source_path"] = source_path.name
-        source_meta = write_source(source_path, source_time, source_wave, {
-            "schema": 1, "product_type": PRODUCT, "wave_type": wave,
-            "reference_case": "synthetic", "reference_gain": 2.5,
-            "frequency_min_mhz": common["frequency_min_mhz"],
-            "frequency_max_mhz": common["frequency_cutoff_mhz"],
-            "filter_order": 3,
-        })
+        source_meta = write_source(
+            source_path,
+            source_time,
+            source_wave,
+            {
+                "schema": 1,
+                "product_type": PRODUCT,
+                "wave_type": wave,
+                "reference_case": "synthetic",
+                "reference_gain": 2.5,
+                "frequency_min_mhz": common["frequency_min_mhz"],
+                "frequency_max_mhz": common["frequency_cutoff_mhz"],
+                "filter_order": 3,
+            },
+        )
     else:
         source_meta = None
     control.write_text(json.dumps(document), encoding="utf-8")
 
-    mechanical = pd.DataFrame({
-        "time_s": np.arange(12, dtype=float),
-        "shear_stress_MPa": np.arange(12, dtype=float) / 2,
-    })
-    peaks = np.array([0, 3, 4, 7, 8, 11])
-    side = dict(
-        h_grooves=.1, z_pzt2grove=.65, velocity_p=.55, velocity_s=.31,
+    mechanical = pd.DataFrame(
+        {
+            "time_s": np.arange(12, dtype=float),
+            "shear_stress_MPa": np.arange(12, dtype=float) / 2,
+        }
     )
-    central = dict(z=.70, h_grooves=.1, velocity_p=.53, velocity_s=.30)
+    peaks = np.array([0, 3, 4, 7, 8, 11])
     reads = []
     filters = []
 
-    def read_tsv(path):
-        reads.append(path)
-        values = np.stack([
-            (1 + index) * np.sin(3. * time + .1 * index) + 2.
-            for index in range(3)
-        ])
-        return UltrasonicDataHandler(values, {
-            "time_ax_waveform": time.copy(), "sampling_rate": .05,
-            "time_ax_acquisition": np.arange(3, dtype=float),
-        })
-
-    def read_stf(*args, **kwargs):
-        assert not calibrated
-        return UltrasonicDataHandler(source_wave[None, :].copy(), {
-            "time_ax_waveform": source_time.copy(), "sampling_rate": .05,
-        })
-
-    bandpass = UltrasonicDataHandler.bandpass
-
-    def count_filter(handler, **kwargs):
-        filters.append((handler.waveform_data.shape, kwargs.get("order")))
-        return bandpass(handler, **kwargs)
-
-    monkeypatch.setattr(UltrasonicDataHandler, "read_tsv", read_tsv)
-    monkeypatch.setattr(UltrasonicDataHandler, "read_stf_hdf5", read_stf)
-    monkeypatch.setattr(UltrasonicDataHandler, "bandpass", count_filter)
     monkeypatch.setattr(
-        MechanicalDataHandler, "find_and_load",
-        lambda *_: (mechanical, None, peaks),
+        UltrasonicDataHandler, "read_tsv", partial(read_tsv, time, reads)
     )
     monkeypatch.setattr(
-        BlockMetadataHandler, "load_blocks_metadata",
-        lambda *_: (side.copy(), side.copy(), central.copy()),
+        UltrasonicDataHandler,
+        "read_stf_hdf5",
+        partial(read_stf, calibrated, source_wave, source_time),
+    )
+    monkeypatch.setattr(
+        UltrasonicDataHandler,
+        "bandpass",
+        partialmethod(count_filter, filters, UltrasonicDataHandler.bandpass),
+    )
+    monkeypatch.setattr(
+        MechanicalDataHandler,
+        "find_and_load",
+        lambda *_: (mechanical, None, peaks),
     )
     return control, basename, folder, reads, filters, source_meta
 

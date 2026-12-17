@@ -206,12 +206,8 @@ class OrdinaryResumePlan(NamedTuple):
 
 def _validate_saved_profiles(assembly, row, embedding_mode):
     side = assembly["side1_params"]
-    widths = (
-        (0.0, 0.0)
-        if embedding_mode == "effective_surface"
-        else (side["pla_layer_width"], side["pzt_layer_width"])
-    )
-    length = model_grid_length(assembly["sample_dimensions"], embedding_mode, *widths)
+    width = 0.0 if embedding_mode == "effective_surface" else side["pzt_layer_width"]
+    length = model_grid_length(assembly["sample_dimensions"], embedding_mode, width)
     profiles = {
         "velocity": row["velocity_profile"],
         "damping": row["damping_profile"],
@@ -233,6 +229,17 @@ def _require_seed_runtime(row, is_local, params, calibration, waveform, time):
     require_checkpoint_observations(runtime, waveform, time)
 
 
+def _require_same_mount(row, base):
+    """Reject changes of physical inputs before reconstructing a saved operator."""
+    state = _saved_state(row) or {}
+    original = state.get("assembly_dict", {})
+    for key in ("catalog_sha256", "block_names", "mounted_sensors"):
+        if key == "block_names" and "catalog_sha256" not in base:
+            continue
+        if original.get(key) != base.get(key):
+            raise ValueError("Block catalog or mounting differs from saved model")
+
+
 def _validate_resume_seeds(
     global_row,
     anchor,
@@ -248,6 +255,7 @@ def _validate_resume_seeds(
     calibration = validate_handler(stf_handler)
     require_saved_source_identity(global_row, calibration)
     require_rebuildable_reference(global_row)
+    _require_same_mount(global_row, base_assembly)
     seeds = dict.fromkeys([anchor, *(spec["predecessor"] for spec in lane_specs)])
     assemblies = {}
     for position in seeds:
@@ -255,6 +263,7 @@ def _validate_resume_seeds(
         row = completed.get(position, global_row)
         if is_local:
             require_saved_source_identity(row, calibration)
+            _require_same_mount(row, base_assembly)
         paired_row = paired_rows[position]
         if params.get("global_material_mode"):
             _require_seed_runtime(

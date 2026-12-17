@@ -1,11 +1,11 @@
 """Compare synthetic validation with explicit production DDS inputs."""
 
 import csv
-from copy import deepcopy
 import json
-from pathlib import Path
 import subprocess
 import sys
+from copy import deepcopy
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -18,7 +18,6 @@ from lab_uw.validation.synthetic.cli import load_configuration, run_validation
 from lab_uw.validation.synthetic.models import ArraySTF
 from lab_uw.workflows.dds import run_dds_forward
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "configs" / "synthetic_validation"
 
@@ -30,7 +29,7 @@ def _assembly(wave_type, velocities, damping):
         "density_g_cm3": 7.8,
         "h_grooves": 0.025,
     }
-    side = {**block, "pzt_layer_width": 0.0, "pla_layer_width": 0.0}
+    side = {**block, "pzt_layer_width": 0.0}
     return {
         "side1_params": side.copy(),
         "side2_params": side.copy(),

@@ -9,7 +9,7 @@ different physical questions:
     model consistent with direct, 3*t0, 5*t0, ... propagation paths.
 
 ``full_area_pzt_stack``
-    PLA--PZT--steel--PZT--PLA layers spanning the complete 1D section.  It is a
+    PZT--steel--PZT layers spanning the complete 1D section.  It is a
     useful sensitivity hypothesis for the direct packet, but it must not be
     mistaken for the literal three-dimensional geometry of a small PZT bonded
     to only part of a free steel face.
@@ -18,21 +18,21 @@ different physical questions:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import json
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 import numpy as np
 
+from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.modeling.fd1d import (
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
     sample_receiver,
 )
-from lab_uw.validation.reference.case import ReferenceCase
 from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.medium import HomogeneousMedium
 from lab_uw.modeling.operators import Receiver1D, Source1D
-
+from lab_uw.validation.reference.case import ReferenceCase
 
 EmbeddingMode = Literal["free_steel", "full_area_pzt_stack"]
 
@@ -54,21 +54,16 @@ class ReferenceGeometry:
     steel_velocity_cm_per_us: float
     pzt_thickness_cm: float = 0.0
     pzt_velocity_cm_per_us: float = 0.0
-    pla_thickness_cm: float = 0.0
-    pla_velocity_cm_per_us: float = 0.27
 
     def validate(self) -> None:
         canonical_wave_type(self.wave_type)
         positive = {
             "steel_thickness_cm": self.steel_thickness_cm,
             "steel_velocity_cm_per_us": self.steel_velocity_cm_per_us,
-            "pla_velocity_cm_per_us": self.pla_velocity_cm_per_us,
         }
         for name, value in positive.items():
             if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
-        if not np.isfinite(self.pla_thickness_cm) or self.pla_thickness_cm < 0:
-            raise ValueError("pla_thickness_cm must be finite and non-negative")
         if not np.isfinite(self.pzt_thickness_cm) or self.pzt_thickness_cm < 0:
             raise ValueError("pzt_thickness_cm must be finite and non-negative")
         if not np.isfinite(self.pzt_velocity_cm_per_us) or self.pzt_velocity_cm_per_us < 0:
@@ -84,24 +79,23 @@ def load_reference_geometry(
 ) -> ReferenceGeometry:
     """Load the small subset of block metadata used by the 1D reference."""
     wave = canonical_wave_type(wave_type)
-    with Path(metadata_path).open("r", encoding="utf-8") as stream:
-        all_blocks = json.load(stream)
-    try:
-        block = all_blocks[block_id]
-    except KeyError as exc:
-        raise KeyError(f"block_id={block_id!r} is absent from {metadata_path}") from exc
-
+    block = BlockMetadataHandler.reference_block(metadata_path, block_id, wave)
+    if "metadata" in block:
+        specimen = HomogeneousMedium.from_metadata(block["metadata"])
+        if specimen.nu not in (None, 0):
+            raise ValueError("Elastic reference requires zero or unknown solid nu")
+        if specimen.toothed_faces:
+            raise ValueError("A homogeneous reference requires a smooth specimen")
+        block["c"] = specimen.velocity(wave.upper())
     geometry = ReferenceGeometry(
         block_id=block_id,
         wave_type=wave,
         steel_thickness_cm=float(
-            block["z"] if steel_thickness_cm is None else steel_thickness_cm
+            block["z_cm"] if steel_thickness_cm is None else steel_thickness_cm
         ),
-        steel_velocity_cm_per_us=float(block[f"velocity_{wave}"]),
-        pzt_thickness_cm=float(block.get("pzt_layer_width", 0.0)),
-        pzt_velocity_cm_per_us=float(block.get(f"pzt_velocity_{wave}", 0.0)),
-        pla_thickness_cm=float(block.get("pla_layer_width", 0.0)),
-        pla_velocity_cm_per_us=float(block.get(f"pla_velocity_{wave}", 0.27)),
+        steel_velocity_cm_per_us=float(block["c"]),
+        pzt_thickness_cm=float(block["thickness_cm"] or 0.0),
+        pzt_velocity_cm_per_us=float(block["pzt_c"] or 0.0),
     )
     geometry.validate()
     return geometry
@@ -193,26 +187,10 @@ def _layered_velocity(
     spatial_axis: np.ndarray,
     geometry: ReferenceGeometry,
 ) -> np.ndarray:
-    layers = np.asarray(
-        [
-            geometry.pla_thickness_cm,
-            geometry.pzt_thickness_cm,
-            geometry.steel_thickness_cm,
-            geometry.pzt_thickness_cm,
-            geometry.pla_thickness_cm,
-        ],
-        dtype=float,
-    )
-    velocities = np.asarray(
-        [
-            geometry.pla_velocity_cm_per_us,
-            geometry.pzt_velocity_cm_per_us,
-            geometry.steel_velocity_cm_per_us,
-            geometry.pzt_velocity_cm_per_us,
-            geometry.pla_velocity_cm_per_us,
-        ],
-        dtype=float,
-    )
+    pzt = geometry.pzt_thickness_cm
+    speed = geometry.pzt_velocity_cm_per_us
+    layers = (pzt, geometry.steel_thickness_cm, pzt)
+    velocities = np.array([speed, geometry.steel_velocity_cm_per_us, speed])
     ends = np.cumsum(layers)
     # Right-continuous assignment gives every node exactly one material.
     layer_index = np.searchsorted(ends, spatial_axis, side="right")
@@ -229,19 +207,10 @@ def _domain_and_positions(
         source_position = config.source_inset_cm
         receiver_position = total_length - config.receiver_inset_cm
     else:
-        total_length = (
-            geometry.steel_thickness_cm
-            + 2.0 * geometry.pzt_thickness_cm
-            + 2.0 * geometry.pla_thickness_cm
-        )
-        source_position = (
-            geometry.pla_thickness_cm
-            + config.source_depth_fraction * geometry.pzt_thickness_cm
-        )
+        total_length = geometry.steel_thickness_cm + 2.0 * geometry.pzt_thickness_cm
+        source_position = config.source_depth_fraction * geometry.pzt_thickness_cm
         receiver_position = (
-            total_length
-            - geometry.pla_thickness_cm
-            - config.receiver_depth_fraction * geometry.pzt_thickness_cm
+            total_length - config.receiver_depth_fraction * geometry.pzt_thickness_cm
         )
     return total_length, source_position, receiver_position
 
@@ -269,24 +238,48 @@ def run_reference_forward(
             f"{case.block_thickness_cm:g} vs {geometry.steel_thickness_cm:g} cm"
         )
 
+    grid, velocity, clock, observed_relative, tx, rx = _reference_domain(
+        case, geometry, config, stop_time_us
+    )
+    source, receiver = _reference_operators(case, geometry, config, grid, clock, tx, rx)
+    synthetic, wavefield = _simulate_reference(
+        config,
+        grid,
+        velocity,
+        clock,
+        observed_relative,
+        source,
+        receiver,
+        keep_wavefield,
+    )
+
+    result = ReferenceForwardResult(
+        observed_time_us=case.observed_time_us[: observed_relative.size].copy(),
+        synthetic_waveform=synthetic,
+        simulation_time_us=clock.simulation_time.copy(),
+        spatial_axis_cm=grid.spatial_axis.copy(),
+        velocity_model_cm_per_us=velocity.copy(),
+        source_spatial_function=source.spatial_function.copy(),
+        receiver_spatial_function=receiver.spatial_function.copy(),
+        source_position_cm=float(tx),
+        receiver_position_cm=float(rx),
+        config=config,
+        geometry=geometry,
+        wavefield=wavefield,
+    )
+    return result
+
+
+def _reference_domain(case, geometry, config, stop_time_us):
     total_length, source_position, receiver_position = _domain_and_positions(
         geometry, config
     )
+    speeds = [geometry.steel_velocity_cm_per_us]
     if config.embedding_mode == "full_area_pzt_stack":
-        active_velocities = [
-            geometry.steel_velocity_cm_per_us,
-            geometry.pzt_velocity_cm_per_us,
-        ]
-        if geometry.pla_thickness_cm > 0:
-            active_velocities.append(geometry.pla_velocity_cm_per_us)
-        cmin = min(active_velocities)
-        cmax = max(active_velocities)
-    else:
-        cmin = geometry.steel_velocity_cm_per_us
-        cmax = geometry.steel_velocity_cm_per_us
+        speeds.append(geometry.pzt_velocity_cm_per_us)
 
     grid = Grid1D(
-        cmin=cmin,
+        cmin=min(speeds),
         fmax=config.frequency_cutoff_mhz,
         grid_len=total_length,
         ppt=config.points_per_wavelength,
@@ -296,7 +289,6 @@ def run_reference_forward(
         velocity = np.full(x.size, geometry.steel_velocity_cm_per_us, dtype=float)
     else:
         velocity = _layered_velocity(x, geometry)
-    damping = np.zeros_like(velocity)
 
     observed_relative = case.observed_time_us - case.observed_time_us[0]
     if stop_time_us is not None:
@@ -307,11 +299,25 @@ def run_reference_forward(
     simulation_clock = SimulationTime(
         observed_time=observed_relative,
         dx=grid.dx,
-        max_velocity=cmax,
+        max_velocity=max(speeds),
         max_alpha=0.0,
         cfl_factor=config.cfl_factor,
     )
 
+    return (
+        grid,
+        velocity,
+        simulation_clock,
+        observed_relative,
+        source_position,
+        receiver_position,
+    )
+
+
+def _reference_operators(
+    case, geometry, config, grid, simulation_clock, source_position, receiver_position
+):
+    x = grid.spatial_axis
     source = Source1D(
         stf_time=case.wavelet_time_relative_us,
         stf_waveform=config.source_amplitude * case.wavelet_waveform,
@@ -338,6 +344,21 @@ def run_reference_forward(
     )
     receiver.create_spatial_function(x, grid.dx)
 
+    return source, receiver
+
+
+def _simulate_reference(
+    config,
+    grid,
+    velocity,
+    simulation_clock,
+    observed_relative,
+    source,
+    receiver,
+    keep_wavefield,
+):
+    damping = np.zeros_like(velocity)
+    x = grid.spatial_axis
     common_solver_args = {
         "num_x": x.size,
         "delta_x": grid.dx,
@@ -375,18 +396,4 @@ def run_reference_forward(
         simulated,
     )
 
-    result = ReferenceForwardResult(
-        observed_time_us=case.observed_time_us[: observed_relative.size].copy(),
-        synthetic_waveform=synthetic,
-        simulation_time_us=simulation_clock.simulation_time.copy(),
-        spatial_axis_cm=x.copy(),
-        velocity_model_cm_per_us=velocity.copy(),
-        source_spatial_function=source.spatial_function.copy(),
-        receiver_spatial_function=receiver.spatial_function.copy(),
-        source_position_cm=float(source_position),
-        receiver_position_cm=float(receiver_position),
-        config=config,
-        geometry=geometry,
-        wavefield=wavefield,
-    )
-    return result
+    return synthetic, wavefield

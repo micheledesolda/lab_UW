@@ -1,10 +1,9 @@
-"""Configuration, windows and chronological data-only record decisions.
-"""
+"""Configuration, windows and chronological data-only record decisions."""
 
-from copy import deepcopy
 import hashlib
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict
 
@@ -12,10 +11,13 @@ import numpy as np
 import pandas as pd
 
 from lab_uw.inversion.objective import relative_waveform_objective
-from lab_uw.processing.windows import (
-    local_direct_window, noise_window, sample_interval_mask, taper_weights,
-)
 from lab_uw.inversion.parameters import settings as optimizer_settings
+from lab_uw.processing.windows import (
+    local_direct_window,
+    noise_window,
+    sample_interval_mask,
+    taper_weights,
+)
 
 # Scientific configuration SCHEMA ONLY. No numerical defaults.
 REQUIRED_KEYS = (
@@ -49,14 +51,21 @@ REQUIRED_KEYS = (
 
 RESUME_SCHEMA = 2
 _RETIRED_OPTIONS = {
-    "noise_stop_factor", "plateau_noise_fraction", "block_accepted_updates",
-    "patience_blocks", "update_block_accepted_updates",
-    "update_patience_blocks", "update_plateau_noise_fraction", "probe_factors",
+    "noise_stop_factor",
+    "plateau_noise_fraction",
+    "block_accepted_updates",
+    "patience_blocks",
+    "update_block_accepted_updates",
+    "update_patience_blocks",
+    "update_plateau_noise_fraction",
+    "probe_factors",
     "plot_reused_records",
 }
 _RESUME_MUTABLE_OPTIONS = {
-    "first_max_iterations", "update_max_iterations",
-    "plot_gate_updates", "plot_gate_reused_records",
+    "first_max_iterations",
+    "update_max_iterations",
+    "plot_gate_updates",
+    "plot_gate_reused_records",
 }
 
 
@@ -64,13 +73,13 @@ def settings(params):
     if "adaptive_inversion" not in params:
         raise ValueError('Missing explicit params["adaptive_inversion"]')
     supplied = params["adaptive_inversion"]
-    missing, unknown = set(REQUIRED_KEYS) - set(supplied), set(
-        supplied
-    ) - set(REQUIRED_KEYS)
+    missing, unknown = (
+        set(REQUIRED_KEYS) - set(supplied),
+        set(supplied) - set(REQUIRED_KEYS),
+    )
     if missing or unknown:
         raise ValueError(
-            f"adaptive_inversion: missing={sorted(missing)},"
-            f" unknown={sorted(unknown)}"
+            f"adaptive_inversion: missing={sorted(missing)}, unknown={sorted(unknown)}"
         )
     return deepcopy(supplied)
 
@@ -114,37 +123,25 @@ def validate(params):
             "folder name or None."
         )
     if s["gate_metric"] != "relative_l2":
-        raise ValueError(
-            "gate_metric must be relative_l2 to match noise threshold"
-        )
+        raise ValueError("gate_metric must be relative_l2 to match noise threshold")
     if s["signal_window_source"] not in ("local", "global"):
         raise ValueError("signal_window_source must be local or global")
     if int(s["minimum_signal_samples"]) < 3:
         raise ValueError("minimum_signal_samples must be >= 3")
-    if (
-        not np.isfinite(s["minimum_signal_energy"])
-        or s["minimum_signal_energy"] < 0
-    ):
+    if not np.isfinite(s["minimum_signal_energy"]) or s["minimum_signal_energy"] < 0:
         raise ValueError("minimum_signal_energy must be nonnegative")
     if not 0 < s["independent_lower_bound_fraction"] <= 1:
-        raise ValueError(
-            "independent_lower_bound_fraction must lie in (0,1]"
-        )
+        raise ValueError("independent_lower_bound_fraction must lie in (0,1]")
     if (
         not np.isfinite(s["gate_fallback_noise_multiplier"])
         or s["gate_fallback_noise_multiplier"] <= 0
     ):
-        raise ValueError(
-            "gate_fallback_noise_multiplier must be positive finite"
-        )
+        raise ValueError("gate_fallback_noise_multiplier must be positive finite")
     if s["mode"] not in ("sequential", "independent"):
-        raise ValueError(
-            "adaptive_inversion.mode: sequential or independent required."
-        )
+        raise ValueError("adaptive_inversion.mode: sequential or independent required.")
     if s["initial_model"] not in ("homogeneous", "local"):
         raise ValueError(
-            "adaptive_inversion.initial_model: homogeneous or local"
-            " required."
+            "adaptive_inversion.initial_model: homogeneous or local required."
         )
     if not isinstance(s["gate_enabled"], (bool, np.bool_)):
         raise ValueError("gate_enabled must be True or False.")
@@ -159,9 +156,7 @@ def validate(params):
             " local_optimizer.enabled must be True"
         )
     if not params["run_local_inversion"]:
-        raise ValueError(
-            "Adaptive inversion requires run_local_inversion=True."
-        )
+        raise ValueError("Adaptive inversion requires run_local_inversion=True.")
     if params.get("teeth_bank_enabled", False) or params.get(
         "teeth_continuous_enabled", False
     ):
@@ -190,8 +185,7 @@ def validate(params):
 def restart_settings(options):
     """Exclude settings deliberately editable between passes."""
     return {
-        key: options[key]
-        for key in REQUIRED_KEYS if key not in _RESUME_MUTABLE_OPTIONS
+        key: options[key] for key in REQUIRED_KEYS if key not in _RESUME_MUTABLE_OPTIONS
     }
 
 
@@ -209,8 +203,7 @@ def update_array_digest(digest, array):
 def preselection_entries(preselection):
     """Derive the ordered selected entries from the plan."""
     return sorted(
-        (entry for entry in preselection["plan"].values()
-         if entry["selected"]),
+        (entry for entry in preselection["plan"].values() if entry["selected"]),
         key=lambda entry: entry["position"],
     )
 
@@ -218,29 +211,58 @@ def preselection_entries(preselection):
 def _scientific_preselection(preselection):
     """Use the scientific fields of the R036 identity."""
     keys = (
-        "inputs_digest", "exported_assembly_digest", "selected_records",
-        "selected_uw_indices", "signal_mask", "noise_mask",
+        "inputs_digest",
+        "exported_assembly_digest",
+        "selected_records",
+        "selected_uw_indices",
+        "signal_mask",
+        "noise_mask",
     )
     entry_keys = (
-        "position", "selected", "reference_position", "rec_n",
+        "position",
+        "selected",
+        "reference_position",
+        "rec_n",
     )
     decision_keys = (
-        "data_reference_misfit", "noise_pair_misfit", "calibrated_threshold",
-        "effective_threshold", "gate_status", "gate_confirmation_count",
-        "gate_confirm_records", "gate_strong_factor", "raw_noise_compatible",
-        "will_optimize", "reference_rec_n", "current_rec_n",
-        "reference_time_s", "current_time_s",
+        "data_reference_misfit",
+        "noise_pair_misfit",
+        "calibrated_threshold",
+        "effective_threshold",
+        "gate_status",
+        "gate_confirmation_count",
+        "gate_confirm_records",
+        "gate_strong_factor",
+        "raw_noise_compatible",
+        "will_optimize",
+        "reference_rec_n",
+        "current_rec_n",
+        "reference_time_s",
+        "current_time_s",
     )
     result = {key: preselection[key] for key in keys}
     result["entries"] = [
         {
             **{key: entry[key] for key in entry_keys},
-            "decision": {key: entry["decision"][key] for key in decision_keys
-                         if key in entry["decision"]},
+            "decision": {
+                key: entry["decision"][key]
+                for key in decision_keys
+                if key in entry["decision"]
+            },
         }
         for entry in preselection_entries(preselection)
     ]
     return result
+
+
+def _encode_identity(v):
+    if isinstance(v, np.ndarray):
+        return v.tolist()
+    if isinstance(v, np.generic):
+        return v.item()
+    if isinstance(v, Path):
+        return str(v)
+    raise TypeError(f"Cannot fingerprint {type(v).__name__}")
 
 
 def resume_identity(
@@ -264,46 +286,51 @@ def resume_identity(
         "direct_window_padding_us",
     )
 
-    def encode(v):
-        if isinstance(v, np.ndarray):
-            return v.tolist()
-        if isinstance(v, np.generic):
-            return v.item()
-        if isinstance(v, Path):
-            return str(v)
-        raise TypeError(f"Cannot fingerprint {type(v).__name__}")
-
     options = settings(params)
     configuration = {
         "adaptive": restart_settings(options),
         "numeric": {key: params[key] for key in keys},
         "local_misfit_duration_us": params["local_misfit_duration_us"],
     }
+    if "block_identity" in params:
+        configuration["block_identity"] = params["block_identity"]
     preselection = params.get("_adaptive_preselection")
     if preselection is not None:
         inputs_digest = preselection.get("inputs_digest")
         if not inputs_digest:
-            raise ValueError(
-                "Preselection provenance missing; prepare it again."
-            )
+            raise ValueError("Preselection provenance missing; prepare it again.")
         configuration["preselection_inputs_digest"] = inputs_digest
-        plan = json.loads(json.dumps(
-            _scientific_preselection(preselection), default=encode,
-        ))
+        plan = json.loads(
+            json.dumps(
+                _scientific_preselection(preselection),
+                default=_encode_identity,
+            )
+        )
         configuration["preselection_digest"] = resume_fingerprint(plan)
     # Store plain JSON data, independently of the runtime containers.
-    configuration = json.loads(json.dumps(configuration, default=encode))
+    configuration = json.loads(json.dumps(configuration, default=_encode_identity))
     from lab_uw.data_io.calibrated_source import validate_handler
 
     calibration = validate_handler(stf)
     if calibration is not None:
         configuration["source_calibration_id"] = calibration["id"]
+    digest = _record_digest(
+        paired_rows,
+        waveform_metadata,
+        stf,
+        observed_waveform_data,
+        preselection,
+        options,
+    )
+    return dict(schema=RESUME_SCHEMA, configuration=configuration, data_digest=digest)
+
+
+def _record_digest(
+    paired_rows, waveform_metadata, stf, observed_waveform_data, preselection, options
+):
     h = hashlib.sha256()
     table = np.array(
-        [
-            [int(r.uw_idx), float(r.uw_time_s), float(r.time_s)]
-            for r in paired_rows
-        ],
+        [[int(r.uw_idx), float(r.uw_time_s), float(r.time_s)] for r in paired_rows],
         dtype="<f8",
     )
     # Mechanical observations also control the evolving geometry and
@@ -316,18 +343,19 @@ def resume_identity(
     if preselection is not None and options["mode"] == "sequential":
         for record in mechanical_records:
             record.pop("npz_trace_position", None)
-            for key, value in record.items():
-                if isinstance(value, float) and not np.isfinite(value):
-                    record[key] = None
+            missing = [
+                k
+                for k, v in record.items()
+                if isinstance(v, float) and not np.isfinite(v)
+            ]
+            record.update(dict.fromkeys(missing))
     h.update(
         json.dumps(
-            mechanical_records, sort_keys=True, default=encode
+            mechanical_records, sort_keys=True, default=_encode_identity
         ).encode()
     )
     if len(table) > 1 and np.any(np.diff(table[:, 1]) <= 0):
-        raise ValueError(
-            "Adaptive records must be in acquisition-time order."
-        )
+        raise ValueError("Adaptive records must be in acquisition-time order.")
     # The driver rebuilds preselection from the same borrowed data on
     # every pass. Its digest already covers the selected trace bytes.
     if preselection is None:
@@ -338,18 +366,10 @@ def resume_identity(
         ):
             update_array_digest(h, array)
         for row in paired_rows:
-            update_array_digest(
-                h, observed_waveform_data[int(row.uw_idx)]
-            )
-    elif [int(r.uw_idx) for r in paired_rows] != (
-        preselection["selected_uw_indices"]
-    ):
+            update_array_digest(h, observed_waveform_data[int(row.uw_idx)])
+    elif [int(r.uw_idx) for r in paired_rows] != (preselection["selected_uw_indices"]):
         raise ValueError("Records do not match the prepared selection.")
-    return {
-        "schema": RESUME_SCHEMA,
-        "configuration": configuration,
-        "data_digest": h.hexdigest(),
-    }
+    return h.hexdigest()
 
 
 def resume_fingerprint(payload):
@@ -374,13 +394,12 @@ def check_resume_identity(row, current):
         )
     configuration = dict(saved["configuration"])
     configuration["adaptive"] = {
-        key: value for key, value in configuration["adaptive"].items()
+        key: value
+        for key, value in configuration["adaptive"].items()
         if key not in _RETIRED_OPTIONS
     }
     fingerprint = resume_fingerprint(current)
-    saved_fingerprint = resume_fingerprint(
-        dict(saved, configuration=configuration)
-    )
+    saved_fingerprint = resume_fingerprint(dict(saved, configuration=configuration))
     if saved_fingerprint != fingerprint:
         raise ValueError(
             "Adaptive checkpoint data or active settings differ; "
@@ -405,14 +424,9 @@ def _masks(
             raise ValueError("Invalid signal_window_us")
         mask = (t >= a) & (t <= b)
     elif s["signal_window_source"] == "local":
-        if (
-            stf_handler is None
-            or params is None
-            or compute_travel_time is None
-        ):
+        if stf_handler is None or params is None or compute_travel_time is None:
             raise ValueError(
-                "local gate window requires STF, params, travel-time"
-                " function"
+                "local gate window requires STF, params, travel-time function"
             )
         indices, _ = local_direct_window(
             t,
@@ -506,8 +520,7 @@ def _reference_threshold(
         "factor": s["gate_noise_factor"],
         "typical_noise_pair_misfit": typical,
         "calibration": (
-            "first available noise windows; configured fallback multiplier"
-            " otherwise"
+            "first available noise windows; configured fallback multiplier otherwise"
         ),
         "fallback_multiplier": s["gate_fallback_noise_multiplier"],
     }
@@ -542,13 +555,9 @@ def gate_decision(
     wn = _weights(noise_mask, taper)
     n0 = wn * reference[noise_mask]
     n1 = wn * current[noise_mask]
-    if (
-        not np.all(np.isfinite(n1))
-        or float(n1 @ n1) <= s["minimum_signal_energy"]
-    ):
+    if not np.all(np.isfinite(n1)) or float(n1 @ n1) <= s["minimum_signal_energy"]:
         raise ValueError(
-            "Current noise window is zero or nonfinite; cannot decide"
-            " model reuse."
+            "Current noise window is zero or nonfinite; cannot decide model reuse."
         )
     delta = n1 - n0
     pair = factor * float(delta @ delta) / ed
@@ -582,19 +591,14 @@ def confirm_gate(state, decision, noise_compatible, settings):
         count = int(state.get("gate_confirmation_count", 0)) + 1
         strong = (
             decision["data_reference_misfit"]
-            >= settings["gate_strong_factor"]
-            * decision["effective_threshold"]
+            >= settings["gate_strong_factor"] * decision["effective_threshold"]
         )
         confirmed = count >= int(settings["gate_confirm_records"])
         reuse = not (strong or confirmed)
         status = (
             "strong_change"
             if strong
-            else (
-                "confirmed_change"
-                if confirmed
-                else "awaiting_confirmation"
-            )
+            else ("confirmed_change" if confirmed else "awaiting_confirmation")
         )
     state["gate_confirmation_count"] = count
     decision.update(
@@ -661,9 +665,7 @@ def plan_records(update_assembly, manifest, paired_rows, data, params):
                 relative_waveform_objective,
                 s,
             )
-            selected = not confirm_gate(
-                gate_state, decision, compatible, s
-            )
+            selected = not confirm_gate(gate_state, decision, compatible, s)
             decision.update(
                 reference_rec_n=rec_ids[old_ref],
                 current_rec_n=rec_ids[position],
@@ -693,9 +695,7 @@ def frozen_plan(update_assembly, manifest, paired_rows, params):
     """
     f = params["_adaptive_preselection"]
     records = [
-        record_id(
-            update_assembly, manifest["global_seed"]["assembly_dict"], r
-        )
+        record_id(update_assembly, manifest["global_seed"]["assembly_dict"], r)
         for r in paired_rows
     ]
     if (
@@ -703,9 +703,7 @@ def frozen_plan(update_assembly, manifest, paired_rows, params):
         or records != f["selected_records"]
         or [int(r.uw_idx) for r in paired_rows] != f["selected_uw_indices"]
     ):
-        raise ValueError(
-            "Preselected rows do not match the frozen adaptive plan."
-        )
+        raise ValueError("Preselected rows do not match the frozen adaptive plan.")
     for key in ("signal_mask", "noise_mask"):
         if not np.array_equal(manifest[key], f[key]):
             raise ValueError("Adaptive preselection windows changed.")
@@ -726,45 +724,52 @@ def is_independent(params):
     return enabled(params) and settings(params)["mode"] == "independent"
 
 
-def annotate_global(
-    row, paired_rows, waveform_metadata, stf, params, data
-):
+def annotate_global(row, paired_rows, waveform_metadata, stf, params, data):
     if enabled(params):
-        identity = resume_identity(
-            paired_rows, waveform_metadata, stf, params, data
-        )
+        identity = resume_identity(paired_rows, waveform_metadata, stf, params, data)
         row["adaptive_resume_identity"] = identity
         if "_adaptive_preselection" in params:
-            row["adaptive_preselection"] = deepcopy(
-                params["_adaptive_preselection"]
-            )
+            row["adaptive_preselection"] = deepcopy(params["_adaptive_preselection"])
         return resume_fingerprint(identity)
 
 
 def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
     """Update the DDS assembly from one synchronized record."""
-    try:
-        thickness = mech_data.rgt_lt_mm / 10.0  # mm to cm per gouge
-        displacement = mech_data.ec_disp_mm
-        record = int(mech_data.records_na)
-    except AttributeError:
-        thickness = mech_data.lt_ec_mm / 10.0
-        displacement = mech_data.lp_disp_mm
-        record = mech_data.Index
-
+    # Both measurements refer to one layer. Keep the historical preference.
+    column = "rgt_lt_mm" if hasattr(mech_data, "rgt_lt_mm") else "lt_ec_mm"
+    thickness = getattr(mech_data, column) / 10.0
+    if "physical_blocks" in assembly_dict:
+        if not np.isfinite(thickness) or thickness <= 0:
+            raise ValueError(f"{column} must be finite and positive")
+        assembly_dict["thickness_column"] = column
+        assembly_dict["measured_thickness_cm"] = thickness
+    displacement = getattr(
+        mech_data, "ec_disp_mm", getattr(mech_data, "lp_disp_mm", None)
+    )
+    record = (
+        int(mech_data.records_na)
+        if hasattr(mech_data, "records_na")
+        else mech_data.Index
+    )
     assembly_dict.update(
-        gouge_thickness_1=thickness, gouge_thickness_2=thickness,
-        ec_disp_mm=displacement, rec_n=record,
-        normal_stress=mech_data.normal_stress_MPa,
-        shear_stress=mech_data.shear_stress_MPa,
-        acquisition_time=mech_data.time_s, idx_wave=mech_data.uw_idx,
+        gouge_thickness_1=thickness,
+        gouge_thickness_2=thickness,
+        ec_disp_mm=displacement,
+        rec_n=record,
+        normal_stress=getattr(mech_data, "normal_stress_MPa", None),
+        shear_stress=getattr(mech_data, "shear_stress_MPa", None),
+        acquisition_time=mech_data.time_s,
+        idx_wave=mech_data.uw_idx,
         uw_acquisition_time_s=(
             getattr(mech_data, "uw_time_s", None)
-            if getattr(mech_data, "uw_time_measured", True) else None
+            if getattr(mech_data, "uw_time_measured", True)
+            else None
         ),
         sample_dimensions=[
-            assembly_dict["side1_params"]["z_pzt2grove"], thickness,
-            assembly_dict["central_params"]["z"], thickness,
+            assembly_dict["side1_params"]["z_pzt2grove"],
+            thickness,
+            assembly_dict["central_params"]["z"],
+            thickness,
             assembly_dict["side2_params"]["z_pzt2grove"],
         ],
     )
@@ -807,8 +812,7 @@ def build_time_paired_waveform_mech_table(
         mech_time = mech_df["time_s"].to_numpy()
         if mech_time.size < 2:
             raise ValueError(
-                "Mechanical dataframe has insufficient time_s samples "
-                "for pairing."
+                "Mechanical dataframe has insufficient time_s samples for pairing."
             )
         t_uw_abs_s = np.linspace(mech_time[0], mech_time[-1], n_uw)
     else:
@@ -822,9 +826,7 @@ def build_time_paired_waveform_mech_table(
         t_uw_abs_s = t_uw_rel_s + t0_mech_s
 
     uw_df = (
-        pd.DataFrame(
-            {"uw_time_s": t_uw_abs_s, "uw_idx": np.arange(n_uw, dtype=int)}
-        )
+        pd.DataFrame({"uw_time_s": t_uw_abs_s, "uw_idx": np.arange(n_uw, dtype=int)})
         .sort_values("uw_time_s")
         .reset_index(drop=True)
     )
@@ -871,9 +873,7 @@ def _interval(value):
         )
     start, end = map(float, value)
     if not np.isfinite(start) or not np.isfinite(end) or start >= end:
-        raise ValueError(
-            "L'intervallo deve avere tempi finiti e inizio < fine."
-        )
+        raise ValueError("L'intervallo deve avere tempi finiti e inizio < fine.")
     return start, end
 
 
@@ -905,13 +905,9 @@ def resolve_mechanical_interval(
         interval = _interval(explicit)
     elif path.exists() and not settings.get("reselect", False):
         payload = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            payload.get("schema") != 1
-            or payload.get("experiment_key") != identity
-        ):
+        if payload.get("schema") != 1 or payload.get("experiment_key") != identity:
             raise ValueError(
-                "Selezione salvata incompatibile con questo esperimento: "
-                f"{path}"
+                f"Selezione salvata incompatibile con questo esperimento: {path}"
             )
         interval = _interval(payload["time_interval_s"])
     elif settings.get("require_saved_interval", False):
@@ -968,13 +964,10 @@ def select_mechanical_records(
     if count is not None:
         if isinstance(count, bool) or int(count) != count or int(count) < 1:
             raise ValueError(
-                "num_waveform2process deve essere None oppure un intero "
-                "positivo."
+                "num_waveform2process deve essere None oppure un intero positivo."
             )
         if len(selected) > int(count):
-            positions = np.linspace(
-                0, len(selected) - 1, int(count), dtype=int
-            )
+            positions = np.linspace(0, len(selected) - 1, int(count), dtype=int)
             selected = selected.iloc[positions].copy()
     print(
         f"Intervallo meccanico [{start:g}, {end:g}] s: "

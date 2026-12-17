@@ -16,6 +16,9 @@ from typing import (
 
 import numpy as np
 
+from .dds import DDS, REGIONS, region_lengths
+from .medium import GougeLayer, HomogeneousMedium
+
 
 class VelocityModel1DBase(ABC):
     """Build material fields on a grid in cm.
@@ -30,19 +33,15 @@ class VelocityModel1DBase(ABC):
         x: np.ndarray,
         sample_dimensions: Tuple[float, ...],
         pzt_layer_width: float,
-        pla_layer_width: float,
         pzt_velocity: float,
-        pla_velocity: float,
         outfile_path: Optional[Path] = None,
     ):
         self.x = x
         self.sample_dimensions = sample_dimensions
 
         self.pzt_layer_width = float(pzt_layer_width)
-        self.pla_layer_width = float(pla_layer_width)
 
         self.pzt_velocity = float(pzt_velocity)
-        self.pla_velocity = float(pla_velocity)
 
         self.outfile_path = outfile_path
 
@@ -124,16 +123,15 @@ class VelocityModel1DBase(ABC):
             idx_dict=self.idx_dict,
             dx=self.x[1] - self.x[0],
             pzt_layer_width=self.pzt_layer_width,
-            pla_layer_width=self.pla_layer_width,
             outfile_path=outfile_path,
             quantity=quantity,
         )
 
 
 class VelocityModel1D_SingleBlock(VelocityModel1DBase):
-    """Represent a single block between PZT transducers and PLA layers.
+    """Represent a single block between PZT transducers.
 
-    The layer order is PLA, PZT, block, PZT, PLA.
+    The layer order is PZT, block, PZT.
     Apply smoothing with ``apply_smoothing(region_from, region_to, n_smooth)``.
     """
 
@@ -144,31 +142,25 @@ class VelocityModel1D_SingleBlock(VelocityModel1DBase):
         x_transmitter: float,
         x_receiver: float,
         pzt_layer_width: float,
-        pla_layer_width: float,
         block_velocity: float,
         pzt_velocity: float,
-        pla_velocity: float,
         plotting: bool = False,
         outfile_path: Optional[Path] = None,
         block_density: float = 1.0,
         pzt_density: float = 1.0,
-        pla_density: float = 1.0,
     ):
 
         super().__init__(
             x=x,
             sample_dimensions=sample_dimensions,
             pzt_layer_width=pzt_layer_width,
-            pla_layer_width=pla_layer_width,
             pzt_velocity=pzt_velocity,
-            pla_velocity=pla_velocity,
             outfile_path=outfile_path,
         )
 
         self.block_velocity = float(block_velocity)
         self.block_density = float(block_density)
         self.pzt_density = float(pzt_density)
-        self.pla_density = float(pla_density)
         self.x_transmitter = x_transmitter
         self.x_receiver = x_receiver
         self.plotting = plotting
@@ -188,49 +180,38 @@ class VelocityModel1D_SingleBlock(VelocityModel1DBase):
         self.initialize_velocity_array()
         self.assign_velocities()
 
-        # Patch final index if needed
-        if len(self.x) > 1:
-            self.velocity_array[-1] = self.velocity_array[-2]
-
         self.initialize_damping_array()
         self.initialize_density_array()
         self.assign_densities()
 
     def compute_layer_positions(self):
-        """
-        [PLA, PZT, BLOCK, PZT, PLA].
-        Possibly adjust block length by x_transmitter/x_receiver if
-        desired.
-        """
+        """Locate the two PZT interfaces relative to the left exterior."""
         if len(self.sample_dimensions) != 1:
             raise ValueError(
-                "Expected exactly 1 item in sample_dimensions for "
-                "single-block model."
+                "Expected exactly 1 item in sample_dimensions for single-block model."
             )
 
-        block_total_length = self.sample_dimensions[0]
-        # block_length = block_total_length - (self.x_transmitter +
-        # self.x_receiver)
-        block_length = block_total_length
-
         self.layer_thicknesses = [
-            self.pla_layer_width,
             self.pzt_layer_width,
-            block_length,
+            self.sample_dimensions[0],
             self.pzt_layer_width,
-            self.pla_layer_width,
         ]
-        self.layer_starts = np.concatenate(
-            ([0.0], np.cumsum(self.layer_thicknesses))
-        )
+        self.layer_starts = np.concatenate(([0.0], np.cumsum(self.layer_thicknesses)))
 
     def define_region_indices(self):
         x = self.x
-        regions = ["pla_1", "pzt_1", "block", "pzt_2", "pla_2"]
+        regions = ["pzt_1", "block", "pzt_2"]
+        if not self.pzt_layer_width:
+            self.idx_dict = {
+                "pzt_1": np.array([], int),
+                "block": np.arange(x.size),
+                "pzt_2": np.array([], int),
+            }
+            return
         self.idx_dict.clear()
         for i, region in enumerate(regions):
             start = self.layer_starts[i]
-            end = self.layer_starts[i + 1]
+            end = x[-1] if region == "pzt_2" else self.layer_starts[i + 1]
             idx = np.where((x >= start) & (x <= end))[0]
             self.idx_dict[region] = idx
 
@@ -245,39 +226,27 @@ class VelocityModel1D_SingleBlock(VelocityModel1DBase):
 
     def assign_densities(self):
         density_map = {
-            "pla_1": self.pla_density,
             "pzt_1": self.pzt_density,
             "block": self.block_density,
             "pzt_2": self.pzt_density,
-            "pla_2": self.pla_density,
         }
         for region, density in density_map.items():
             indices = self.idx_dict.get(region, np.array([], dtype=int))
             self.density_array[indices] = density
-        if len(self.x) > 1:
-            self.density_array[-1] = self.density_array[-2]
 
     def assign_velocities(self):
-        self.assign_constant_velocity("pla_1", self.pla_velocity)
         self.assign_constant_velocity("pzt_1", self.pzt_velocity)
         self.assign_constant_velocity("block", self.block_velocity)
         self.assign_constant_velocity("pzt_2", self.pzt_velocity)
-        self.assign_constant_velocity("pla_2", self.pla_velocity)
-
-        # Patch final index if needed
-        if len(self.x) > 1:
-            self.velocity_array[-1] = self.velocity_array[-2]
 
     def apply_smoothing_between(
         self, region_from: str, region_to: str, n_smooth: int
     ):
         """Smooth the interface with the block's nominal velocities."""
         region_velocity_map = {
-            "pla_1": self.pla_velocity,
             "pzt_1": self.pzt_velocity,
             "block": self.block_velocity,
             "pzt_2": self.pzt_velocity,
-            "pla_2": self.pla_velocity,
         }
 
         vel_from = region_velocity_map.get(region_from)
@@ -295,27 +264,7 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
     that includes grooves, gouge layers, side blocks, central block,
     etc.
 
-    Legacy layer layout (from left to right):
-        1.  pla_1
-        2.  pzt_1
-        3.  side_block_1
-        4.  groove_sb1
-        5.  gouge_1
-        6.  groove_cb1
-        7.  central_block
-        8.  groove_cb2
-        9.  gouge_2
-        10. groove_sb2
-        11. side_block_2
-        12. pzt_2
-        13. pla_2
-
-    The lengths of each region come from `sample_dimensions` and the
-    various
-    groove/gouge offsets. At the end, we optionally apply smoothing
-    between
-    two specific boundaries, in the same style as the single-block
-    approach.
+    The explicit stack adds a PZT on each side of the nine regions.
     """
 
     def __init__(
@@ -325,36 +274,27 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         x_transmitter: float,
         x_receiver: float,
         pzt_layer_width: float,
-        pla_layer_width: float,
         h_groove_side: float,
         h_groove_central: float,
         block_velocity: float,
         # Gouge velocity can be a tuple of floats or arrays:
         # (gouge_1_vel, gouge_2_vel)
-        gouge_velocity: Union[
-            Tuple[float, float], Tuple[np.ndarray, np.ndarray]
-        ],
-        gouge_damping: Union[
-            Tuple[float, float], Tuple[np.ndarray, np.ndarray]
-        ],
+        gouge_velocity: Union[Tuple[float, float], Tuple[np.ndarray, np.ndarray]],
+        gouge_damping: Union[Tuple[float, float], Tuple[np.ndarray, np.ndarray]],
         pzt_velocity: float,
-        pla_velocity: float,
         outfile_path: Optional[Path] = None,
         plotting: bool = False,
         include_transducer_layers: bool = True,
         block_density: Union[float, Dict[str, float]] = 1.0,
         gouge_density: Tuple[float, float] = (1.0, 1.0),
         pzt_density: float = 1.0,
-        pla_density: float = 1.0,
         h_groove_side2: Optional[float] = None,
     ):
         super().__init__(
             x=x,
             sample_dimensions=sample_dimensions,
             pzt_layer_width=pzt_layer_width,
-            pla_layer_width=pla_layer_width,
             pzt_velocity=pzt_velocity,
-            pla_velocity=pla_velocity,
             outfile_path=outfile_path,
         )
 
@@ -373,36 +313,10 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         )
         self.h_groove_central = h_groove_central
 
-        if isinstance(block_density, dict):
-            self.block_density_side1 = float(block_density["side1"])
-            self.block_density_central = float(block_density["central"])
-            self.block_density_side2 = float(block_density["side2"])
-        else:
-            self.block_density_side1 = float(block_density)
-            self.block_density_central = float(block_density)
-            self.block_density_side2 = float(block_density)
-        self.gouge_density = tuple(float(value) for value in gouge_density)
-        self.pzt_density = float(pzt_density)
-        self.pla_density = float(pla_density)
-        density_values = (
-            self.block_density_side1,
-            self.block_density_central,
-            self.block_density_side2,
-            *self.gouge_density,
-            self.pzt_density,
-            self.pla_density,
-        )
-        if any(
-            (not np.isfinite(value)) or value <= 0 for value in density_values
-        ):
-            raise ValueError(
-                "all material densities must be finite and positive"
-            )
-
+        self._assign_densities(block_density, gouge_density, pzt_density)
         self.gouge_velocity = gouge_velocity  # (gouge_1, gouge_2)
         self.gouge_damping = gouge_damping
         self.pzt_velocity = pzt_velocity
-        self.pla_velocity = pla_velocity
 
         self.outfile_path = outfile_path
         self.plotting = plotting
@@ -418,6 +332,27 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
         self.build_velocity_model()
 
+    def _assign_densities(self, block_density, gouge_density, pzt_density):
+        if isinstance(block_density, dict):
+            self.block_density_side1 = float(block_density["side1"])
+            self.block_density_central = float(block_density["central"])
+            self.block_density_side2 = float(block_density["side2"])
+        else:
+            self.block_density_side1 = float(block_density)
+            self.block_density_central = float(block_density)
+            self.block_density_side2 = float(block_density)
+        self.gouge_density = tuple(float(value) for value in gouge_density)
+        self.pzt_density = float(pzt_density)
+        density_values = (
+            self.block_density_side1,
+            self.block_density_central,
+            self.block_density_side2,
+            *self.gouge_density,
+            self.pzt_density,
+        )
+        if any((not np.isfinite(value)) or value <= 0 for value in density_values):
+            raise ValueError("all material densities must be finite and positive")
+
     def build_velocity_model(self):
         """
         Master method that calls all steps in order.
@@ -427,88 +362,33 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         self.initialize_velocity_array()
         self.assign_velocities()
 
-        # Patch final index if needed
-        if len(self.x) > 1:
-            self.velocity_array[-1] = self.velocity_array[-2]
-
         self.initialize_damping_array()
         self.assign_damping()
         self.initialize_density_array()
         self.assign_densities()
 
-        if len(self.x) > 1:
-            self.density_array[-1] = self.density_array[-2]
-
     def compute_layer_positions(self):
         """Calculate thicknesses and store starts in ``self.layer_starts``.
 
-        The order is pla_1, pzt_1, side_block_1, groove_sb1, gouge_1, groove_cb1,
-        central_block, groove_cb2, gouge_2, groove_sb2, side_block_2, pzt_2, pla_2.
+        The order is pzt_1, side_block_1, groove_sb1, gouge_1, groove_cb1,
+        central_block, groove_cb2, gouge_2, groove_sb2, side_block_2, pzt_2.
         """
-        (
-            side_block_1_total,
-            gouge_1_length,
-            central_block_total,
-            gouge_2_length,
-            side_block_2_total,
-        ) = self.sample_dimensions
-
-        # Subtract the groove heights from each block portion
-        side_block_1 = side_block_1_total - self.h_groove_side
-        side_block_2 = side_block_2_total - self.h_groove_side2
-        central_block = central_block_total - 2.0 * self.h_groove_central
-
-        mechanical_names = [
-            "side_block_1",
-            "groove_sb1",
-            "gouge_1",
-            "groove_cb1",
-            "central_block",
-            "groove_cb2",
-            "gouge_2",
-            "groove_sb2",
-            "side_block_2",
-        ]
-        mechanical_thicknesses = [
-            side_block_1,
-            self.h_groove_side,
-            gouge_1_length,
-            self.h_groove_central,
-            central_block,
-            self.h_groove_central,
-            gouge_2_length,
-            self.h_groove_side2,
-            side_block_2,
-        ]
-
+        self.layer_names = list(REGIONS)
+        self.layer_thicknesses = list(
+            region_lengths(
+                self.sample_dimensions,
+                self.h_groove_side,
+                self.h_groove_central,
+                self.h_groove_side2,
+            )
+        )
         if self.include_transducer_layers:
-            self.layer_names = [
-                "pla_1",
-                "pzt_1",
-                *mechanical_names,
-                "pzt_2",
-                "pla_2",
-            ]
-            self.layer_thicknesses = [
-                self.pla_layer_width,
-                self.pzt_layer_width,
-                *mechanical_thicknesses,
-                self.pzt_layer_width,
-                self.pla_layer_width,
-            ]
-        else:
-            # The effective STF already contains both transducers and
-            # their
-            # couplings.  The numerical domain therefore starts and ends
-            # at
-            # the external steel faces.
-            self.layer_names = mechanical_names
-            self.layer_thicknesses = mechanical_thicknesses
+            width = self.pzt_layer_width
+            self.layer_names = ["pzt_1", *self.layer_names, "pzt_2"]
+            self.layer_thicknesses = [width, *self.layer_thicknesses, width]
 
         # Now get cumulative starts
-        self.layer_starts = np.concatenate(
-            ([0.0], np.cumsum(self.layer_thicknesses))
-        )
+        self.layer_starts = np.concatenate(([0.0], np.cumsum(self.layer_thicknesses)))
 
     def define_region_indices(self):
         """
@@ -522,21 +402,18 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
         for i, region in enumerate(region_names):
             start = self.layer_starts[i]
-            end = self.layer_starts[i + 1]
-            if self.include_transducer_layers:
-                # Preserve the historical interface ownership exactly.
-                indices = np.where((x >= start) & (x <= end))[0]
-            elif i == len(region_names) - 1:
-                indices = np.where((x >= start) & (x <= end))[0]
+            # Grid1D includes the final surface. Cumulative sums can miss it
+            # by an ulp. Keep legacy overlaps and disjoint effective regions.
+            if i == len(region_names) - 1:
+                indices = np.flatnonzero(x >= start)
+            elif self.include_transducer_layers:
+                indices = np.flatnonzero((x >= start) & (x <= self.layer_starts[i + 1]))
             else:
-                # Effective-surface regions are disjoint.  This is
-                # required
-                # for unambiguous gradients and thickness updates.
-                indices = np.where((x >= start) & (x < end))[0]
+                indices = np.flatnonzero((x >= start) & (x < self.layer_starts[i + 1]))
             self.idx_dict[region] = indices
 
         # Keep a stable public schema for plotting and legacy callers.
-        for region in ("pla_1", "pzt_1", "pzt_2", "pla_2"):
+        for region in ("pzt_1", "pzt_2"):
             self.idx_dict.setdefault(region, np.array([], dtype=int))
 
     def initialize_velocity_array(self):
@@ -544,7 +421,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
     def assign_velocities(self):
         if self.include_transducer_layers:
-            self.assign_constant_velocity('pla_1', self.pla_velocity)
             self.assign_constant_velocity('pzt_1', self.pzt_velocity)
 
         # Explicit block assignments
@@ -592,7 +468,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
         if self.include_transducer_layers:
             self.assign_constant_velocity('pzt_2', self.pzt_velocity)
-            self.assign_constant_velocity('pla_2', self.pla_velocity)
 
     def initialize_damping_array(self):
         '''
@@ -605,7 +480,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
     def assign_densities(self):
         if self.include_transducer_layers:
-            self.assign_constant_density("pla_1", self.pla_density)
             self.assign_constant_density("pzt_1", self.pzt_density)
 
         self.assign_constant_density("side_block_1", self.block_density_side1)
@@ -642,7 +516,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
 
         if self.include_transducer_layers:
             self.assign_constant_density("pzt_2", self.pzt_density)
-            self.assign_constant_density("pla_2", self.pla_density)
 
     def assign_damping(self):
         """Assign gouge damping and ramp through adjacent grooves."""
@@ -787,10 +660,7 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         is_start: bool,
     ):
         """
-        Same logic as your working version, but consistent mixture model
-        for Kelvin–Voigt nu.
-        Assumes block damping baseline is 0 (your current convention).
-        If you want nonzero block damping, set nu_block accordingly.
+        Interpolate kinematic viscosity from the elastic solid to the gouge.
         """
         indices = self.idx_dict.get(region_name, [])
         if not indices.size:
@@ -847,7 +717,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
         #    for boundary smoothing. If a region uses array velocities,
         #    we can put None or skip it.
         region_velocity_map = {
-            "pla_1": self.pla_velocity,
             "pzt_1": self.pzt_velocity,
             "side_block_1": self.block_velocity_side1,
             "groove_sb1": self.block_velocity_side1,
@@ -857,7 +726,6 @@ class VelocityModel1D_DDS(VelocityModel1DBase):
             "groove_sb2": self.block_velocity_side2,
             "side_block_2": self.block_velocity_side2,
             "pzt_2": self.pzt_velocity,
-            "pla_2": self.pla_velocity,
         }
 
         vel_from = region_velocity_map.get(region_from)
@@ -877,6 +745,112 @@ class _MaterialModel(NamedTuple):
     gouge_damping: tuple[float, float]
 
 
+def _require_elastic_solid(nu):
+    if nu not in (None, 0):
+        raise ValueError("The FD elastic blocks require zero or unknown nu")
+
+
+def _numerical_block(block, sensor, wave, embedding):
+    """Project physical inputs onto the current FD and checkpoint fields."""
+    _require_elastic_solid(block.nu)
+    values = dict(
+        nu=block.nu,
+        z=block.z_cm,
+        h_grooves=block.tooth_height_cm,
+        density_g_cm3=block.rho,
+        velocity_p=block.c_p,
+        velocity_s=block.c_s,
+    )
+    if sensor is not None:
+        values["z_pzt2grove"] = block.bonding_to_tips_cm
+        if embedding == "legacy_stack":
+            constants = sensor["physical_constants"]
+            if constants.get("nu") not in (None, 0):
+                raise ValueError("Explicit PZT layers must be elastic")
+            speed = constants.get("c" + wave)
+            if speed is None or sensor["thickness_cm"] is None:
+                raise ValueError(
+                    f"Missing explicit PZT properties for {sensor['identifier']}"
+                )
+            values["pzt_layer_width"] = sensor["thickness_cm"]
+            values["pzt_velocity" + wave] = speed
+    return values
+
+
+def solid_assembly(
+    entries: list, sensors: list, wave_type: str, embedding: str
+) -> dict:
+    """Resolve the three solids before the experimental gaps are known."""
+    velocity_key = "velocity" + wave_type
+    solids = [HomogeneousMedium.from_metadata(entry) for entry in entries]
+    if len({s.name for s in solids}) != 3:
+        raise ValueError("DDS requires distinct physical blocks")
+    if embedding == "legacy_stack" and any(
+        sensors[0][key] != sensors[1][key]
+        for key in ("thickness_cm", "physical_constants")
+    ):
+        raise ValueError("The explicit legacy stack requires matching PZT properties")
+    side1, central, side2 = [
+        _numerical_block(solid, sensor, wave_type, embedding)
+        for solid, sensor in zip(solids, (sensors[0], None, sensors[1]), strict=True)
+    ]
+    assembly = {
+        "side1_params": side1,
+        "side2_params": side2,
+        "central_params": central,
+        "block_names": dict(
+            zip(
+                ("side_block_1", "central_block", "side_block_2"),
+                (solid.name for solid in solids),
+                strict=True,
+            )
+        ),
+        "physical_blocks": [
+            dict(
+                name=e["name"],
+                geometry=deepcopy(e["geometry"]),
+                material=e["material"].copy(),
+            )
+            for e in entries
+        ],
+        "mounted_sensors": deepcopy(dict(zip(("tx", "rx"), sensors, strict=True))),
+        "wave_type": wave_type,
+        "transmitter_position": side1["z_pzt2grove"],
+        "receiver_position": side2["z_pzt2grove"],
+        "embedding_mode": embedding,
+        velocity_key: side1[velocity_key],
+    }
+    assembly["steel_only_time_wave"] = sum(
+        solids[i].core_travel_time_us(wave_type[-1].upper()) for i in (0, 2, 1)
+    )
+    return assembly
+
+
+def _physical_layer(assembly, index):
+    # Nodal arrays are numerical state. No implicit transport onto a physical axis.
+    values = {}
+    speed = "c" + assembly["wave_type"]
+    for field, name in (("density", "rho"), ("velocity", speed), ("damping", "nu")):
+        value = assembly.get(f"gouge_{field}_{index}")
+        if np.isscalar(value):
+            values[name] = value
+    return GougeLayer(assembly[f"gouge_thickness_{index}"], **values)
+
+
+def physical_dds(assembly: dict) -> DDS:
+    """Recover measured geometry independently of snapped numerical lengths."""
+    left, central, right = (
+        HomogeneousMedium.from_metadata(entry) for entry in assembly["physical_blocks"]
+    )
+    return DDS(
+        left,
+        _physical_layer(assembly, 1),
+        central,
+        _physical_layer(assembly, 2),
+        right,
+    )
+
+
 def block_density_from_metadata(metadata, region):
     """Read the required physical density of a DDS block in g/cm³."""
     density = metadata.get("density_g_cm3")
@@ -890,6 +864,94 @@ def block_density_from_metadata(metadata, region):
     return float(density)
 
 
+def _dds_densities(assembly_dict, side1_params, central_params, side2_params):
+    density_enabled = bool(assembly_dict.get("density_model_enabled", False))
+    if density_enabled:
+        block_density = {
+            "side1": block_density_from_metadata(side1_params, "side1"),
+            "central": block_density_from_metadata(central_params, "central"),
+            "side2": block_density_from_metadata(side2_params, "side2"),
+        }
+        gouge_density = (
+            float(assembly_dict["gouge_density_1"]),
+            float(assembly_dict["gouge_density_2"]),
+        )
+    else:
+        # rho=1 reproduces the former density-normalised operator.
+        block_density = {"side1": 1.0, "central": 1.0, "side2": 1.0}
+        gouge_density = (1.0, 1.0)
+
+    return block_density, gouge_density
+
+
+def _pzt_density(assembly, embedding):
+    """Use matched sensor densities only in an explicit variable-density stack."""
+    if "mounted_sensors" not in assembly:
+        return float(assembly.get("pzt_density", 1.0))
+    if embedding == "effective_surface" or not assembly.get("density_model_enabled"):
+        return 1.0
+    rho = assembly["mounted_sensors"]["tx"]["physical_constants"].get("rho")
+    if rho is None:
+        raise ValueError("Explicit variable-density stack requires PZT rho in g/cm³")
+    return float(rho)
+
+
+def _dds_material(assembly_dict, side2_params, embedding_mode, wave_type, domain):
+    try:
+        gouge_velocity_1 = assembly_dict["gouge_velocity_1"]
+        gouge_velocity_2 = assembly_dict["gouge_velocity_2"]
+        gouge_damping_1 = assembly_dict["gouge_damping_1"]
+        gouge_damping_2 = assembly_dict["gouge_damping_2"]
+    except KeyError:
+        raise ValueError(
+            "`gouge_velocity_1` and `gouge_velocity_2` are required for DDS geometry."
+        )
+
+    central_params = assembly_dict["central_params"]
+    side1_params = assembly_dict["side1_params"]
+    for block in (side1_params, central_params, side2_params):
+        _require_elastic_solid(block.get("nu"))
+    h_groove_central = central_params["h_grooves"]
+    h_groove_side = side1_params["h_grooves"]
+
+    block_velocity = {
+        "side1": side1_params["velocity" + wave_type],
+        "central": central_params["velocity" + wave_type],
+        "side2": side2_params["velocity" + wave_type],
+    }
+    block_density, gouge_density = _dds_densities(
+        assembly_dict, side1_params, central_params, side2_params
+    )
+    if embedding_mode == "effective_surface":
+        # These values are constructor placeholders only; the
+        # corresponding regions do not exist in the effective
+        # domain.
+        pzt_velocity = block_velocity["side1"]
+    else:
+        pzt_velocity = side1_params["pzt_velocity" + wave_type]
+
+    velocity_model_handler = VelocityModel1D_DDS(
+        **domain,
+        h_groove_side=h_groove_side,
+        h_groove_side2=side2_params["h_grooves"],
+        h_groove_central=h_groove_central,
+        block_velocity=block_velocity,
+        gouge_velocity=(gouge_velocity_1, gouge_velocity_2),
+        gouge_damping=(gouge_damping_1, gouge_damping_2),
+        pzt_velocity=pzt_velocity,
+        include_transducer_layers=(embedding_mode == "legacy_stack"),
+        block_density=block_density,
+        gouge_density=gouge_density,
+        pzt_density=_pzt_density(assembly_dict, embedding_mode),
+    )
+
+    return _MaterialModel(
+        velocity_model_handler,
+        (gouge_velocity_1, gouge_velocity_2),
+        (gouge_damping_1, gouge_damping_2),
+    )
+
+
 def build_material_model(
     *,
     geometry_type: str,
@@ -901,7 +963,6 @@ def build_material_model(
     transmitter_position: float,
     receiver_position: float,
     pzt_layer_width: float,
-    pla_layer_width: float,
     side2_params: Optional[Dict[str, Any]],
 ) -> _MaterialModel:
     """Build a material handler and return its gouge metadata.
@@ -911,99 +972,32 @@ def build_material_model(
     construction.
     A single block reports zero gouge velocity and damping metadata.
     """
+    domain = dict(
+        x=spatial_axis,
+        sample_dimensions=sample_dimensions,
+        x_transmitter=transmitter_position,
+        x_receiver=receiver_position,
+        pzt_layer_width=pzt_layer_width,
+    )
     if geometry_type.lower() == "dds":
-        try:
-            gouge_velocity_1 = assembly_dict["gouge_velocity_1"]
-            gouge_velocity_2 = assembly_dict["gouge_velocity_2"]
-            gouge_damping_1 = assembly_dict["gouge_damping_1"]
-            gouge_damping_2 = assembly_dict["gouge_damping_2"]
-        except KeyError:
-            raise ValueError(
-                "`gouge_velocity_1` and `gouge_velocity_2` are required "
-                "for DDS geometry."
-            )
-
-        central_params = assembly_dict["central_params"]
-        side1_params = assembly_dict["side1_params"]
-        h_groove_central = central_params["h_grooves"]
-        h_groove_side = side1_params["h_grooves"]
-
-        block_velocity = {
-            "side1": side1_params["velocity" + wave_type],
-            "central": central_params["velocity" + wave_type],
-            "side2": side2_params["velocity" + wave_type],
-        }
-        density_enabled = bool(assembly_dict.get(
-            "density_model_enabled", False))
-        if density_enabled:
-            block_density = {
-                "side1": block_density_from_metadata(side1_params, "side1"),
-                "central": block_density_from_metadata(central_params, "central"),
-                "side2": block_density_from_metadata(side2_params, "side2"),
-            }
-            gouge_density = (
-                float(assembly_dict["gouge_density_1"]),
-                float(assembly_dict["gouge_density_2"]),
-            )
-        else:
-            # rho=1 reproduces the former density-normalised operator.
-            block_density = {"side1": 1.0, "central": 1.0, "side2": 1.0}
-            gouge_density = (1.0, 1.0)
-
-        if embedding_mode == "effective_surface":
-            # These values are constructor placeholders only; the
-            # corresponding regions do not exist in the effective
-            # domain.
-            pzt_velocity = block_velocity["side1"]
-            pla_velocity = block_velocity["side1"]
-        else:
-            pzt_velocity = side1_params["pzt_velocity" + wave_type]
-            pla_velocity = side1_params["pla_velocity" + wave_type]
-
-        velocity_model_handler = VelocityModel1D_DDS(
-            x=spatial_axis,
-            sample_dimensions=sample_dimensions,
-            x_transmitter=transmitter_position,
-            x_receiver=receiver_position,
-            pzt_layer_width=pzt_layer_width,
-            pla_layer_width=pla_layer_width,
-            h_groove_side=h_groove_side,
-            h_groove_side2=side2_params["h_grooves"],
-            h_groove_central=h_groove_central,
-            block_velocity=block_velocity,
-            gouge_velocity=(gouge_velocity_1, gouge_velocity_2),
-            gouge_damping=(gouge_damping_1, gouge_damping_2),
-            pzt_velocity=pzt_velocity,
-            pla_velocity=pla_velocity,
-            include_transducer_layers=(embedding_mode == "legacy_stack"),
-            block_density=block_density,
-            gouge_density=gouge_density,
-            pzt_density=float(assembly_dict.get("pzt_density", 1.0)),
-            pla_density=float(assembly_dict.get("pla_density", 1.0)),
+        return _dds_material(
+            assembly_dict, side2_params, embedding_mode, wave_type, domain
         )
-
     elif geometry_type.lower() == "block":
+        _require_elastic_solid(assembly_dict.get("nu"))
         steel_velocity = assembly_dict["velocity" + wave_type]
         pzt_velocity = assembly_dict["pzt_velocity" + wave_type]
-        pla_velocity = assembly_dict["pla_velocity" + wave_type]
-        gouge_velocity_1 = 0.
-        gouge_velocity_2 = 0.
-        gouge_damping_1 = 0.
-        gouge_damping_2 = 0.
+        gouge_velocity_1 = 0.0
+        gouge_velocity_2 = 0.0
+        gouge_damping_1 = 0.0
+        gouge_damping_2 = 0.0
 
         velocity_model_handler = VelocityModel1D_SingleBlock(
-            x=spatial_axis,
-            sample_dimensions=sample_dimensions,
-            x_transmitter=transmitter_position,
-            x_receiver=receiver_position,
-            pzt_layer_width=pzt_layer_width,
-            pla_layer_width=pla_layer_width,
+            **domain,
             block_velocity=steel_velocity,
             pzt_velocity=pzt_velocity,
-            pla_velocity=pla_velocity,
             block_density=float(assembly_dict.get("density", 1.0)),
             pzt_density=float(assembly_dict.get("pzt_density", 1.0)),
-            pla_density=float(assembly_dict.get("pla_density", 1.0)),
         )
     else:
         raise ValueError(f"Unknown geometry_type: {geometry_type}.")
@@ -1015,68 +1009,9 @@ def build_material_model(
     )
 
 
-def shrink_grid_if_gouge_shrinks(
-    *,
-    assembly_dict: Dict[str, Any],
-    idx_dict: Dict[str, np.ndarray],
-    spatial_axis: np.ndarray,
-    dx: float,
-    velocity_model: np.ndarray,
-    damping_model: Optional[np.ndarray],
-    source_spatial_function: np.ndarray,
-    receiver_spatial_function: np.ndarray,
-    snap_thickness_to_grid: bool = True,
-) -> Tuple[
-    # updated assembly_dict (sample_dimensions may be snapped)
-    Dict[str, Any],
-    Dict[str, np.ndarray],       # updated idx_dict
-    np.ndarray,                  # new spatial_axis
-    np.ndarray,                  # new velocity_model
-    Optional[np.ndarray],        # new damping_model
-    np.ndarray,                  # new source_spatial_function
-    np.ndarray,                  # new receiver_spatial_function
-    np.ndarray,                  # removed_indices (old-grid indices removed)
-]:
-    """
-    Shrink the 1D grid ONLY if gouge thickness decreased, keeping dx
-    constant.
-
-    Mechanism:
-      - new N_gouge_i = round(thickness_i / dx)
-      - if new < old:
-          * remove (old-new) points from gouge_1 at its RIGHT end
-            (adjacent to central block)
-          * remove (old-new) points from gouge_2 at its LEFT end
-            (adjacent to central block)
-
-    Then delete those indices from all arrays and update idx_dict
-    accordingly.
-
-    IMPORTANT:
-      - This preserves dx and dt assumptions; you must ensure your time
-        axis uses fixed dt elsewhere.
-      - After shrinking, you should run ONE forward solve to refresh
-        wavefield/synthetic before the inversion loop.
-    """
-
-    # --------------------------- guards ---------------------------
-    if "gouge_1" not in idx_dict or "gouge_2" not in idx_dict:
-        raise ValueError("idx_dict must contain 'gouge_1' and 'gouge_2' keys.")
-
-    n_old = spatial_axis.size
-    if velocity_model.size != n_old:
-        raise ValueError(
-            "velocity_model length must match spatial_axis length.")
-    if damping_model is not None and damping_model.size != n_old:
-        raise ValueError(
-            "damping_model length must match spatial_axis length.")
-    if source_spatial_function.size != n_old:
-        raise ValueError(
-            "source_spatial_function length must match spatial_axis length.")
-    if receiver_spatial_function.size != n_old:
-        raise ValueError(
-            "receiver_spatial_function length must match spatial_axis length.")
-
+def _contraction_indices(
+    assembly_dict, idx_dict, spatial_axis, dx, snap_thickness_to_grid
+):
     # [side1, gouge1, central, gouge2, side2]
     sd = list(assembly_dict["sample_dimensions"])
     h1 = float(sd[1])
@@ -1086,15 +1021,9 @@ def shrink_grid_if_gouge_shrinks(
     if assembly_dict.get("embedding_mode", "legacy_stack") == "legacy_stack":
         side = assembly_dict["side1_params"]
         requested_length += 2.0 * float(side["pzt_layer_width"])
-        requested_length += 2.0 * float(side["pla_layer_width"])
     current_length = float(spatial_axis[-1] - spatial_axis[0])
     if np.isclose(requested_length, current_length, rtol=0.0, atol=0.51 * dx):
-        return (
-            assembly_dict, idx_dict, spatial_axis,
-            velocity_model, damping_model,
-            source_spatial_function, receiver_spatial_function,
-            np.array([], dtype=int)
-        )
+        return np.array([], dtype=int)
 
     g1 = np.asarray(idx_dict["gouge_1"], dtype=int)
     g2 = np.asarray(idx_dict["gouge_2"], dtype=int)
@@ -1107,12 +1036,7 @@ def shrink_grid_if_gouge_shrinks(
 
     # Only act on shrink (your requirement)
     if n1_new >= n1_old and n2_new >= n2_old:
-        return (
-            assembly_dict, idx_dict, spatial_axis,
-            velocity_model, damping_model,
-            source_spatial_function, receiver_spatial_function,
-            np.array([], dtype=int)
-        )
+        return np.array([], dtype=int)
 
     # Optionally snap thickness to exact grid multiple (recommended for
     # consistency)
@@ -1137,12 +1061,66 @@ def shrink_grid_if_gouge_shrinks(
     removed = np.unique(np.concatenate(remove_idx)).astype(int)
     removed.sort()
 
+    return removed
+
+
+def shrink_grid_if_gouge_shrinks(
+    *,
+    assembly_dict: Dict[str, Any],
+    idx_dict: Dict[str, np.ndarray],
+    spatial_axis: np.ndarray,
+    dx: float,
+    velocity_model: np.ndarray,
+    damping_model: Optional[np.ndarray],
+    source_spatial_function: np.ndarray,
+    receiver_spatial_function: np.ndarray,
+    snap_thickness_to_grid: bool = True,
+) -> Tuple[
+    # updated assembly_dict (sample_dimensions may be snapped)
+    Dict[str, Any],
+    Dict[str, np.ndarray],  # updated idx_dict
+    np.ndarray,  # new spatial_axis
+    np.ndarray,  # new velocity_model
+    Optional[np.ndarray],  # new damping_model
+    np.ndarray,  # new source_spatial_function
+    np.ndarray,  # new receiver_spatial_function
+    np.ndarray,  # removed_indices (old-grid indices removed)
+]:
+    """Delete nodes at the central faces while preserving dx and the clock.
+
+    Return the removed indices for density updates. Refresh the forward
+    state before proceeding with the next inversion step.
+    """
+    if "gouge_1" not in idx_dict or "gouge_2" not in idx_dict:
+        raise ValueError("idx_dict must contain 'gouge_1' and 'gouge_2' keys.")
+
+    n_old = spatial_axis.size
+    if velocity_model.size != n_old:
+        raise ValueError("velocity_model length must match spatial_axis length.")
+    if damping_model is not None and damping_model.size != n_old:
+        raise ValueError("damping_model length must match spatial_axis length.")
+    if source_spatial_function.size != n_old:
+        raise ValueError(
+            "source_spatial_function length must match spatial_axis length."
+        )
+    if receiver_spatial_function.size != n_old:
+        raise ValueError(
+            "receiver_spatial_function length must match spatial_axis length."
+        )
+
+    removed = _contraction_indices(
+        assembly_dict, idx_dict, spatial_axis, dx, snap_thickness_to_grid
+    )
     if removed.size == 0:
         return (
-            assembly_dict, idx_dict, spatial_axis,
-            velocity_model, damping_model,
-            source_spatial_function, receiver_spatial_function,
-            removed
+            assembly_dict,
+            idx_dict,
+            spatial_axis,
+            velocity_model,
+            damping_model,
+            source_spatial_function,
+            receiver_spatial_function,
+            removed,
         )
 
     # Delete those indices from the arrays.
@@ -1151,30 +1129,11 @@ def shrink_grid_if_gouge_shrinks(
     spatial_axis_new = x0 + np.arange(n_new) * dx
 
     velocity_new = np.delete(velocity_model, removed)
-    damping_new = None if damping_model is None else np.delete(
-        damping_model, removed)
+    damping_new = None if damping_model is None else np.delete(damping_model, removed)
     src_sp_new = np.delete(source_spatial_function, removed)
     rcv_sp_new = np.delete(receiver_spatial_function, removed)
 
-    # Map the remaining indices to the shortened grid.
-    # Create a mapping old_index -> new_index using a mask
-    keep_mask = np.ones(n_old, dtype=bool)
-    keep_mask[removed] = False
-    old_to_new = -np.ones(n_old, dtype=int)
-    old_to_new[keep_mask] = np.arange(keep_mask.sum(), dtype=int)
-
-    idx_new: Dict[str, np.ndarray] = {}
-    for k, arr in idx_dict.items():
-        a = np.asarray(arr, dtype=int)
-        # keep only indices not removed
-        a = a[keep_mask[a]]
-        # remap
-        a = old_to_new[a]
-        # clean
-        a = a[a >= 0]
-        idx_new[k] = a
-
-    print("shrinking")
+    idx_new = _retained_indices(idx_dict, n_old, removed)
     return (
         assembly_dict,
         idx_new,
@@ -1183,7 +1142,7 @@ def shrink_grid_if_gouge_shrinks(
         damping_new,
         src_sp_new,
         rcv_sp_new,
-        removed
+        removed,
     )
 
 
@@ -1271,7 +1230,10 @@ def dds_gouge_groove_travel_time(
 
 
 def compute_dds_travel_time(
-    assembly_dict, v_gouge_1=None, v_gouge_2=None, wave_type=None,
+    assembly_dict,
+    v_gouge_1=None,
+    v_gouge_2=None,
+    wave_type=None,
 ):
     side1 = assembly_dict["side1_params"]
     side2 = assembly_dict["side2_params"]
@@ -1282,12 +1244,14 @@ def compute_dds_travel_time(
     v_s2 = side2["velocity" + wave_type]
     v_sc = cent["velocity" + wave_type]
 
-    # The steel-only distances exclude groove thickness.
-    t_steel = (
-        (side1["z_pzt2grove"] - side1["h_grooves"]) / v_s1 +
-        (side2["z_pzt2grove"] - side2["h_grooves"]) / v_s2 +
-        (cent["z"] - 2 * cent["h_grooves"]) / v_sc
-    )
+    if "physical_blocks" in assembly_dict and wave_type == assembly_dict["wave_type"]:
+        t_steel = assembly_dict["steel_only_time_wave"]
+    else:
+        t_steel = (
+            (side1["z_pzt2grove"] - side1["h_grooves"]) / v_s1
+            + (side2["z_pzt2grove"] - side2["h_grooves"]) / v_s2
+            + (cent["z"] - 2 * cent["h_grooves"]) / v_sc
+        )
 
     if v_gouge_1 is None or v_gouge_2 is None:
         return t_steel
@@ -1297,7 +1261,11 @@ def compute_dds_travel_time(
 
     t_gouge = h1 / v_gouge_1 + h2 / v_gouge_2
     left, inner_left, inner_right, right = _dds_groove_times(
-        side1, cent, side2, (v_s1, v_sc, v_s2), (v_gouge_1, v_gouge_2),
+        side1,
+        cent,
+        side2,
+        (v_s1, v_sc, v_s2),
+        (v_gouge_1, v_gouge_2),
         _stiffness_ramp_time,
     )
     t_grooves = left + inner_left + inner_right + right
@@ -1316,7 +1284,6 @@ def _dds_assembly_velocities(assembly_dict):
     if assembly_dict.get("embedding_mode", "legacy_stack") == "legacy_stack":
         velocities.extend([
             assembly_dict["side1_params"]["pzt_velocity" + wt],
-            assembly_dict["side1_params"]["pla_velocity" + wt],
         ])
     return velocities
 
@@ -1424,8 +1391,12 @@ def with_dds_gouge_thicknesses(
 
     assembly_dict_guessed["gouge_thickness_1"] = h1
     assembly_dict_guessed["gouge_thickness_2"] = h2
-    sample_dimensions[1] = h1
-    sample_dimensions[3] = h2
+    if "physical_blocks" in assembly_dict:
+        updated = physical_dds(assembly_dict).with_gouge_thicknesses(h1, h2)
+        sample_dimensions = list(updated.layer_thicknesses_cm)
+    else:
+        sample_dimensions[1] = h1
+        sample_dimensions[3] = h2
     assembly_dict_guessed["sample_dimensions"] = sample_dimensions
     return assembly_dict_guessed
 
@@ -1459,3 +1430,15 @@ def with_common_gouge_density(
         }
     )
     return candidate
+
+
+def _retained_indices(idx_dict, n_old, removed):
+    """Map each surviving node onto its index in the contracted axis."""
+    keep = np.ones(n_old, dtype=bool)
+    keep[removed] = False
+    indices = np.cumsum(keep) - 1
+    retained = {}
+    for key, values in idx_dict.items():
+        array = np.asarray(values, dtype=int)
+        retained[key] = indices[array[keep[array]]]
+    return retained

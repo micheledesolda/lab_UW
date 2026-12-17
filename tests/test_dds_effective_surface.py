@@ -19,14 +19,12 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
             x_transmitter=0.0,
             x_receiver=total_length,
             pzt_layer_width=pzt_width,
-            pla_layer_width=10.0 * pzt_width,
             h_groove_side=0.05,
             h_groove_central=0.05,
             block_velocity={"side1": 0.57, "central": 0.56, "side2": 0.55},
             gouge_velocity=(0.35, 0.37),
             gouge_damping=(0.001, 0.002),
             pzt_velocity=9.0,
-            pla_velocity=8.0,
             include_transducer_layers=False,
         )
 
@@ -74,33 +72,44 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
         side2 = {"h_grooves": 0.08, "velocity_s": 0.55, "density_g_cm3": 7.85}
         assembly = {
             "side1_params": {
-                "h_grooves": 0.05, "velocity_s": 0.57, "density_g_cm3": 7.85,
+                "h_grooves": 0.05,
+                "velocity_s": 0.57,
+                "density_g_cm3": 7.85,
             },
             "central_params": {
-                "h_grooves": 0.05, "velocity_s": 0.56, "density_g_cm3": 4.5,
+                "h_grooves": 0.05,
+                "velocity_s": 0.56,
+                "density_g_cm3": 4.5,
             },
             "density_model_enabled": True,
             "gouge_density_1": 2.2,
             "gouge_density_2": 2.2,
             "central_density": 99.0,
             "side2_params": side2,
-            "gouge_velocity_1": 0.35, "gouge_velocity_2": 0.37,
-            "gouge_damping_1": 0.001, "gouge_damping_2": 0.002,
+            "gouge_velocity_1": 0.35,
+            "gouge_velocity_2": 0.37,
+            "gouge_damping_1": 0.001,
+            "gouge_damping_2": 0.002,
         }
         model = build_material_model(
-            geometry_type="dds", embedding_mode="effective_surface",
-            assembly_dict=assembly, wave_type="_s",
+            geometry_type="dds",
+            embedding_mode="effective_surface",
+            assembly_dict=assembly,
+            wave_type="_s",
             spatial_axis=np.linspace(0, sum(dimensions), 421),
-            sample_dimensions=dimensions, transmitter_position=0.0,
-            receiver_position=sum(dimensions), pzt_layer_width=0.0,
-            pla_layer_width=0.0, side2_params=side2,
+            sample_dimensions=dimensions,
+            transmitter_position=0.0,
+            receiver_position=sum(dimensions),
+            pzt_layer_width=0.0,
+            side2_params=side2,
         ).handler
         np.testing.assert_allclose(
             model.layer_starts,
-            [0, .95, 1., 1.1, 1.15, 3.05, 3.1, 3.2, 3.28, 4.2],
+            [0, 0.95, 1.0, 1.1, 1.15, 3.05, 3.1, 3.2, 3.28, 4.2],
         )
         np.testing.assert_array_equal(
-            model.density_array[model.idx_dict["central_block"]], 4.5,
+            model.density_array[model.idx_dict["central_block"]],
+            4.5,
         )
 
     def test_effective_surface_is_independent_of_pzt_dimensions(self):
@@ -110,7 +119,6 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
         np.testing.assert_array_equal(model_a.damping_array, model_b.damping_array)
         np.testing.assert_array_equal(trace_a, trace_b)
         self.assertEqual(model_a.idx_dict["pzt_1"].size, 0)
-        self.assertEqual(model_a.idx_dict["pla_2"].size, 0)
 
 
 if __name__ == "__main__":

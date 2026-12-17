@@ -1,12 +1,13 @@
 """Configuration resolution independent of the laboratory data."""
-from copy import deepcopy
 import io
 import json
-from pathlib import Path
 import pickle
 import runpy
 import sys
+from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -255,13 +256,13 @@ def test_filter_preserves_cutoff_modes(lower, upper):
      ("folder", "adaptive_inversion.output_subdirectory")],
 )
 def test_cli_rejects_invalid_control_before_experiment_io(
-    document, tmp_path, monkeypatch, capsys, case, message,
+    document, tmp_path, monkeypatch, capsys, case, message
 ):
     import local_optimization_FWI_velocity_1D as driver
-    from lab_uw.workflows import dds
-    from lab_uw.execution import selection
     from lab_uw.configuration import experiment
     from lab_uw.data_io.paths import ProjectPaths
+    from lab_uw.execution import selection
+    from lab_uw.workflows import dds
 
     control = tmp_path / "control.json"
     document["experiment"]["base_directory"] = "experiment"
@@ -270,23 +271,22 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     elif case == "ordering":
         document["profiles"]["common"]["frequency_cutoff_mhz"] = 0.1
     elif case == "folder":
-        document["record_selection"]["adaptive_runner"][
-            "output_subdirectory"
-        ] = "../escape"
+        document["record_selection"]["adaptive_runner"]["output_subdirectory"] = (
+            "../escape"
+        )
     else:
         policy = _legacy_control(document)
         if case == "density":
             policy["parameterization"] = "velocity_damping"
     control.write_text(json.dumps(document), encoding="utf-8")
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("Validation crossed an execution boundary")
+    unexpected = Mock(side_effect=AssertionError("Unexpected I/O"))
 
     for owner, method in (
         (driver.UltrasonicDataHandler, "read_stf_hdf5"),
         (driver.UltrasonicDataHandler, "read_tsv"),
         (dds.MechanicalDataHandler, "find_and_load"),
-        (dds.BlockMetadataHandler, "load_blocks_metadata"),
+        (dds.BlockMetadataHandler, "open"),
         (dds, "load_source"),
         (ProjectPaths, "list_files"),
         (selection, "prepare_params"),
@@ -294,9 +294,8 @@ def test_cli_rejects_invalid_control_before_experiment_io(
         (Path, "mkdir"),
     ):
         monkeypatch.setattr(owner, method, unexpected)
-    monkeypatch.setattr(sys, "argv", [
-        str(driver.__file__), "--config", str(control), "--validate-config",
-    ])
+    argv = [driver.__file__, "--config", str(control), "--validate-config"]
+    monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as exited:
         runpy.run_path(driver.__file__, run_name="__main__")
     assert exited.value.code == 2
