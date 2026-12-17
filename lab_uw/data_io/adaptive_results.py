@@ -905,15 +905,14 @@ def apply_checkpoint_runtime(simulation, runtime, *, observed_waveform=None):
     for name, value in runtime["grid"].items():
         setattr(simulation.grid_handler, name, deepcopy(value))
     for name, value in runtime["simulation_time"].items():
-        setattr(simulation.sim_time_handler, name, deepcopy(value))
+        key = "maximum_nu" if name == "max_alpha" else name
+        setattr(simulation.sim_time_handler, key, deepcopy(value))
     for name, value in runtime["simulation"].items():
         if name != "observed_waveform" or observed_waveform is None:
             setattr(simulation, name, deepcopy(value))
     if observed_waveform is not None:
         simulation.observed_waveform = np.asarray(observed_waveform).copy()
-    simulation.source_handler.time_function = runtime[
-        "source_time_function"
-    ].copy()
+    simulation.source_handler.time_function = runtime["source_time_function"].copy()
 
 
 def capture_local_continuation_state(

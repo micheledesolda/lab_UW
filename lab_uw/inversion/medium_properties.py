@@ -460,7 +460,7 @@ def _plot_accepted_local_result(
     """Render the published local inversion products in file creation order."""
     record_output_directory = pathlib.Path(output_path)
     record_output_directory.mkdir(parents=True, exist_ok=True)
-    waveform_path, velocity_path, damping_path = (
+    wave_path, velocity_path, damping_path = (
         inversion_plots._local_inversion_plot_paths(
             record_output_directory, label, name_prefix=name_prefix
         )
@@ -470,24 +470,19 @@ def _plot_accepted_local_result(
         sp_simulated=synthetic_waveform,
         sp_recorded=observed_waveform,
         misfit_interval=misfit_interval,
-        outfile_path=waveform_path,
+        outfile_path=wave_path,
     )
+    handler = model.velocity_model_handler
     for quantity, path in (("velocity", velocity_path), ("damping", damping_path)):
-        handler = model.velocity_model_handler
-        handler.plot(
-            model=getattr(handler, f"{quantity}_array"),
-            outfile_path=path,
-            quantity=quantity,
-        )
+        inversion_plots.plot_material_field(handler, path, quantity)
     inversion_plots._plot_local_misfit_history(
         model.local_inversion_history,
-        waveform_path.with_name(f"{waveform_path.name}_misfit_vs_iterations.png"),
+        wave_path.with_name(f"{wave_path.name}_misfit_vs_iterations.png"),
         spectral_gamma=model.spectral_gamma,
     )
     if invert_density:
-        inversion_plots.density_plot(
-            model, waveform_path.with_name(f"{waveform_path.name}_density_model.png")
-        )
+        density_path = wave_path.with_name(f"{wave_path.name}_density_model.png")
+        inversion_plots.plot_material_field(handler, density_path, "density")
     plt.close("all")
 
 

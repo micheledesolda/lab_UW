@@ -30,6 +30,7 @@ from lab_uw.modeling.fd1d import (
     sample_receiver,
 )
 from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.materials import MaterialModel1D
 from lab_uw.modeling.medium import HomogeneousMedium
 from lab_uw.modeling.operators import Receiver1D, Source1D
 from lab_uw.validation.reference.case import ReferenceCase
@@ -183,21 +184,6 @@ class ReferenceForwardResult:
         }
 
 
-def _layered_velocity(
-    spatial_axis: np.ndarray,
-    geometry: ReferenceGeometry,
-) -> np.ndarray:
-    pzt = geometry.pzt_thickness_cm
-    speed = geometry.pzt_velocity_cm_per_us
-    layers = (pzt, geometry.steel_thickness_cm, pzt)
-    velocities = np.array([speed, geometry.steel_velocity_cm_per_us, speed])
-    ends = np.cumsum(layers)
-    # Right-continuous assignment gives every node exactly one material.
-    layer_index = np.searchsorted(ends, spatial_axis, side="right")
-    layer_index = np.minimum(layer_index, velocities.size - 1)
-    return velocities[layer_index]
-
-
 def _domain_and_positions(
     geometry: ReferenceGeometry,
     config: ReferenceForwardConfig,
@@ -270,6 +256,23 @@ def run_reference_forward(
     return result
 
 
+def _reference_material(grid, geometry, config):
+    """Use normalized density for the reference waveform operator."""
+    width = 0.0
+    pzt = None
+    if config.embedding_mode == "full_area_pzt_stack":
+        width = geometry.pzt_thickness_cm
+        pzt = (geometry.pzt_velocity_cm_per_us, 1.0)
+    grid._partition(
+        ("block",),
+        (geometry.steel_thickness_cm,),
+        "legacy_stack" if width else "effective_surface",
+        width,
+    )
+    solid = (geometry.steel_velocity_cm_per_us, 1.0)
+    return MaterialModel1D._block(grid, solid, pzt)
+
+
 def _reference_domain(case, geometry, config, stop_time_us):
     total_length, source_position, receiver_position = _domain_and_positions(
         geometry, config
@@ -284,11 +287,7 @@ def _reference_domain(case, geometry, config, stop_time_us):
         grid_len=total_length,
         ppt=config.points_per_wavelength,
     )
-    x = grid.spatial_axis
-    if config.embedding_mode == "free_steel":
-        velocity = np.full(x.size, geometry.steel_velocity_cm_per_us, dtype=float)
-    else:
-        velocity = _layered_velocity(x, geometry)
+    velocity = _reference_material(grid, geometry, config).velocity_array
 
     observed_relative = case.observed_time_us - case.observed_time_us[0]
     if stop_time_us is not None:
@@ -300,7 +299,7 @@ def _reference_domain(case, geometry, config, stop_time_us):
         observed_time=observed_relative,
         dx=grid.dx,
         max_velocity=max(speeds),
-        max_alpha=0.0,
+        maximum_nu=0.0,
         cfl_factor=config.cfl_factor,
     )
 

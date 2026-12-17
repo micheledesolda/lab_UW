@@ -185,6 +185,7 @@ control-depth = 3
     "UltrasonicModeler._prepare_fd_problem",
     "UltrasonicModeler._bind_geometry",
     "UltrasonicModeler._transducer_operators",
+    "UltrasonicModeler._spatial_grid",
 ]
 "lab_uw/processing/_memmap.py" = [
     "block_rows",
@@ -365,6 +366,7 @@ control-depth = 3
     "DDS.core_travel_time_us",
     "DDS.with_gouges",
     "DDS.with_gouge_thicknesses",
+    "DDS.region_thicknesses_cm",
 ]
 "lab_uw/modeling/geometry.py" = [
     "_numerical_block",
@@ -373,7 +375,6 @@ control-depth = 3
     "_physical_layer",
     "physical_dds",
     "_dds_densities",
-    "_dds_material",
     "build_material_model",
     "_contraction_indices",
     "shrink_grid_if_gouge_shrinks",
@@ -381,28 +382,27 @@ control-depth = 3
     "_dds_assembly_velocities",
     "with_dds_gouge_thicknesses",
     "_retained_indices",
-    "VelocityModel1DBase.__init__",
-    "VelocityModel1DBase.plot",
-    "VelocityModel1D_SingleBlock.__init__",
-    "VelocityModel1D_SingleBlock.compute_layer_positions",
-    "VelocityModel1D_SingleBlock.define_region_indices",
-    "VelocityModel1D_SingleBlock.assign_densities",
-    "VelocityModel1D_SingleBlock.assign_velocities",
-    "VelocityModel1D_SingleBlock.apply_smoothing_between",
-    "VelocityModel1D_DDS.__init__",
-    "VelocityModel1D_DDS._assign_densities",
-    "VelocityModel1D_DDS.compute_layer_positions",
-    "VelocityModel1D_DDS.define_region_indices",
-    "VelocityModel1D_DDS.assign_velocities",
-    "VelocityModel1D_DDS.assign_densities",
-    "VelocityModel1D_DDS.apply_smoothing_between",
-    "VelocityModel1D_SingleBlock.build_velocity_model",
-    "VelocityModel1D_DDS.build_velocity_model",
-    "VelocityModel1D_DDS.assign_groove_damping",
-    "_require_elastic_solid",
+    "stiffness_ramp_travel_time",
 ]
 "lab_uw/modeling/grid.py" = [
     "model_grid_length",
+    "_count",
+    "_resolution",
+    "_physical_regions",
+    "Grid1D.__init__",
+    "Grid1D.from_medium",
+    "Grid1D.interval_count",
+    "Grid1D.length_cm",
+    "Grid1D.transition_regions",
+    "Grid1D._partition",
+    "Grid1D._check_geometry",
+    "Grid1D.region_indices",
+    "Grid1D.region_coordinates",
+    "Grid1D.normalized_position",
+    "SimulationTime.__init__",
+    "SimulationTime.maximum_dt",
+    "SimulationTime._prepare_clock",
+    "SimulationTime._aligned_ticks",
 ]
 "lab_uw/modeling/interfaces/forward.py" = [
     "forward_with_bank",
@@ -448,13 +448,13 @@ control-depth = 3
 ]
 "lab_uw/validation/reference/forward.py" = [
     "load_reference_geometry",
-    "_layered_velocity",
     "_domain_and_positions",
     "run_reference_forward",
     "_reference_domain",
     "_reference_operators",
     "_simulate_reference",
     "ReferenceGeometry.validate",
+    "_reference_material",
 ]
 "lab_uw/validation/synthetic/models.py" = [
     "build_dds_assembly",
@@ -467,6 +467,7 @@ control-depth = 3
     "ModelPlotter._annotate_region",
     "ModelPlotter._label_contacts",
     "ModelPlotter._mark_sensors",
+    "ModelPlotter.plot_density",
 ]
 "lab_uw/workflows/dds.py" = [
     "prepare_dds_assembly",
@@ -477,4 +478,67 @@ control-depth = 3
     "_validate_saved_profiles",
     "_require_same_mount",
     "_validate_resume_seeds",
+]
+"lab_uw/inversion/medium_properties.py" = [
+    "_plot_accepted_local_result",
+]
+"lab_uw/modeling/materials.py" = [
+    "require_elastic_solid",
+    "_solid",
+    "_sample",
+    "_layer",
+    "_transducer_properties",
+    "_edge",
+    "_ramp",
+    "_checked",
+    "MaterialModel1D.__init__",
+    "MaterialModel1D.x",
+    "MaterialModel1D.idx_dict",
+    "MaterialModel1D.from_medium",
+    "MaterialModel1D._block",
+    "MaterialModel1D._dds",
+    "MaterialModel1D.with_properties",
+]
+"lab_uw/validation/elastic/benchmark.py" = [
+    "_resolved_grid",
+]
+"lab_uw/validation/synthetic/cli.py" = [
+    "_model_state",
+]
+"lab_uw/data_io/adaptive_results.py" = [
+    "apply_checkpoint_runtime",
+]
+"lab_uw/visualization/inversion.py" = [
+    "plot_material_field",
+]
+"tests/test_discretization.py" = [
+    "catalog",
+    "steel",
+    "medium",
+    "test_closed_homogeneous_grid_and_equivalent_resolutions",
+    "test_resolution_must_be_unique_and_physical",
+    "test_clock_closes_on_observation_samples",
+    "test_clock_rejects_instability_and_incompatible_observation_times",
+    "test_record_10938_region_memberships_and_intrinsic_coordinates",
+    "test_profiles_are_sampled_in_physical_space_and_trials_do_not_mutate",
+    "test_grid_reuse_requires_the_same_physical_partition",
+    "test_asymmetric_singleton_ramps_preserve_field_specific_rules",
+    "test_explicit_stack_uses_mounted_pair_and_keeps_both_endpoints",
+    "test_prior_checkpoint_restores_viscosity_bound_without_a_public_alias",
+]
+"tests/test_dds_effective_surface.py" = [
+    "DDSEffectiveSurfaceTests._model_and_trace",
+    "DDSEffectiveSurfaceTests.test_dds_forward_uses_both_lateral_groove_heights",
+]
+"tests/test_physical_media.py" = [
+    "test_synthetic_binary_exact_endpoint_without_backing",
+    "test_reference_and_single_block_interfaces",
+    "_single",
+    "_dds_fields",
+    "test_dds_catalog_to_nodal_fields",
+    "test_one_node_receiver_keeps_its_material",
+    "test_absent_pzt_does_not_claim_a_single_block_endpoint",
+]
+"tests/test_fd1d_core.py" = [
+    "FiniteDifferenceCoreTests.test_kelvin_voigt_clock_satisfies_combined_stability_bound",
 ]

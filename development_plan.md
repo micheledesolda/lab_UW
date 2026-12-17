@@ -33,7 +33,7 @@ the intended destination of each responsibility.
 - Interventions 1–3 are complete. Inspection phase B includes the approved
   dependency migration. The cumulative patch is `../inspection.patch`
   against `8ed0e9a`. The design baseline for intervention 4 is
-  `22abfbe`. The 4A candidate against `f8d95c3` awaits independent review.
+  `22abfbe`. 4A is committed as `95d21a3`. Only 4B.1 is under review.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -137,9 +137,9 @@ English guide. The coupled numerical block forward, measured residual
 correction, full transfer to DDS and its consistent derivative are open
 scientific work. They are separate from equivalence of the migration.
 
-### Physical measurement chain (intervention 4, design only)
+### Physical measurement chain (intervention 4)
 
-The four proposed commits below each require the design review above.
+Review 4A, 4B.1, 4B.2, 4C and 4D as separate commits.
 The same physical description supports analytical and numerical predictions,
 calibration experiments and DDS inversions. Define it independently of grids,
 optimizers and rendering. Preserve behavior at fixed inputs throughout the
@@ -179,9 +179,9 @@ The record adapter still supplies measured gaps and the five dimensions
 used by existing consumers. Calling modeling from execution.selection
 would add a responsibility cycle. The modeler constructs the physical
 DDS from these inputs before grid creation and checks solid lengths.
-Retire the duplicated physical calculation in 4B. Move record selection
-to the external driver in intervention 6. `VelocityModel1D_DDS.compute_layer_positions` retains numerical
-coordinates and shares the physical region split with DDS.
+Retire the duplicated physical calculation in 4B.2. Move record selection
+to the external driver in intervention 6. Grid1D now partitions the
+ordered physical regions supplied by DDS.
 
 - Order from Tx to Rx is `side1, gouge1, central, gouge2, side2`. Each
   solid is a homogeneous medium with its own geometry, material and toothed
@@ -205,7 +205,7 @@ coordinates and shares the physical region split with DDS.
   regions, core and full travel times and predicted windows with the
   existing assembly, including unequal lateral blocks.
 
-**4A candidate and migration.** `modeling/medium.py` and `modeling/dds.py`
+**4A implementation and migration.** `modeling/medium.py` and `modeling/dds.py`
 implement the physical contract. See `docs/experiment_control.md` for the
 executable example and field migration. The three DDS controls select
 `configs/modeling/blocks.json` version 1. `BlockMetadataHandler.open`
@@ -277,7 +277,8 @@ steel template to external on_bench_STF2 remains unverified.
   Responsibility cycle edges stayed at 130 and forbidden imports at 25.
   The gate found no increases. The earlier ordinary suite passed 600
   tests with two PCA plotting warnings. The final targeted run passed
-  149 tests including 21 physical media cases. The 95 comparisons
+  149 tests including 21 physical media cases. Independent pre-commit
+  verification passed all 616 tests. The 95 comparisons
   remained exact. Sphinx and diff checks passed.
 
 **Materials.** Allow scalars and spatial profiles. In DDS units, density
@@ -320,7 +321,83 @@ transition law links them. Report effective and intrinsic properties
 separately throughout inversion and analysis. No subtraction of metal
 velocity is justified without a validated homogenization law.
 
-#### 4B. Discretization, thickness evolution and profile transport
+#### 4B.1. Spatial and temporal discretization and material assignment
+
+**Three independent discretizations.** Physical profiles describe measured
+or prescribed properties at their own coordinates. The propagation grid
+resolves the shortest wavelength, interfaces and numerical error budget.
+The inverse problem may estimate fewer parameters on another spatial
+basis. Refine the propagation grid independently of the inverse resolution.
+Keep the propagation grid fixed during material trials when appropriate.
+
+- `modeling/grid.py` owns the closed spatial axis, region memberships and
+  the observation-aligned Kelvin–Voigt clock. See the executable examples
+  and units in `docs/experiment_control.md`. A prescribed dx bounds the
+  realized spacing from above. Physical lengths stay unchanged.
+- `modeling/materials.py` replaces VelocityModel1DBase and both subclasses
+  with MaterialModel1D. Sample prescribed profiles linearly at local
+  physical positions within their support. Scalar properties remain
+  uniform. Independently assigned nodal transition fields are allowed.
+  This sampling step implies no transport law between acquisitions.
+- The modeler uses the physical DDS for unsnapped catalog assemblies
+  with scalar material inputs. Existing numerical records, snapped or
+  already nodal models and diagnostic transfer-matrix partitions use
+  the same partition and material kernels through the remaining
+  `geometry.build_material_model` decoder. The homogeneous reference uses
+  the common block assignment with normalized density. Multimodal traces
+  still come from the transfer matrices. Their nodal ramps are diagnostic.
+- Migrated the local material renderer and the two time-bound reports.
+  Read the old checkpoint clock key max_alpha as maximum_nu only at
+  the persistence boundary. No optimizer or grid evolution changes.
+- Verification against `95d21a3` repeats the 95 comparisons in 4A.
+  A second comparison covers 730 arrays including memberships,
+  c, rho, nu and axes. Use both embeddings, scalar and nodal gouge
+  fields, lateral teeth 0.05/0.08 cm, 8 to 640 intervals, PPW
+  4/8/12/16/64 and maximum nu 0/0.00005/0.0002. Tests cover prescription,
+  rejected domains, isolated trial fields, single-node transitions,
+  endpoints and checkpoint decoding. Sixteen further outputs cover the
+  0.025 cm S sensor with synthetic velocity and the synthetic 0.0625 cm
+  endpoint probe. Of 841 outputs, 827 match exactly. The 14 changed arrays
+  contain 18 intentional corrections to speed and kinematic viscosity at
+  single-node exits (groove_cb1 and groove_sb2). Use the last sampled
+  gouge node there, preserving the starting density. The historical code
+  used the first sample in both directions. All forward and local inversion
+  comparisons in this set remain exact. This does not validate resolution.
+- Both clocks reject observations off the simulation ticks (tolerance
+  1e-8 ticks), preventing automatic truncation of the final observation.
+  If the original automatic estimate fails, retry using the mean interval
+  over the full duration and require a constant integer stride. At 12,000
+  observations spaced by 0.01 µs, origins 0 and -5 µs retain their original
+  axes. Origins 18 and 100 µs recover a stable step of 0.00125 µs for
+  dx = 0.003 cm, maximum speed 0.32 cm/µs and maximum nu 0.0005 cm²/µs.
+  All 37 focused cases passed. The gate found no new or increased findings.
+  The remaining geometry module spans 651 lines (previously 1,444) and
+  retains the legacy consumers described below.
+
+#### 4B.2. Grid evolution, material transfer and remaining consumers
+
+**Design only.** Prefer `next_grid = grid.adapt(next_medium)` followed by
+`initial_model = accepted_model.transfer_to(next_grid, method="restrict")`.
+The grid owns the old-to-new correspondence. The material model transfers
+all fields including density. Source and receiver own their spatial
+operators. Inversion owns masks and nodal bounds. Transfer these consistently
+without manual indexing in the external scripts. Expansion, physical
+interpolation and affine transport each require an explicit policy.
+
+- Replace the grid edits in `inversion.medium_properties`,
+  `inversion.instrument_response` and `execution.reuse` together.
+  `_shrink_calibration_grid` currently catches BaseException and silently
+  ignores failures. It drops nodes from velocity and damping but omits
+  density. Verify both local calibration routines, error behavior and
+  partial writes before changing this discrepancy.
+- Retire the numerical assembly decoder, model_grid_length, duplicate
+  binding logic and the writable x/idx_dict accessors after migrating
+  continuation, ordinary resume, checkpoint I/O, synthetic inputs and
+  the diagnostic partition. Rebuild derived memberships after grid
+  evolution. Preserve prior archived data. Resolve the historical
+  block/steel_block key mismatch in inversion. Rewrite any affected
+  oversized callers under the existing gate. Add no dependencies on
+  workflows or execution and remove replaced code at its last caller.
 
 Keep the measured value, physical model thickness and grid representation
 separate. Apply the mechanical convention in DDS preparation below through
@@ -331,9 +408,9 @@ rounding back into the measurement or physical geometry.
 - Retire the duplicate derivation of the five dimensions in
   `execution.selection`, the solid time sum in `solid_assembly`, the
   dictionary fallback in `compute_dds_travel_time` and repeated core
-  lengths in `region_lengths`. Project from DDS once. Remove mutable
+  lengths outside `DDS.region_thicknesses_cm`. Project from DDS once. Remove mutable
   `physical_blocks`, `side1_params`, `central_params`, `side2_params`
-  and `sample_dimensions` as competing sources of geometry in 4B.
+  and `sample_dimensions` as competing sources of geometry in 4B.2.
   Keep serialization at the persistence boundary during 7–8 migration.
 - Validate interface convergence before changing legacy inclusive
   overlaps or disjoint effective intervals. Check grid phase, exact
@@ -1087,6 +1164,9 @@ Keep the same PNG/JSON pairing, skip rules and CSV append behavior.
 
 ## 4. Global search
 
+Intervention 7 must keep candidate parameter sampling independent of the
+forward grid in 4B.1. Carry the basis and mapping into the accepted seed.
+
 **Inspection dependencies.** Move gain-scan spectral figure requests from `_plot_gain_scan_best_fits`
 to the global script. Modeler output ownership is covered in 4D.
 
@@ -1127,6 +1207,12 @@ to the global script. Modeler output ownership is covered in 4D.
   density bound do not establish unique properties.
 
 ## 5. Local inversion
+
+For intervention 8, a linear parameter map `m_fd = P @ m_inv` requires
+`gradient_inv = P.T @ gradient_fd` under the discrete Euclidean product.
+Use the corresponding Jacobian transpose for nonlinear constitutive
+maps, including dependent transitions. Preserve the objective and gradient
+scaling. This parameterization is outside intervention 4B.
 
 **Inspection dependencies.** Migrate STF annotations in `execution.local`, `workflows.continuation` and
 `workflows.ordinary_resume` with the local input contract. Move adaptive
@@ -1194,6 +1280,11 @@ callers, preserving restart and parent-only publication behavior.
   from formulation. Record failed predictions alongside successful ones.
 
 ## 7. Numerical validation
+
+Intervention 10 must check the intervention 8 mapping with dot products
+and directional finite differences, including nonlinear chain rules.
+Vary profile sampling, propagation resolution and inversion resolution
+independently. Establish forward convergence before interpreting recovery.
 
 - **User objective.** Quantify forward accuracy, inverse recovery and
   resolution for declared operators and conditions.

@@ -645,3 +645,93 @@ change or cannot be verified. Archive the exact catalog alongside controls.
 The explicit PZT domain now terminates in receiver PZT. Even a formerly
 zero-width backing could affect an inclusive endpoint and velocity limits.
 Recompute such references before comparing predictions.
+
+## Sampling media for 1D propagation
+
+Continue from the specimen and DDS example above. The following material
+values and bandwidth illustrate the API. They do not establish calibration
+or adequate experimental resolution.
+
+```python
+import numpy as np
+from lab_uw.modeling.grid import Grid1D, SimulationTime
+from lab_uw.modeling.materials import MaterialModel1D
+
+steel_grid = Grid1D.from_medium(steel, intervals=500)
+steel_fields = MaterialModel1D.from_medium(steel, steel_grid, wave_type="S")
+
+first = medium.gouge1.with_properties(
+    normalized_position=[0.0, 0.5, 1.0],
+    c_s=[0.14, 0.12, 0.14], rho=1.9, nu=0.0002,
+)
+second = medium.gouge2.with_properties(c_s=0.14, rho=1.9, nu=0.0002)
+dds = medium.with_gouges(first, second)
+grid = Grid1D.from_medium(
+    dds, minimum_velocity=0.10, maximum_frequency=2.0, points_per_wavelength=12,
+)
+fields = MaterialModel1D.from_medium(dds, grid, wave_type="S", transition="ramp")
+time = np.arange(0.0, 7.0, 0.025)
+clock = SimulationTime(time, grid.dx, max_velocity=0.32, maximum_nu=0.0005)
+for name in grid.transition_regions:
+    nodes = grid.region_indices(name)
+    print(name, grid.region_coordinates(name), fields.velocity_array[nodes])
+
+fine = Grid1D.from_medium(dds, dx=0.003)
+print(fine.requested_dx, fine.dx, fine.interval_count)
+fixed = SimulationTime(time, fine.dx, max_velocity=0.32, maximum_nu=0.0005, dt=0.001)
+```
+
+Choose exactly one resolution. The wavelength bound is
+`(minimum_velocity / maximum_frequency) / points_per_wavelength` in cm
+for speed in cm/µs and frequency in MHz. For this bound or a prescribed
+`dx`, use at least two intervals and round the required count up. The
+realized step is the full domain length divided by that count. An explicit
+integer count directly fixes the resolution and leaves `requested_dx`
+unset. N intervals have N+1 nodes, including both ends.
+
+The default effective domain starts at the entry bond. Passing
+`embedding="legacy_stack"` and `pzt_thickness_cm` extends the axis on
+both sides. Supply matching mounted sensor records keyed by `tx` and
+`rx` in `transducers` for explicit layers. Effective regions own their
+left endpoint. The last region includes the final node. Explicit layers
+retain closed, potentially overlapping memberships and the historical
+field assignment order. A zero-width PZT has no nodes. A single terminal
+node retains the receiver material.
+
+Numerical fields are vectors of length `grid.total_grid_points`.
+`velocity_array`, `density_array` and `damping_array` carry cm/µs, g/cm³
+and kinematic viscosity in cm²/µs respectively. Setting
+`density_model_enabled=False` selects the unit-density operator.
+Profile samples use strictly increasing normalized physical coordinates
+in [0, 1]. Evaluate linearly at `(x - left) / (right - left)` within
+the region. Reject extrapolation. This operation does not move an
+accepted profile to a new acquisition. The ramp interpolates squared
+speed, density and kinematic viscosity in contact order. Ramps use the facing
+numerical gouge sample (first at entry, last at exit). A physical endpoint
+can lie between nodes or belong to the next region. For example, two
+samples at normalized positions 0 and 0.5 of a linear 0.10 to 0.18 cm/µs
+profile give an exit speed of 0.14 cm/µs. A one-node ramp takes speed and
+kinematic viscosity from that facing sample and keeps the starting density
+(solid at entry, sampled gouge at exit). Transfer matrices use their own propagation operator.
+
+Use `fields.with_properties(velocity=c, density=rho, nu=nu)` for a trial
+with prescribed full nodal vectors on the same grid. Omitted arrays are
+copied. This retains independently inverted effective transitions.
+The number of physical profile samples, propagation nodes and inversion
+parameters can differ. The inverse parameter mapping remains future work.
+
+The clock uses µs and the upper bounds on speed and kinematic viscosity.
+Choose bounds valid throughout the search. With CFL factor C (default 0.4)
+the clock requires `max_velocity**2 * dt**2 + 2 * maximum_nu * dt <= (C * dx)**2`.
+The automatic step divides the first observation interval into the minimum
+stable integer number of steps. If that estimate misses observation ticks,
+retry using the full duration divided by the number of observation intervals.
+This limits accumulated subtraction error at nonzero origins. Accept the retry
+only with a constant integer stride and the same alignment tolerance.
+Prescribed steps are never re-estimated. Both automatic and prescribed steps must
+place every distinct observation on a distinct simulation tick relative
+to the first observation (absolute tolerance 1e-8 ticks).
+
+The axis starts at zero and includes the rounded final tick. Incompatible
+axes raise an error. For observations at 0, 0.01 and 0.021 µs with an
+automatic step of 0.01 µs, prescribe a stable aligned step such as 0.001 µs.

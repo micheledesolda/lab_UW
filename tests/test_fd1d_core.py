@@ -150,7 +150,7 @@ class FiniteDifferenceCoreTests(unittest.TestCase):
             observed_time=np.arange(0.0, 2.0, 0.1),
             dx=0.1,
             max_velocity=0.5,
-            max_alpha=0.01,
+            maximum_nu=0.01,
             cfl_factor=0.4,
         )
         number = (

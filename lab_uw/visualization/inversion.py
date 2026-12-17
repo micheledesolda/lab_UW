@@ -727,24 +727,23 @@ class InversionPlotter(PlotStyle):
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
 
-def density_plot(sim, output_path):
-    fig, ax = plt.subplots(figsize=(9, 4), constrained_layout=True)
-    x = np.asarray(sim.grid_handler.spatial_axis) * 10.0
-    ax.plot(
-        x, sim.velocity_model_handler.density_array, color="tab:purple", lw=1.5
-    )
-    for key in ("gouge_1", "gouge_2"):
-        ii = sim.velocity_model_handler.idx_dict[key]
-        if len(ii):
-            ax.axvspan(x[ii[0]], x[ii[-1]], color="tab:orange", alpha=0.13)
-    ax.set(
-        xlabel="Position [mm]",
-        ylabel=r"Density [g/cm$^3$]",
-        title="Density profile: orange regions are the gouge layers",
-    )
-    ax.grid(alpha=0.2)
-    fig.savefig(str(output_path), dpi=180)
-    plt.close(fig)
+def plot_material_field(model, path: Path, quantity: str) -> None:
+    """Render one accepted physical field on its current numerical axis."""
+    from .models import ModelPlotter
+
+    plotter = ModelPlotter()
+    if quantity == "density":
+        plotter.plot_density(model.x, model.density_array, model.idx_dict, str(path))
+    else:
+        plotter.plot_velocity_model(
+            x=model.x,
+            c=getattr(model, f"{quantity}_array"),
+            idx_dict=model.idx_dict,
+            dx=model.grid.dx,
+            pzt_layer_width=model.grid.pzt_thickness_cm,
+            outfile_path=path,
+            quantity=quantity,
+        )
 
 
 def plot_live_local_result(simulation, assembly, spectral, output, **products):

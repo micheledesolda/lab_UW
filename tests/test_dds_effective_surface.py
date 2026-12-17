@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from lab_uw.modeling.fd1d import finite_difference_1d_receiver_trace
-from lab_uw.modeling.geometry import VelocityModel1D_DDS, build_material_model
+from lab_uw.modeling.geometry import build_material_model
 from lab_uw.modeling.grid import Grid1D
 from lab_uw.modeling.operators import Receiver1D, Source1D
 
@@ -13,19 +13,23 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
         dimensions = (1.0, 0.10, 2.0, 0.10, 1.0)
         total_length = float(sum(dimensions))
         grid = Grid1D(cmin=0.30, fmax=1.0, grid_len=total_length, ppt=10)
-        model = VelocityModel1D_DDS(
-            x=grid.spatial_axis,
+        assembly = dict(
             sample_dimensions=dimensions,
-            x_transmitter=0.0,
-            x_receiver=total_length,
+            side1_params=dict(h_grooves=0.05, velocity_s=0.57),
+            central_params=dict(h_grooves=0.05, velocity_s=0.56),
+            side2_params=dict(h_grooves=0.05, velocity_s=0.55),
+            gouge_velocity_1=0.35,
+            gouge_velocity_2=0.37,
+            gouge_damping_1=0.001,
+            gouge_damping_2=0.002,
+        )
+        model = build_material_model(
+            grid,
+            assembly,
+            geometry_type="dds",
+            embedding_mode="effective_surface",
+            wave_type="_s",
             pzt_layer_width=pzt_width,
-            h_groove_side=0.05,
-            h_groove_central=0.05,
-            block_velocity={"side1": 0.57, "central": 0.56, "side2": 0.55},
-            gouge_velocity=(0.35, 0.37),
-            gouge_damping=(0.001, 0.002),
-            pzt_velocity=9.0,
-            include_transducer_layers=False,
         )
 
         nt, dt = 1000, 0.01
@@ -91,20 +95,19 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
             "gouge_damping_1": 0.001,
             "gouge_damping_2": 0.002,
         }
+        grid = Grid1D(grid_len=sum(dimensions), intervals=420)
+        assembly["sample_dimensions"] = dimensions
         model = build_material_model(
+            grid,
+            assembly,
             geometry_type="dds",
             embedding_mode="effective_surface",
-            assembly_dict=assembly,
             wave_type="_s",
-            spatial_axis=np.linspace(0, sum(dimensions), 421),
-            sample_dimensions=dimensions,
-            transmitter_position=0.0,
-            receiver_position=sum(dimensions),
             pzt_layer_width=0.0,
-            side2_params=side2,
-        ).handler
+        )
+
         np.testing.assert_allclose(
-            model.layer_starts,
+            model.grid.layer_starts,
             [0, 0.95, 1.0, 1.1, 1.15, 3.05, 3.1, 3.2, 3.28, 4.2],
         )
         np.testing.assert_array_equal(

@@ -36,6 +36,9 @@ Experiment paths
 .. automodule:: lab_uw.modeling.grid
    :members:
 
+.. automodule:: lab_uw.modeling.materials
+   :members:
+
 .. automodule:: lab_uw.modeling.operators
    :members:
 

@@ -243,11 +243,11 @@ def _resolved_grid(sim):
     report = {
         "scheduler_cfl_factor": timing.cfl_factor,
         "scheduler_cfl_squared_indicator": (
-            (timing.max_velocity * step / dx)**2
-            + 2 * timing.max_alpha * step / dx**2
+            (timing.max_velocity * step / dx) ** 2
+            + 2 * timing.maximum_nu * step / dx**2
         ),
         "material_cfl_squared_indicator": (
-            (velocity.max() * step / dx)**2 + 2 * damping * step / dx**2
+            (velocity.max() * step / dx) ** 2 + 2 * damping * step / dx**2
         ),
         "operator_weights": {
             "source_integral": float(dx * source_weights.sum()),
@@ -256,11 +256,10 @@ def _resolved_grid(sim):
             ),
             "receiver_sum": float(receiver_weights.sum()),
             "receiver_off_endpoint_l1_fraction": float(
-                np.abs(receiver_weights[:-1]).sum()
-                / np.abs(receiver_weights).sum()
+                np.abs(receiver_weights[:-1]).sum() / np.abs(receiver_weights).sum()
             ),
             "source_endpoint_force_coefficient": float(
-                model.density_array[0] * dx/2 * source_weights[0]
+                model.density_array[0] * dx / 2 * source_weights[0]
             ),
         },
         "dx_cm": sim.grid_handler.dx,

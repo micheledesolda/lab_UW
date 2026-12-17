@@ -79,13 +79,17 @@ class DDS(Medium):
         return self.gouge1.length_cm + self.gouge2.length_cm
 
     @property
-    def region_boundaries_cm(self) -> tuple[float, ...]:
-        lengths = region_lengths(
+    def region_thicknesses_cm(self) -> tuple[float, ...]:
+        return region_lengths(
             self.layer_thicknesses_cm,
             self.side1.tooth_height_cm,
             self.central.tooth_height_cm,
             self.side2.tooth_height_cm,
         )
+
+    @property
+    def region_boundaries_cm(self) -> tuple[float, ...]:
+        lengths = self.region_thicknesses_cm
         return (*tuple(accumulate(lengths[:-1], initial=0.0)), self.length_cm)
 
     @property

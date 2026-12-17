@@ -458,7 +458,7 @@ def _model_state(simulation, label, arrays):
         "num_x": grid.total_grid_points,
         "num_t": timing.num_t,
         "velocity_limits_cm_us": [grid.cmin, timing.max_velocity],
-        "maximum_damping_for_time_grid_cm2_us": timing.max_alpha,
+        "maximum_damping_for_time_grid_cm2_us": timing.maximum_nu,
         "regions": model.idx_dict,
         "operators": {
             "embedding_mode": simulation.embedding_mode,

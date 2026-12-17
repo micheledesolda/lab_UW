@@ -675,3 +675,27 @@ class ModelPlotter(PlotStyle):
 
         fig.tight_layout()
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
+
+    def plot_density(
+        self,
+        x_cm: np.ndarray,
+        density: np.ndarray,
+        indices: Dict[str, np.ndarray],
+        output_path: str,
+    ) -> None:
+        """Render density with both gouge interiors highlighted."""
+        fig, ax = plt.subplots(figsize=(9, 4), constrained_layout=True)
+        x = np.asarray(x_cm) * 10.0
+        ax.plot(x, density, color="tab:purple", lw=1.5)
+        for key in ("gouge_1", "gouge_2"):
+            ii = indices[key]
+            if len(ii):
+                ax.axvspan(x[ii[0]], x[ii[-1]], color="tab:orange", alpha=0.13)
+        ax.set(
+            xlabel="Position [mm]",
+            ylabel=r"Density [g/cm$^3$]",
+            title="Density profile: orange regions are the gouge layers",
+        )
+        ax.grid(alpha=0.2)
+        fig.savefig(str(output_path), dpi=180)
+        plt.close(fig)

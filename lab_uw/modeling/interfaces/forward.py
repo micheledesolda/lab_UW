@@ -223,7 +223,7 @@ def _validate_bank_domain(args, total):
 
 
 def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
-    from ..geometry import VelocityModel1D_DDS
+    from ..geometry import build_material_model
     from ..grid import Grid1D
     from ..operators import Receiver1D, Source1D
 
@@ -233,28 +233,13 @@ def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
     grid = Grid1D(
         velocity, args["frequency_cutoff"], total, args["points_per_wavelength"] or 8
     )
-    vblocks = {
-        k: METALS[m]["cp" if mode == 0 else "cs"] / 10
-        for k, m in [("side1", "steel"), ("central", "titanium"), ("side2", "steel")]
-    }
-    vm = VelocityModel1D_DDS(
-        x=grid.spatial_axis,
-        sample_dimensions=assembly["sample_dimensions"],
-        x_transmitter=0.0,
-        x_receiver=total,
-        h_groove_side=0.05,
-        h_groove_central=0.05,
+    vm = build_material_model(
+        grid,
+        assembly,
+        geometry_type="dds",
+        embedding_mode="effective_surface",
+        wave_type="_p" if mode == 0 else "_s",
         pzt_layer_width=0.0,
-        block_velocity=vblocks,
-        gouge_velocity=(velocity, velocity),
-        gouge_damping=(float(row.get("damping_cm2_us", 0.0)),) * 2,
-        pzt_velocity=vblocks["side1"],
-        block_density={
-            region: assembly[f"{region}_params"]["density_g_cm3"]
-            for region in ("side1", "central", "side2")
-        },
-        gouge_density=(row["rho"], row["rho"]),
-        include_transducer_layers=False,
     )
     vm.diagnostic_partition_only = True
     sh = Source1D(

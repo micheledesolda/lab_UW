@@ -2,7 +2,7 @@
 
 import pathlib
 from copy import deepcopy
-from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -15,11 +15,8 @@ from lab_uw.inversion.objective import (
 )
 from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.forward import propagate_receiver_trace
-from lab_uw.modeling.geometry import (
-    VelocityModel1D_DDS,
-    VelocityModel1D_SingleBlock,
-)
 from lab_uw.modeling.grid import Grid1D, SimulationTime, model_grid_length
+from lab_uw.modeling.materials import MaterialModel1D, require_elastic_solid
 from lab_uw.modeling.operators import Receiver1D, Source1D
 from lab_uw.processing.spectra import compare_arrival_spectra
 from lab_uw.processing.windows import sample_interval_mask
@@ -41,7 +38,7 @@ class _FDPreparation(NamedTuple):
 
     grid_handler: Grid1D
     sim_time_handler: SimulationTime
-    velocity_model_handler: VelocityModel1D_DDS | VelocityModel1D_SingleBlock
+    velocity_model_handler: MaterialModel1D
     source_handler: Source1D
     receiver_handler: Receiver1D
     num_x: int
@@ -122,7 +119,7 @@ class UltrasonicModeler:
     ) -> Tuple[
         np.ndarray,  # synthetic_waveform
         Optional[np.ndarray],  # wavefield_forward; None in receiver-only mode
-        Union[VelocityModel1D_DDS, VelocityModel1D_SingleBlock],
+        MaterialModel1D,
         SimulationTime,
         Grid1D,
         Source1D,
@@ -340,20 +337,11 @@ class UltrasonicModeler:
         """Bind geometry, sample the medium and place Tx and Rx on the FD domain."""
         assembly_dict = self.assembly_dict
         maximum_damping = self.maximum_damping
-        pzt_layer_width, side2_params, maximum_damping = self._bind_geometry(
+        pzt_layer_width, medium, maximum_damping = self._bind_geometry(
             assembly_dict, maximum_damping
         )
-        total_length = model_grid_length(
-            self.sample_dimensions,
-            self.embedding_mode,
-            pzt_layer_width,
-        )
-        grid_handler = Grid1D(
-            cmin=self.minimum_velocity,
-            fmax=self.frequency_cutoff,
-            grid_len=total_length,
-            ppt=self.points_per_wavelength,
-        )
+        grid_handler = self._spatial_grid(medium, pzt_layer_width)
+        total_length = grid_handler.length_cm
         spatial_axis = grid_handler.spatial_axis
         dx = grid_handler.dx
         num_x = grid_handler.total_grid_points
@@ -362,27 +350,32 @@ class UltrasonicModeler:
             observed_time=self.observed_time,
             dx=dx,
             max_velocity=self.maximum_velocity,
-            max_alpha=maximum_damping,
+            maximum_nu=maximum_damping,
         )
         simulation_time = sim_time_handler.simulation_time
         dt = sim_time_handler.dt
         num_t = sim_time_handler.num_t
 
-        material = geometry.build_material_model(
-            geometry_type=self.geometry_type,
-            embedding_mode=self.embedding_mode,
-            assembly_dict=assembly_dict,
-            wave_type=self.wave_type,
-            spatial_axis=spatial_axis,
-            sample_dimensions=self.sample_dimensions,
-            transmitter_position=self.transmitter_position,
-            receiver_position=self.receiver_position,
-            pzt_layer_width=pzt_layer_width,
-            side2_params=side2_params,
-        )
-        velocity_model_handler = material.handler
-        gouge_velocity_1, gouge_velocity_2 = material.gouge_velocity
-        gouge_damping_1, _ = material.gouge_damping
+        if medium is not None:
+            velocity_model_handler = MaterialModel1D.from_medium(
+                medium,
+                grid_handler,
+                wave_type=self.wave_type[-1].upper(),
+                density_model_enabled=assembly_dict.get("density_model_enabled", False),
+                transducers=assembly_dict["mounted_sensors"],
+            )
+        else:
+            velocity_model_handler = geometry.build_material_model(
+                grid_handler,
+                assembly_dict,
+                geometry_type=self.geometry_type,
+                embedding_mode=self.embedding_mode,
+                wave_type=self.wave_type,
+                pzt_layer_width=pzt_layer_width,
+            )
+        gouge_velocity_1 = assembly_dict.get("gouge_velocity_1", 0.0)
+        gouge_velocity_2 = assembly_dict.get("gouge_velocity_2", 0.0)
+        gouge_damping_1 = assembly_dict.get("gouge_damping_1", 0.0)
 
         velocity_model = velocity_model_handler.velocity_array
         damping_model = velocity_model_handler.damping_array
@@ -410,36 +403,54 @@ class UltrasonicModeler:
             gouge_damping_1=gouge_damping_1,
         )
 
+    def _spatial_grid(self, medium, width):
+        if medium is not None:
+            return Grid1D.from_medium(
+                medium,
+                minimum_velocity=self.minimum_velocity,
+                maximum_frequency=self.frequency_cutoff,
+                points_per_wavelength=self.points_per_wavelength,
+                embedding=self.embedding_mode,
+                pzt_thickness_cm=width,
+            )
+        length = model_grid_length(self.sample_dimensions, self.embedding_mode, width)
+        return Grid1D(
+            self.minimum_velocity,
+            self.frequency_cutoff,
+            length,
+            self.points_per_wavelength,
+        )
+
     def _bind_geometry(self, assembly_dict, maximum_damping):
-        # Keep the physical gaps independent of the snapped grid dimensions.
-        if "physical_blocks" in assembly_dict:
-            medium = geometry.physical_dds(assembly_dict)
-            lengths = tuple(assembly_dict["sample_dimensions"][::2])
-            if lengths != medium.layer_thicknesses_cm[::2]:
-                raise ValueError("Numerical and physical block lengths differ")
         self.wave_type = assembly_dict["wave_type"]
         self.sample_dimensions = assembly_dict["sample_dimensions"]
         self.transmitter_position = assembly_dict.get("transmitter_position", 0.0)
         self.receiver_position = assembly_dict.get("receiver_position", 0.0)
-
-        if self.geometry_type.lower() == "dds":
-            # Double-Direct-Shear geometry
-            side1_params = assembly_dict["side1_params"]
-            side2_params = assembly_dict["side2_params"]
-            if self.embedding_mode == "effective_surface":
-                pzt_layer_width = 0.0
-            else:
-                pzt_layer_width = side1_params["pzt_layer_width"]
-
-        elif self.geometry_type.lower() == "block":
-            # Single-block geometry
-            side2_params = None
-            pzt_layer_width = assembly_dict["pzt_layer_width"]
-            maximum_damping = 0.0
-
-        else:
+        if self.geometry_type.lower() == "block":
+            return assembly_dict["pzt_layer_width"], None, 0.0
+        if self.geometry_type.lower() != "dds":
             raise ValueError(f"Unknown geometry_type: {self.geometry_type}.")
-        return pzt_layer_width, side2_params, maximum_damping
+        width = (
+            0.0
+            if self.embedding_mode == "effective_surface"
+            else assembly_dict["side1_params"]["pzt_layer_width"]
+        )
+        medium = None
+        if "physical_blocks" in assembly_dict:
+            for name in ("side1", "central", "side2"):
+                require_elastic_solid(assembly_dict[name + "_params"].get("nu"))
+            medium = geometry.physical_dds(assembly_dict)
+            lengths = tuple(self.sample_dimensions)
+            if lengths[::2] != medium.layer_thicknesses_cm[::2]:
+                raise ValueError("Numerical and physical block lengths differ")
+            # Already snapped or nodal continuation inputs are numerical state.
+            if lengths != medium.layer_thicknesses_cm or any(
+                np.ndim(assembly_dict[f"gouge_{field}_{i}"])
+                for field in ("velocity", "damping")
+                for i in (1, 2)
+            ):
+                medium = None
+        return width, medium, maximum_damping
 
     def _transducer_operators(
         self, total_length, pzt_layer_width, simulation_time, dt, spatial_axis, dx
@@ -605,15 +616,11 @@ class UltrasonicModeler:
             )
         incompatible = []
         if self.boundary_condition != "legacy_fixed":
-            incompatible.append(
-                f"boundary_condition={self.boundary_condition!r}"
-            )
+            incompatible.append(f"boundary_condition={self.boundary_condition!r}")
         if self.source_injection != "legacy_increment":
             incompatible.append(f"source_injection={self.source_injection!r}")
         if self.receiver_quantity != "displacement":
-            incompatible.append(
-                f"receiver_quantity={self.receiver_quantity!r}"
-            )
+            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
         if incompatible:
             details = ", ".join(incompatible)
             raise NotImplementedError(
@@ -640,15 +647,11 @@ class UltrasonicModeler:
 
         incompatible = []
         if self.boundary_condition != "free":
-            incompatible.append(
-                f"boundary_condition={self.boundary_condition!r}"
-            )
+            incompatible.append(f"boundary_condition={self.boundary_condition!r}")
         if self.source_injection != "body_force":
             incompatible.append(f"source_injection={self.source_injection!r}")
         if self.receiver_quantity != "velocity":
-            incompatible.append(
-                f"receiver_quantity={self.receiver_quantity!r}"
-            )
+            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
         if self.absorbing:
             incompatible.append("absorbing=True")
         if incompatible:
@@ -759,8 +762,7 @@ class UltrasonicModeler:
 
         if self.synthetic_waveform is None:
             raise RuntimeError(
-                "No forward-simulation results. "
-                "Call `forward_simulation()` first."
+                "No forward-simulation results. Call `forward_simulation()` first."
             )
         self._require_legacy_adjoint_configuration()
 
@@ -806,8 +808,7 @@ class UltrasonicModeler:
 
         if self.synthetic_waveform is None:
             raise RuntimeError(
-                "No forward-simulation results. "
-                "Call `forward_simulation()` first."
+                "No forward-simulation results. Call `forward_simulation()` first."
             )
         self._require_legacy_adjoint_configuration()
 

@@ -13,18 +13,18 @@ import pytest
 from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.geometry import (
-    VelocityModel1D_SingleBlock,
     _numerical_block,
     build_material_model,
     solid_assembly,
 )
 from lab_uw.modeling.grid import Grid1D
+from lab_uw.modeling.materials import MaterialModel1D
 from lab_uw.modeling.medium import GougeLayer, HomogeneousMedium, Medium
 from lab_uw.validation.reference.forward import (
     ReferenceForwardConfig,
     ReferenceGeometry,
     _domain_and_positions,
-    _layered_velocity,
+    _reference_material,
     load_reference_geometry,
 )
 
@@ -146,7 +146,9 @@ def test_synthetic_binary_exact_endpoint_without_backing(boundary):
     )
     span, tx, rx = _domain_and_positions(geometry, config)
     assert (span, tx, rx) == (0.625, 0.0625, 0.5625)
-    speeds = _layered_velocity(np.array([0.0, tx, 0.25, rx, span]), geometry)
+    grid = Grid1D(grid_len=span, intervals=4)
+    grid.spatial_axis = np.array([0.0, tx, 0.25, rx, span])
+    speeds = _reference_material(grid, geometry, config).velocity_array
     np.testing.assert_array_equal(speeds, [0.425, 0.5, 0.5, 0.425, 0.425])
 
 
@@ -198,12 +200,12 @@ def test_reference_and_single_block_interfaces(wave, width, speed):
     geometry = ReferenceGeometry("synthetic", wave, 0.5, 0.5, width, speed)
     edges = np.cumsum([0.0, width, 0.5, width])
     x = _boundary_nodes(edges)
-    model = VelocityModel1D_SingleBlock(
-        x, (0.5,), 0, 0, width, 0.5, speed, block_density=7.85, pzt_density=7.1
-    )
+    model = _single(x, width, speed)
     block = (x >= edges[1]) & (x < edges[2])
     expected = np.where(block, 0.5, speed)
-    np.testing.assert_array_equal(_layered_velocity(x, geometry), expected)
+    cfg = ReferenceForwardConfig(embedding_mode="full_area_pzt_stack")
+    ref = _reference_material(model.grid, geometry, cfg)
+    np.testing.assert_array_equal(ref.velocity_array, expected)
     np.testing.assert_array_equal(model.velocity_array, expected)
     np.testing.assert_array_equal(model.density_array, np.where(block, 7.85, 7.1))
 
@@ -221,19 +223,24 @@ def _stack_inputs(blocks, wave, density):
     return entries, sensors
 
 
+def _single(x, width, speed):
+    grid = Grid1D(grid_len=x[-1], intervals=len(x) - 1)
+    grid.spatial_axis = x
+    grid._partition(("block",), (0.5,), "legacy_stack", width)
+    return MaterialModel1D._block(grid, (0.5, 7.85), (speed, 7.1) if width else None)
+
+
 def _dds_fields(assembly, x, width):
+    grid = Grid1D(grid_len=x[-1], intervals=len(x) - 1)
+    grid.spatial_axis = x
     return build_material_model(
+        grid,
         geometry_type="dds",
         embedding_mode=assembly["embedding_mode"],
-        assembly_dict=assembly,
+        assembly_dict=dict(assembly, sample_dimensions=[1.615, 0.08, 3.0, 0.08, 1.615]),
         wave_type=assembly["wave_type"],
-        spatial_axis=x,
-        sample_dimensions=[1.615, 0.08, 3.0, 0.08, 1.615],
-        transmitter_position=0,
-        receiver_position=0,
         pzt_layer_width=width,
-        side2_params=assembly["side2_params"],
-    ).handler
+    )
 
 
 @pytest.mark.parametrize("wave,width,speed", [("P", 0.05, 0.425), ("S", 0.025, 0.19)])
@@ -257,8 +264,8 @@ def test_dds_catalog_to_nodal_fields(blocks, wave, width, speed, embedding):
     edges = np.cumsum([0.0, *([width, *layers, width] if stack else layers)])
     x = _boundary_nodes(edges)
     model = _dds_fields(assembly, x, projected)
-    np.testing.assert_array_equal(model.layer_starts, edges)
-    for i, name in enumerate(model.layer_names):
+    np.testing.assert_array_equal(model.grid.layer_starts, edges)
+    for i, name in enumerate(model.grid.region_names):
         end = edges[i + 1]
         inside = (x >= edges[i]) & (
             (x <= end) if stack or end == edges[-1] else (x < end)
@@ -300,9 +307,7 @@ def test_explicit_stack_requires_density_only_for_variable_density(blocks):
 def test_one_node_receiver_keeps_its_material(blocks, wave, width, speed):
     """Probe under-resolution with synthetic density and S velocity."""
     x = np.linspace(0, 0.5 + 2 * width, 6)
-    single = VelocityModel1D_SingleBlock(
-        x, (0.5,), 0, 0, width, 0.5, speed, block_density=7.85, pzt_density=7.1
-    )
+    single = _single(x, width, speed)
     entries, sensors = _stack_inputs(blocks, wave, 7.1)
     assembly = solid_assembly(entries, sensors, "_" + wave.lower(), "legacy_stack")
     assembly.update(
@@ -346,17 +351,7 @@ def _check_dds_transitions(model, entries, wave):
 
 
 def test_absent_pzt_does_not_claim_a_single_block_endpoint():
-    model = VelocityModel1D_SingleBlock(
-        np.linspace(0, 0.5, 6),
-        (0.5,),
-        0,
-        0,
-        0,
-        0.5,
-        0.19,
-        block_density=7.85,
-        pzt_density=7.1,
-    )
+    model = _single(np.linspace(0, 0.5, 6), 0.0, 0.19)
     assert model.idx_dict["pzt_1"].size == model.idx_dict["pzt_2"].size == 0
     np.testing.assert_array_equal(model.velocity_array, 0.5)
     np.testing.assert_array_equal(model.density_array, 7.85)
