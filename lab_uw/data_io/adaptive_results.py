@@ -839,12 +839,11 @@ def load_pickle_stream(pkl_path: Path, *, fields=None) -> list[dict]:
 
 
 def enrich_local_checkpoint(state, simulation):
-    """Add O(nx+nt) runtime data; the existing continuation fields are
-    unchanged.
-    """
+    """Save schema 1 runtime fields without transient adaptation state."""
+    grid = vars(simulation.grid_handler)
     runtime = {
         "schema": 1,
-        "grid": deepcopy(vars(simulation.grid_handler)),
+        "grid": {k: deepcopy(grid[k]) for k in grid if not k.startswith("_")},
         "simulation_time": deepcopy(vars(simulation.sim_time_handler)),
         "source_time_function": simulation.source_handler.time_function.copy(),
         "simulation": {},

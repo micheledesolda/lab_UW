@@ -735,3 +735,87 @@ to the first observation (absolute tolerance 1e-8 ticks).
 The axis starts at zero and includes the rounded final tick. Incompatible
 axes raise an error. For observations at 0, 0.01 and 0.021 µs with an
 automatic step of 0.01 µs, prescribe a stable aligned step such as 0.001 µs.
+
+### Sequential DDS initialization on a fixed lattice (4B.2a)
+
+Start with a prepared FD modeler whose grid was built from a physical DDS.
+The measured input is the thickness of **one** layer in mm. For an
+acquisition with the same observation clock and mounting, prepare the
+next numerical chain before replacing the accepted model.
+
+```python
+medium = modeler.medium
+h = measured_thickness_mm / 10
+next_medium = medium.with_gouge_thicknesses(h, h)
+next_modeler = modeler.with_medium(next_medium)
+next_grid = next_modeler.grid_handler
+print(next_medium.gouge1.thickness_cm, next_grid.region_thickness_cm("gouge_1"))
+```
+
+The returned chain has independent fields, Tx/Rx weights and time samples.
+It has no current observation, synthetic trace, misfit or wavefield.
+Update the acquisition and inversion inputs separately. The five operational
+inversion, reuse and restart paths still use their previous initialization.
+Do not pass an adapted chain into those legacy paths or treat it as an
+exact restart. The schema 1 checkpoint excludes transient grid identity
+and adaptation data. Physical profiles with prescribed normalized positions
+require explicit replacement via `DDS.with_gouges` when changing thickness.
+
+Use `adapt` and `with_medium` only for geometry changes. They compare
+the two layers' physical prescriptions, including profile coordinates.
+This leaves independently estimated nodal fields free to differ from
+their initialization. To prescribe a different material at the same
+physical thickness, reconstruct the fields explicitly. For example, on
+an effective-surface S model with physical density enabled:
+
+```python
+replacement = next_medium.with_gouges(
+    next_medium.gouge1.with_properties(c_s=0.20), next_medium.gouge2
+)
+rebuilt = MaterialModel1D.from_medium(replacement, next_grid, wave_type="S")
+```
+
+Reconstruction checks the physical region lengths and the stored
+numerical partition independently. It resamples the prescriptions and
+rebuilds the ramps, discarding independent nodal estimates in the new
+fields. A replacement gets its own grid binding. Use `rebuilt.grid`
+for further adaptations. The original model and grid remain unchanged.
+
+For a diagnostic on a prepared chain the same operations are available
+individually. Each transfer requires the actual originating grid.
+
+```python
+next_grid = modeler.grid_handler.adapt(next_medium)
+initial = modeler.velocity_model_handler.transfer_to(next_grid, method="affine")
+tx = modeler.source_handler.transfer_to(next_grid)
+rx = modeler.receiver_handler.transfer_to(next_grid)
+```
+
+- The transmitting end stays fixed. Physical central and receiving blocks
+  translate by dh1 and dh1 + dh2. Each numerical gap keeps its realized
+  span while the requested thickness is within 0.51 dx. Otherwise it
+  changes by whole intervals, preserving the original subcell offset of
+  rigid interfaces. Round the target count to nearest even after removing
+  that offset. Keep at least one nominal interval and one existing sample.
+  A layer initially at six or seven intervals retains that count at 6.5 dx.
+  Always read the physical dimensions from DDS. A closed legacy interval
+  can contain both endpoints and thus one more sample than intervals.
+- Transfer the three nodal arrays (cm/µs, g/cm³, cm²/µs) by linear
+  interpolation in each numerical layer's local normalized coordinate.
+  Hold the nearest available sample at an unsampled end. A singleton
+  extends constantly. Empty source layers fail. Unchanged partitions
+  copy exactly. Keep the existing shared-node ownership and transfer
+  inverted teeth and solid properties by local index. The density seed
+  implies no mass balance. A normalized initialization does not predict
+  deformation or prevent cumulative smoothing of narrow bands.
+- For a restriction comparison use
+  `modeler.with_medium(next_medium, transfer="central_boundary")`.
+  Drop samples next to the central block and reject insertion in either
+  gap. This reproduces the old restriction on matching disjoint partitions.
+  The old total-length guard could miss redistribution or count a shared
+  endpoint as another interval.
+- Spatial operators must be supported on their respective rigid ends.
+  Their weights move by the numerical block offset without renormalization.
+  A changed block, incompatible grid, unsupported operator or violated
+  resolution or stability bound requires a new preparation. No automatic
+  time resampling or solver execution occurs during adaptation.

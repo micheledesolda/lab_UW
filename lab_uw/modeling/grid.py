@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import copy, deepcopy
+from hashlib import blake2b
 from numbers import Integral
 
 import numpy as np
@@ -62,6 +64,9 @@ class Grid1D:
         dx: float | None = None,
     ):
         _positive(grid_len, "grid_len")
+        self._medium = None
+        self._origin = None
+        self._generation = object()
         self.grid_len = float(grid_len)
         self.cmin, self.fmax, self.ppt = cmin, fmax, ppt
         count, self.requested_dx = _resolution(
@@ -108,6 +113,10 @@ class Grid1D:
             dx=dx,
         )
         grid._partition(names, thicknesses, embedding, pzt_thickness_cm)
+        grid._medium = medium
+        grid._initial_starts = grid.layer_starts.copy()
+        grid._offsets = np.zeros_like(grid.layer_starts, dtype=int)
+        grid._prepared = grid._signature()
         return grid
 
     @property
@@ -148,20 +157,134 @@ class Grid1D:
             self.idx_dict.setdefault(name, np.empty(0, dtype=int))
 
     def _check_geometry(self, medium):
-        names, lengths = _physical_regions(medium)
-        width = self.pzt_thickness_cm
-        if width:
-            names = ("pzt_1", *names, "pzt_2")
-            lengths = (width, *lengths, width)
-        if self.region_names != names or not np.array_equal(
-            self.layer_starts, np.cumsum((0.0, *lengths))
+        """Check exact physical spans separately from the prepared lattice."""
+        if self.medium is None or _physical_regions(self.medium) != _physical_regions(
+            medium
         ):
             raise ValueError("Grid and physical regions differ")
+        if self._signature() != self._prepared:
+            raise ValueError("Modified numerical partition or adaptation provenance")
+
+    def _for_medium(self, medium):
+        """Bind a replacement prescription without modifying the accepted grid."""
+        self._check_geometry(medium)
+        if medium is self.medium:
+            return self
+        grid = deepcopy(self)
+        grid._medium = medium
+        grid._prepared = grid._signature()
+        return grid
+
+    @property
+    def medium(self) -> Medium | None:
+        """Physical input for this generation, independent of lattice rounding."""
+        return self._medium
+
+    def region_thickness_cm(self, name: str) -> float:
+        """Return the realized numerical span, independent of endpoint ownership."""
+        i = self.region_names.index(name)
+        return float(self.layer_starts[i + 1] - self.layer_starts[i])
+
+    def _gap_change(self, name, thickness):
+        """Keep the original subcell phase when adding or removing intervals."""
+        span = self.region_thickness_cm(name)
+        tolerance = 4 * np.spacing(self.length_cm) / self.dx
+        difference = (thickness - span) / self.dx
+        if abs(difference) <= 0.51 + tolerance:
+            return 0
+        # Round the target interval count, keeping any initial subcell offset.
+        intervals = max(1, int(np.floor(span / self.dx + 0.5 + tolerance)))
+        phase = span / self.dx - intervals
+        if abs(phase) <= tolerance:
+            phase = 0.0
+        target = int(np.rint(thickness / self.dx - phase))
+        minimum = max(1 - self.idx_dict[name].size, 1 - intervals)
+        return max(minimum, target - intervals)
+
+    def _signature(self):
+        """Identify one prepared partition, including its mutable legacy arrays."""
+        return (
+            self._generation,
+            self._origin,
+            self.medium,
+            self.grid_len,
+            blake2b(self._initial_starts).digest(),
+            blake2b(self._offsets).digest(),
+            self.total_grid_points,
+            self.embedding,
+            self.pzt_thickness_cm,
+            self.dx,
+            self.region_names,
+            blake2b(self.layer_starts).digest(),
+            blake2b(self.spatial_axis).digest(),
+            tuple((k, blake2b(v).digest()) for k, v in self.idx_dict.items()),
+        )
+
+    def _require_origin(self, grid):
         if (
-            self.spatial_axis[0] != 0.0
-            or self.length_cm != medium.length_cm + 2 * width
+            grid is None
+            or self._origin is not grid._generation
+            or grid._signature() != grid._prepared
+            or self._signature() != self._prepared
         ):
-            raise ValueError("Grid and physical lengths differ")
+            raise ValueError("Incompatible originating grid")
+
+    def _check_prescriptions(self, next_medium):
+        """Compare physical inputs only. Accepted nodal estimates may differ."""
+        for role in ("gouge1", "gouge2"):
+            old, new = getattr(self.medium, role), getattr(next_medium, role)
+            for name in ("rho", "c_s", "c_p", "nu", "normalized_position"):
+                if not np.array_equal(getattr(old, name), getattr(new, name)):
+                    raise ValueError(
+                        f"Changed {role}.{name} requires MaterialModel1D.from_medium"
+                    )
+
+    def adapt(self, next_medium: DDS) -> Grid1D:
+        """Return a fixed-dx DDS partition with independent layer hysteresis."""
+        if not isinstance(self.medium, DDS) or not isinstance(next_medium, DDS):
+            raise ValueError("Adaptation requires a physical DDS grid")
+        if any(
+            getattr(self.medium, k) != getattr(next_medium, k)
+            for k in ("side1", "central", "side2")
+        ):
+            raise ValueError("Adaptation requires unchanged rigid blocks")
+        if self._signature() != self._prepared:
+            raise ValueError("Modified grid requires reconstruction")
+        self._check_prescriptions(next_medium)
+        changes = {
+            "gouge_1": self._gap_change("gouge_1", next_medium.gouge1.length_cm),
+            "gouge_2": self._gap_change("gouge_2", next_medium.gouge2.length_cm),
+        }
+        grid = copy(self)
+        grid._medium = next_medium
+        grid._origin = self._generation
+        grid._generation = object()
+        grid.idx_dict = {}
+        grid.layer_starts = self.layer_starts.copy()
+        grid._offsets = self._offsets.copy()
+        shift = 0
+        for i, name in enumerate(self.region_names):
+            nodes = self.idx_dict[name]
+            delta = changes.get(name, 0)
+            if delta:
+                if not nodes.size:
+                    raise ValueError("Cannot adapt an unresolved gouge")
+                nodes = nodes[0] + np.arange(nodes.size + delta)
+            grid.idx_dict[name] = nodes + shift
+            shift += delta
+            grid._offsets[i + 1] += shift
+            grid.layer_starts[i + 1] = (
+                self._initial_starts[i + 1] + grid._offsets[i + 1] * self.dx
+            )
+        for name in ("pzt_1", "pzt_2"):
+            grid.idx_dict.setdefault(name, np.empty(0, dtype=int))
+        grid.total_grid_points += shift
+        grid.spatial_axis = np.arange(grid.total_grid_points) * self.dx
+        if not shift:
+            grid.spatial_axis = self.spatial_axis.copy()
+        grid.grid_len = grid.length_cm
+        grid._prepared = grid._signature()
+        return grid
 
     def region_indices(self, name: str) -> np.ndarray:
         """Return the node indices assigned to a material region."""
@@ -180,9 +303,10 @@ class Grid1D:
             return x
         if not np.isfinite(x).all() or np.any(np.diff(x) <= 0):
             raise ValueError("Expected finite increasing propagation coordinates")
-        if x[0] < left or x[-1] > right:
+        tolerance = 8 * np.spacing(self.length_cm) if self._origin else 0
+        if x[0] < left - tolerance or x[-1] > right + tolerance:
             raise ValueError("Nodes outside the region require explicit transfer")
-        return (x - left) / (right - left)
+        return np.clip((x - left) / (right - left), 0.0, 1.0)
 
 
 class SimulationTime:

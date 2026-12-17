@@ -40,6 +40,18 @@ the intended destination of each responsibility.
 
 ## Target and hand-offs
 
+**Cross-cutting uncertainty requirement (future work beyond 4B.2).**
+Track measurement, calibration and mounting uncertainty, physical model
+assumptions, numerical discretization error and inversion uncertainty
+and resolution separately. Propagate sensitivities and covariance
+(`J C J.T`) where local linearization is justified. Use perturbations or
+Monte Carlo for nonlinear effects and compare alternative assumptions
+explicitly. For DDS study `h1 = h_mean + epsilon_m + epsilon_a` and
+`h2 = h_mean + epsilon_m - epsilon_a`. The mean measurement error shifts
+both layers. Partition uncertainty preserves total thickness. Specify
+their distributions, possible correlation and temporal dependence
+separately. Keep thicknesses physical. Add no partition control in 4B.2.
+
 ### External suite and configuration
 
 Root scripts expose the procedure directly. Working names and products:
@@ -376,20 +388,177 @@ Keep the propagation grid fixed during material trials when appropriate.
 
 #### 4B.2. Grid evolution, material transfer and remaining consumers
 
-**Design only.** Prefer `next_grid = grid.adapt(next_medium)` followed by
-`initial_model = accepted_model.transfer_to(next_grid, method="restrict")`.
-The grid owns the old-to-new correspondence. The material model transfers
-all fields including density. Source and receiver own their spatial
-operators. Inversion owns masks and nodal bounds. Transfer these consistently
-without manual indexing in the external scripts. Expansion, physical
-interpolation and affine transport each require an explicit policy.
+**4B.2a candidate on `d561f52`.** For the measured thickness of one layer,
+use `h1 = h2 = h_measured` in cm. Independent thickness changes are a
+numerical capability for future studies, not two measured time series.
 
-- Replace the grid edits in `inversion.medium_properties`,
-  `inversion.instrument_response` and `execution.reuse` together.
-  `_shrink_calibration_grid` currently catches BaseException and silently
-  ignores failures. It drops nodes from velocity and damping but omits
-  density. Verify both local calibration routines, error behavior and
-  partial writes before changing this discrepancy.
+```python
+next_medium = medium.with_gouge_thicknesses(h, h)
+next_modeler = modeler.with_medium(next_medium, transfer="central_boundary")
+```
+
+Omit the keyword for the new API default `"affine"`. The operational
+inversion keeps its initialization pending a separate scientific review.
+See `docs/experiment_control.md` for direct use and current limitations.
+
+**Coordinates and adaptation.** Fix z to the transmitting lateral block.
+For rigid blocks, Tx and its teeth stay fixed. The central block and its
+teeth move by dh1, Rx and its teeth by dh1 + dh2. Boundaries follow the
+solid surfaces. Under affine deformation at local material coordinate xi
+in [0, 1], z1_new = z1_old + xi * dh1 and
+z2_new = z2_old + dh1 + xi * dh2. These are physical positions. Propagation
+nodes remain on a separate lattice anchored at Tx.
+
+- `grid.adapt(next_medium)` derives both layer spans independently from
+  absolute physical thicknesses. Retain dx if resolution and stability
+  permit. Check each layer against its realized span on every update,
+  including sub-grid changes and opposing changes at fixed total length.
+  Preserve the measured and physical values even when node counts stay
+  fixed. Never round increments cumulatively or write snapping back to DDS.
+  Preserve solid and tooth partitions by local index and rebuild memberships,
+  coordinates and endpoints. Require explicit rediscretization if dx fails.
+- Apply the 0.51 dx deadband per layer. Preserve the initial subcell
+  offset of rigid interfaces. Subtract this offset in grid units before
+  rounding the target count to nearest-even (minimum one).
+  Distinguish intervals from owned samples, including shared legacy nodes.
+  The historical total-length guard and counts based on owned samples
+  can disagree with this rule. Report those cases separately against
+  d561f52, especially compensated changes and rounding ties.
+- `accepted_model.transfer_to(next_grid, method="affine")` initializes
+  c, rho and nu by piecewise linear interpolation within each gouge for
+  contraction or growth. Use local normalized positions on each realized
+  layer, accounting for node ownership. Hold
+  the nearest sampled value outside sampled support within the layer,
+  extend a singleton as constant and reject missing source samples.
+  Copy unchanged partitions exactly. Preserve independently inverted
+  transitions, solids and PZT values without fitting new ramps. Resolve
+  shared nodes by existing field ownership. Sampling a prescribed physical
+  profile in 4B.1 still requires coverage of its evaluation points.
+- `"central_boundary"` restricts the old nodal fields by removing the
+  rightmost nodes of gouge 1 and leftmost nodes of gouge 2. Compare with
+  the historical contraction on identical partitions, including Tx/Rx.
+  Reject requested node insertion under this policy pending an explicit
+  extension law. The default supports mixed growth and contraction.
+- Neither initialization predicts deformation or conserves mass by
+  construction. Density interpolation imposes no constitutive law.
+  Approximately uniform compaction may be plausible during normal loading.
+  After microstructure develops, compaction or dilation may concentrate
+  in shear bands or principal slip zones, possibly across multiple active
+  bands. Affine transfer can distort their widths and repeated interpolation
+  can smooth them. Future heterogeneous maps may draw on microscopy and
+  constitutive models such as CNS. Do not implement them here.
+
+**Coordinated replacement.** In 4B.2 limit `UltrasonicModeler.with_medium`
+to a prepared numerical DDS chain. Prepare a candidate grid, fields and
+Source1D/Receiver1D operators, preserving support relative to each block,
+weights and time functions. Validate boundaries, dimensions, clock and
+stability. Invalidate obsolete wavefields, predictions and derived caches.
+Require origin identity or matching geometry, placement, embedding, dx,
+axis and partition. Release temporary maps after use. Retain no parent
+chain. Inversion prepares compatible masks and bounds and owns optimizer
+state. Publish only after all checks pass. Preserve the accepted state
+on failure. Full physical composition, solver selection and analytical
+parity remain in 4D after the 4C instrument work.
+
+**Review boundaries.** Preserve the public inversion contracts.
+The five callers below span 1,887 lines at d561f52. Rewritten functions
+must meet the gate even when only their geometry handling changes.
+Keep optimizer arithmetic, order, stopping and rollback unchanged.
+
+1. **4B.2a implemented for independent review.** Grid1D checks the
+   originating generation and partition digest. The material and spatial
+   operators use that grid directly. The replacement carries no previous
+   model, wavefield or optimization state. Exclude private grid data from
+   the existing checkpoint payload. No operational migration in this step.
+2. **4B.2b pending.** Move the update ahead of local fitting and adaptive reuse. Remove
+   manual deletion from `run_medium_properties_inversion`, source bounds
+   from DDS and rebuild eligible regions. Remove the initial shrink calls
+   in `run_local_source_receiver_inversion` and `run_local_stf_inversion`.
+   Delete `_shrink_calibration_grid`, which omits density, permits partial
+   writes and catches BaseException. Preserve fixed versus fitted operator
+   semantics. Migrate `reuse_without_forward` with its early branch in
+   `execution.local`. Preserve origin, skipped evaluation and invalidation
+   semantics. Detect insertion and redistribution as well as removal.
+   Remove the old shrink implementation at its last caller.
+3. **4B.2c pending.** Migrate `rebuild_saved_model`, its prepared and ordinary callers and
+   persistence. Separate saved profile projection from exact runtime
+   restoration. Verify provenance and domain checks in both branches.
+   Retire competing geometry sources below. Move durable operations into
+   their existing owners. No new dependencies on the retiring packages.
+
+**Reconstruction and transfer.** Check the exact physical region sequence
+and lengths against the DDS used for this generation. Verify the prepared
+numerical partition and its origin token independently, including lattice
+offsets. Never compare the quantized boundaries directly to the new
+physical boundaries. Geometry-only updates require identical prescribed
+rho, c_s, c_p, nu and normalized profile coordinates in both layers.
+Accepted nodal fields, including inverted transitions, can differ from
+these prescriptions. To replace a prescription, rebuild with
+`MaterialModel1D.from_medium` on a physically compatible partition.
+The replacement owns a separately bound grid. Continue from its grid.
+Keep the accepted model, its medium and operators unchanged.
+
+**4B.2a verification.** The 40 focused cases include both embeddings,
+opposing and same-direction changes, rigid and inverted transition
+values, missing samples, stale grids and failed replacement. All 841
+unchanged reference outputs matched d561f52 exactly (95 geometry,
+forward and inversion results, 730 grid and field arrays and 16 PZT
+endpoint outputs). These checks do not establish
+scientific equivalence of the two inversion initializations.
+
+- From 512 intervals at record 10938, the trial pairs (0.06, 0.06),
+  (0.09, 0.09), (0.06, 0.09812934) and (0.0791, 0.0791) cm give
+  508, 514, 512 and 512 intervals respectively without explicit PZT.
+  In both embeddings, rebuilding uniform S properties exactly reproduced
+  transferred c, rho and nu. Reject even a one-ULP thickness discrepancy.
+  Also verified four successive adaptations with 0.05 cm P transducers,
+  unit density and endpoint speeds of 0.425 cm/µs.
+- With the synthetic blocks in `tests/test_grid_adaptation.py`, dx = 1/64
+  cm, initial spans 8/8, restriction to 6/4 gives identical disjoint
+  memberships and fields (315 nodes). Closed legacy ownership gives 315
+  nodes versus 313 historically because two shared endpoints survive.
+  At 10/6 both axes have 321 nodes but the old total-length test leaves
+  the gaps at 8/8. At 9/9 the new grid grows to 323 versus 321.
+  From 6 and 7, a request of 6.5 dx preserves each prior span. The
+  overlap [6.49, 6.51] dx is numerical hysteresis.
+- Independent synthetic check on the same specimen with dx = 1/512 cm.
+  Initialize gap 1 with c = 0.16 - 0.06 exp(-0.5 ((xi - 0.375)/0.035)^2)
+  cm/µs. Cycle 64 → 49 → 64 disjoint nodes 100 times, keeping gap 2
+  fixed. At each return the span is 1.25 mm. Contrast drops from 0.0600
+  to 0.01727 cm/µs. Linearly interpolated half-contrast width increases
+  from 0.1035 to 0.2546 mm. Sampled minimum moves from 0.46875 to
+  0.48828 mm. Relative L2 error against the initial velocity is 6.43%.
+  A constant field and the 64 → 63.6 → 64 dx subcell control remain
+  exact. With 48 instead of 49, the minimum stays aligned and contrast
+  remains 0.0600 despite 1.15% relative L2 error. This measures repeated
+  interpolation, independent of inversion and physical evolution.
+  Repeated resampling alone can mimic band broadening, contrast loss
+  and migration. Check sensitivity to grid alignment before interpreting
+  localization or PCA modes. In future, retain inversion parameters on
+  an independent normalized layer grid and project them directly to each
+  propagation grid using the parameter maps in intervention 8. This would
+  avoid repeatedly resampling already interpolated fields. Test against
+  the cycle controls before adoption. No such mapping is implemented here.
+- 5,000 replacements on the test modeler, both layers cycling through
+  0.125 cm and ± one dx. Weak references confirmed release of each old
+  grid. Live traced bytes were 48,006 at 1,000 and 48,661 at 5,000.
+  Process RSS was 180,192 and 180,384 KiB respectively. This is a
+  bounded-run observation. Review UltrasonicModeler above 800 lines
+  for coordination only. Keep full physical composition in 4D.
+- Prepared the effective-surface S model for record 10938 at c = 0.14
+  cm/µs and PPW 4. Trial pairs (0.06, 0.06), (0.09, 0.09) and
+  (0.06, 0.10) cm produced 1,525, 1,541 and 1,535 nodes respectively.
+  These are synthetic updates of a measured starting geometry.
+- The ordinary suite passed 693 tests with two existing PCA warnings.
+  Sphinx and the quality gate passed. Application lines increased by
+  282. The largest changed function spans 71 lines. Maximum C901 is 9
+  and maximum control depth is 3. Cycle edges and forbidden directions
+  remained at 129 and 24. UltrasonicModeler grew from 774 to 833 lines
+  (nine public members), provisionally accepted pending 4D redistribution.
+- For 4B.2b compare policies on identical inputs and grids using predicted
+  traces, objective histories and recovered profiles. Verify masks, bounds,
+  rollback, density and independent optimizer state before rollout.
+
 - Retire the numerical assembly decoder, model_grid_length, duplicate
   binding logic and the writable x/idx_dict accessors after migrating
   continuation, ordinary resume, checkpoint I/O, synthetic inputs and
@@ -398,12 +567,6 @@ interpolation and affine transport each require an explicit policy.
   block/steel_block key mismatch in inversion. Rewrite any affected
   oversized callers under the existing gate. Add no dependencies on
   workflows or execution and remove replaced code at its last caller.
-
-Keep the measured value, physical model thickness and grid representation
-separate. Apply the mechanical convention in DDS preparation below through
-`updated_medium = medium.with_gouge_thicknesses(h1, h2)`. DDS recomputes
-physical boundaries and preserves the previous medium. Never feed numerical
-rounding back into the measurement or physical geometry.
 
 - Retire the duplicate derivation of the five dimensions in
   `execution.selection`, the solid time sum in `solid_assembly`, the
@@ -419,25 +582,12 @@ rounding back into the measurement or physical geometry.
   Test reflection, transmission, timing, amplitudes and adjoint consistency
   with refinement and both boundary conditions. Endpoint assignment
   alone does not establish adequate resolution.
-- Preserve `shrink_grid_if_gouge_shrinks` for equivalence. Check the
-  0.51 dx tolerance, rounded interval counts, removal at the central ends
-  of both gouges, remapped indices, fields including density and Tx/Rx
-  positions. Today snapping can change `sample_dimensions` independently
-  of the thickness scalars. Keep snapped lengths on the numerical side.
-  Future rediscretization must allow both adding and removing points.
 - `data_io.adaptive_results._gouge_profiles` copies speed and damping
   using only `idx_dict["gouge_1"]` and `idx_dict["gouge_2"]`, with scalar
   thickness and normalized coordinate `eta` (distinct from viscosity).
   Effective-surface intervals are disjoint, with the final endpoint
   included. Legacy closed intervals can share boundary nodes with grooves.
   Verify both conventions when comparing extracted interiors.
-- A normalized coordinate alone specifies a location. Carrying unchanged
-  values at fixed normalized positions across records assumes affine
-  normal deformation, which can stretch localized bands and does not
-  ensure mass conservation. Current node deletion differs from this rule.
-  In intervention 10 test uniform compaction, localized compaction or
-  dilation and bands of nearly fixed physical width. Quantify effects
-  on recovered profiles and subsequent PCA.
 - Compare initialization from an accepted seed, reuse without a new
   solve (`execution.reuse`), exact checkpoint restoration of state and
   operators, and transfer onto a different grid separately. Check physical
@@ -944,6 +1094,9 @@ gives the desktop command.
 
 ## 2. Calibration
 
+Record correlated response and mounting uncertainties, including
+remounting variability and excitation applicability, for transfer to DDS.
+
 **Inspection dependencies.** Retire the `workflows.wavelet` imports of block metadata, ultrasonic inputs
 and the ultrasonic plotter when the calibration script takes over reading,
 reflection displays and export.
@@ -1208,6 +1361,10 @@ to the global script. Modeler output ownership is covered in 4D.
 
 ## 5. Local inversion
 
+Carry calibration, thickness and seed uncertainty through recovery.
+Separate sensitivity to initialization from parameter resolution and
+report profile covariance or ensemble spread where justified.
+
 For intervention 8, a linear parameter map `m_fd = P @ m_inv` requires
 `gradient_inv = P.T @ gradient_fd` under the discrete Euclidean product.
 Use the corresponding Jacobian transpose for nonlinear constitutive
@@ -1250,6 +1407,9 @@ callers, preserving restart and parent-only publication behavior.
 
 ## 6. Final analysis
 
+Propagate profile and mechanical uncertainties into derived diagnostics
+and PCA, including sensitivity of scores and modes to deformation maps.
+
 - **User objective.** Combine inversion outcomes and mechanical data to
   formulate and test predictive hypotheses about gouge evolution.
   Distinguish reconstructed properties and their uncertainty, physical
@@ -1280,6 +1440,11 @@ callers, preserving restart and parent-only publication behavior.
   from formulation. Record failed predictions alongside successful ones.
 
 ## 7. Numerical validation
+
+Separate grid and transfer errors from experimental uncertainty. Compare
+linearized and ensemble propagation where feasible. Test uniform and
+localized compaction or dilation, multiple bands and bands of nearly fixed
+physical width. Quantify effects on recovered profiles and subsequent PCA.
 
 Intervention 10 must check the intervention 8 mapping with dot products
 and directional finite differences, including nonlinear chain rules.

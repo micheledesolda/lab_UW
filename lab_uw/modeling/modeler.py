@@ -14,6 +14,7 @@ from lab_uw.inversion.objective import (
     _compute_waveform_misfit,
 )
 from lab_uw.modeling import geometry, operators
+from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.modeling.grid import Grid1D, SimulationTime, model_grid_length
 from lab_uw.modeling.materials import MaterialModel1D, require_elastic_solid
@@ -384,6 +385,8 @@ class UltrasonicModeler:
         source_handler, receiver_handler = self._transducer_operators(
             total_length, pzt_layer_width, simulation_time, dt, spatial_axis, dx
         )
+        self.medium = medium
+        source_handler.grid = receiver_handler.grid = grid_handler
         return _FDPreparation(
             grid_handler=grid_handler,
             sim_time_handler=sim_time_handler,
@@ -402,6 +405,63 @@ class UltrasonicModeler:
             gouge_velocity_2=gouge_velocity_2,
             gouge_damping_1=gouge_damping_1,
         )
+
+    def with_medium(
+        self, next_medium: DDS, transfer: str = "affine"
+    ) -> "UltrasonicModeler":
+        """Prepare an independent DDS chain before fitting the next observation."""
+        grid = self.grid_handler.adapt(next_medium)
+        fields = self.velocity_model_handler.transfer_to(grid, method=transfer)
+        source = self.source_handler.transfer_to(grid)
+        receiver = self.receiver_handler.transfer_to(grid)
+        clock = self.sim_time_handler
+        if clock.dx != grid.dx or self.embedding_mode != grid.embedding:
+            raise ValueError("Inconsistent FD sampling or embedding")
+        if grid.cmin is not None and fields.velocity_array.min() < grid.cmin:
+            raise ValueError("Spatial resolution requires a finer grid")
+        if (
+            fields.velocity_array.max() > clock.max_velocity
+            or fields.damping_array.max() > clock.maximum_nu
+            or clock.dt > clock.maximum_dt
+        ):
+            raise ValueError("Transferred fields exceed the stability bounds")
+        if (
+            source.time_function.shape != clock.simulation_time.shape
+            or not np.isfinite(source.time_function).all()
+        ):
+            raise ValueError("Source samples do not match simulation time")
+        result = UltrasonicModeler()
+        result.medium = next_medium
+        result.grid_handler = grid
+        result.velocity_model_handler = fields
+        result.source_handler, result.receiver_handler = source, receiver
+        result.transmitter_position_relative = source.position
+        result.receiver_position_relative = receiver.position
+        result.sim_time_handler = deepcopy(clock)
+        result.observed_time = result.sim_time_handler.observed_time
+        for key in (
+            "geometry_type",
+            "wave_type",
+            "embedding_mode",
+            "boundary_condition",
+            "boundary_impedance",
+            "source_injection",
+            "receiver_quantity",
+            "absorbing",
+            "frequency_cutoff",
+            "points_per_wavelength",
+            "minimum_velocity",
+            "maximum_velocity",
+            "maximum_damping",
+            "source_calibration",
+            "store_wavefield",
+        ):
+            setattr(result, key, deepcopy(getattr(self, key)))
+        result.wavefield_forward = None
+        result.synthetic_waveform = result.raw_synthetic_waveform = None
+        result.misfit = None
+        result.objective_components = {}
+        return result
 
     def _spatial_grid(self, medium, width):
         if medium is not None:

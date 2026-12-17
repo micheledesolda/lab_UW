@@ -186,6 +186,7 @@ control-depth = 3
     "UltrasonicModeler._bind_geometry",
     "UltrasonicModeler._transducer_operators",
     "UltrasonicModeler._spatial_grid",
+    "UltrasonicModeler.with_medium",
 ]
 "lab_uw/processing/_memmap.py" = [
     "block_rows",
@@ -384,6 +385,30 @@ control-depth = 3
     "_retained_indices",
     "stiffness_ramp_travel_time",
 ]
+"lab_uw/modeling/operators.py" = [
+    "_transfer_operator",
+    "Source1D.transfer_to",
+    "Receiver1D.transfer_to",
+]
+"tests/test_grid_adaptation.py" = [
+    "catalog",
+    "specimen",
+    "fields",
+    "prepared",
+    "test_affine_keeps_blocks_and_interpolates_both_layers",
+    "test_hysteresis_and_repeated_subcell_changes",
+    "test_restriction_matches_historical_deletion",
+    "test_same_shape_is_insufficient_and_unchanged_samples_are_exact",
+    "test_singleton_constant_extension_and_missing_samples",
+    "test_modeler_replacement_is_atomic_and_releases_old_grid",
+    "test_half_steps_round_to_even_outside_deadband",
+    "test_repeated_transfer_preserves_constants_and_rejects_stale_grid",
+    "test_failed_stability_check_preserves_prepared_model",
+    "test_record_10938_reconstructs_on_realized_partition",
+    "test_reconstruction_rejects_modified_adaptation",
+    "test_geometry_transfer_rejects_new_prescriptions_in_either_layer",
+    "test_modeler_rejects_replacement_but_keeps_independent_estimates",
+]
 "lab_uw/modeling/grid.py" = [
     "model_grid_length",
     "_count",
@@ -403,6 +428,14 @@ control-depth = 3
     "SimulationTime.maximum_dt",
     "SimulationTime._prepare_clock",
     "SimulationTime._aligned_ticks",
+    "Grid1D.region_thickness_cm",
+    "Grid1D._gap_change",
+    "Grid1D._signature",
+    "Grid1D._require_origin",
+    "Grid1D.adapt",
+    "Grid1D.medium",
+    "Grid1D._for_medium",
+    "Grid1D._check_prescriptions",
 ]
 "lab_uw/modeling/interfaces/forward.py" = [
     "forward_with_bank",
@@ -498,6 +531,9 @@ control-depth = 3
     "MaterialModel1D._block",
     "MaterialModel1D._dds",
     "MaterialModel1D.with_properties",
+    "MaterialModel1D._transfer_field",
+    "MaterialModel1D._gap_samples",
+    "MaterialModel1D.transfer_to",
 ]
 "lab_uw/validation/elastic/benchmark.py" = [
     "_resolved_grid",
@@ -507,6 +543,7 @@ control-depth = 3
 ]
 "lab_uw/data_io/adaptive_results.py" = [
     "apply_checkpoint_runtime",
+    "enrich_local_checkpoint",
 ]
 "lab_uw/visualization/inversion.py" = [
     "plot_material_field",

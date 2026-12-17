@@ -1,12 +1,14 @@
 """Construct the spatial and temporal operators used by the FD forward.
 """
 
+from copy import copy, deepcopy
 from math import ceil
 from typing import Any, Literal, Mapping, Optional
 
 import numpy as np
 
 from lab_uw.data_io.calibrated_source import wave_type
+from lab_uw.modeling.grid import Grid1D
 
 SpatialNormalization = Literal["legacy_peak", "sum", "l1", "l2", "integral"]
 SpatialBoundaryMode = Literal["legacy_odd", "truncate"]
@@ -24,6 +26,33 @@ def _create_spatial_function(self, spatial_axis: np.ndarray, dx: float):
         normalization=self.normalization,
         boundary_mode=self.boundary_mode,
     )
+
+
+def _transfer_operator(operator, grid, receiving):
+    """Keep transducer weights fixed relative to their rigid outer block."""
+    previous = getattr(operator, "grid", None)
+    grid._require_origin(previous)
+    weights = np.asarray(operator.spatial_function)
+    if weights.shape != previous.spatial_axis.shape or not np.isfinite(weights).all():
+        raise ValueError("Invalid spatial operator")
+    gap = previous.idx_dict["gouge_2" if receiving else "gouge_1"]
+    if not gap.size:
+        raise ValueError("Cannot locate the contact on this grid")
+    outside = weights[: gap[-1] + 1] if receiving else weights[gap[0] :]
+    if np.any(outside):
+        raise ValueError("Operator support extends outside the rigid end block")
+    result = copy(operator)
+    result.grid = grid
+    result.spatial_function = np.zeros(grid.total_grid_points, dtype=weights.dtype)
+    size = min(weights.size, grid.total_grid_points)
+    if receiving:
+        result.position = grid.length_cm - (previous.length_cm - operator.position)
+        result.spatial_function[-size:] = weights[-size:]
+    else:
+        result.spatial_function[:size] = weights[:size]
+    if not 0 <= result.position <= grid.length_cm:
+        raise ValueError("Transducer position outside the grid")
+    return result
 
 
 class Source1D:
@@ -62,6 +91,14 @@ class Source1D:
         self.spatial_function = (
             None  # Will be set after being created on the grid
         )
+
+    def transfer_to(self, next_grid: Grid1D) -> "Source1D":
+        """Carry the prepared Tx weights and independent time samples."""
+        result = _transfer_operator(self, next_grid, False)
+        result.stf_time = deepcopy(self.stf_time)
+        result.stf_waveform = deepcopy(self.stf_waveform)
+        result.time_function = deepcopy(self.time_function)
+        return result
 
     def interpolate_time_function(
         self, dt: float, simulation_time: np.ndarray
@@ -121,6 +158,10 @@ class Source1D:
 
 
 class Receiver1D:
+    def transfer_to(self, next_grid: Grid1D) -> "Receiver1D":
+        """Translate the prepared Rx weights with the receiving block."""
+        return _transfer_operator(self, next_grid, True)
+
     def __init__(
         self,
         position: float,

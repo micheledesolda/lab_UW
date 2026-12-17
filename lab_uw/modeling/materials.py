@@ -143,7 +143,7 @@ class MaterialModel1D:
         """Sample material profiles at physical node positions, without transport."""
         if transition != "ramp":
             raise ValueError("Only ramp transitions define FD fields")
-        grid._check_geometry(medium)
+        grid = grid._for_medium(medium)
         density = density_model_enabled
         pzt = _transducer_properties(transducers, grid, wave_type, density)
         if isinstance(medium, HomogeneousMedium):
@@ -211,6 +211,64 @@ class MaterialModel1D:
         if pzt is not None:
             c[idx["pzt_2"]], rho[idx["pzt_2"]] = pzt
         return cls(grid, velocity=c, density=rho, nu=nu)
+
+    def _transfer_field(self, grid, values, method, field):
+        """Reproduce FD ownership at shared nodes without rebuilding ramps."""
+        result = np.full(grid.total_grid_points, np.nan)
+        for name in grid.region_names:
+            old, new = self.idx_dict[name], grid.idx_dict[name]
+            if not name.startswith("gouge_"):
+                result[new] = values[old]
+        for name in ("gouge_1", "gouge_2"):
+            if not self.idx_dict[name].size:
+                raise ValueError("No transferable gouge samples")
+            nodes = grid.idx_dict[name]
+            samples = self._gap_samples(grid, name, values, method)
+            if grid.embedding == "legacy_stack":
+                # Gap velocity wins at both ends. The outgoing groove owns
+                # density and damping. At gap 2 it also owns entrance damping.
+                owns = np.isnan(result[nodes])
+                if field == "velocity":
+                    owns[:] = True
+                elif field != "nu" or name == "gouge_1":
+                    owns[0] = True
+                nodes, samples = nodes[owns], samples[owns]
+            result[nodes] = samples
+        return result
+
+    def _gap_samples(self, grid, name, values, method):
+        old = values[self.idx_dict[name]]
+        count = grid.idx_dict[name].size
+        if old.size == count:
+            return old
+        if method == "central_boundary":
+            if count > old.size:
+                raise ValueError("central_boundary does not support insertion")
+            return old[:count] if name == "gouge_1" else old[-count:]
+        return np.interp(
+            grid.normalized_position(name), self.grid.normalized_position(name), old
+        )
+
+    def transfer_to(self, next_grid: Grid1D, method: str = "affine") -> MaterialModel1D:
+        """Initialize independent c, rho and nu fields on an adapted grid."""
+        next_grid._require_origin(self.grid)
+        if self.diagnostic_partition_only or method not in (
+            "affine",
+            "central_boundary",
+        ):
+            raise ValueError(
+                "Expected FD fields and affine or central_boundary transfer"
+            )
+        return MaterialModel1D(
+            next_grid,
+            velocity=self._transfer_field(
+                next_grid, self.velocity_array, method, "velocity"
+            ),
+            density=self._transfer_field(
+                next_grid, self.density_array, method, "density"
+            ),
+            nu=self._transfer_field(next_grid, self.damping_array, method, "nu"),
+        )
 
     def with_properties(
         self,
