@@ -12,6 +12,7 @@ lab_uw documentation
 
    experiment_control
    source/modules
+   validation/inversion_convergence/stopping_criteria
    validation/s10938_method
    validation/s_calibration_replay
    validation/pzt_instrumentation

@@ -161,3 +161,20 @@ modules symmetric by entity and share graphic style centrally.
 - Documenta in inglese uso, equazioni effettivamente implementate, unità,
   forme degli array, ipotesi e mutazioni rilevanti. Rendi riproducibili le
   verifiche con configurazioni, fonti, tolleranze e limiti dichiarati.
+
+## Scientific validation experiments
+
+- Keep executable procedures in `validation/<topic>/<experiment>/` and
+  scientific documentation in `docs/validation/<topic>/`. Pin the scientific
+  source revision and document replay in isolation from the active library.
+- Store permanent products exclusively in one
+  `results/validation/<topic>/<experiment>.tar.gz` per experiment. Include
+  numerical evidence, figures, configuration, provenance and internal
+  checksums. Exclude executable procedures, nested archives, scratch
+  outputs and extracted copies from the reference payload.
+- Use deterministic packaging. Sort paths and normalize ownership,
+  permissions and tar and gzip timestamps. Document extraction and integrity
+  checks. Verify checksums and byte-identical repacking before submission.
+  Ordinary tests and CI must never regenerate committed archives.
+- Report synthetic recovery, numerical accuracy and experimental validity
+  separately. Distinguish reproducible quantities from timing observations.

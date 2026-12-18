@@ -1363,13 +1363,13 @@ to the global script. Modeler output ownership is covered in 4D.
 ## 5. Local inversion
 
 **4B.2b review against c5be7e0.** Instrumental cleanup passed 693 tests,
-the architecture gate and Sphinx. Keep the material strategies pending
-review. DDS configurations require projected L-BFGS (`material_search`).
-Direct calls still default to `joint`, also the historical checkpoint
-interpretation when the selector is absent. Preserve that meaning and
-reject incompatible restarts. Single-field updates need explicit active
-parameter selection before retiring legacy search. Preserve the same-step
-interaction diagnostic of `cross_talk` independently of search if required.
+the architecture gate and Sphinx. Projected L-BFGS remains the primary DDS
+optimizer. During caller migration retire `joint`, `alternating` and
+`cross_talk` as standalone optimizers,
+expose active parameter selection explicitly and reject incompatible exact
+restarts, including legacy implicit joint settings. Preserve the same-step
+interaction diagnostic for external numerical validation. Simultaneous
+updates remain operational. Alternating L-BFGS blocks are a future study.
 
 Use `MaterialInversion` for observations, interval, feasible set, accepted
 and trial states and optimization history. Keep spatial parameterization
@@ -1381,6 +1381,9 @@ routine, separate feasible-set construction, forward/adjoint evaluation
 and acceptance from search. Preserve projection, line search, recovery,
 stopping and checkpoint identity. Coordinate geometry through the modeler.
 Migrate ignored spatial step arguments with the continuation caller.
+Present the executable body of `run_local()`, its scientific methods and
+ownership for review before implementation. Evaluate simultaneous and
+alternating block updates separately from the choice of search algorithm.
 
 **Synthetic evidence.** Use the P-wave DDS in `test_calibrated_gain.gain_case`,
 unnormalized traces, interpolation radius 4, velocity limits 0.18 and
@@ -1403,6 +1406,25 @@ At 400 alternating iterations J reaches 4.95e-6 but relative viscosity
 error is 27.66% versus 11.39% for L-BFGS. Misfit alone cannot settle
 retirement. These synthetic runs establish neither experimental accuracy
 nor convergence at an iteration cap.
+
+**Gain stopping study at e3606e2.** On the same fixed-density physical
+coordinates, F0 and H0 use ordinary homogeneous and heterogeneous targets
+at gamma zero. F1 and HC0 use calibrated heterogeneous targets at gamma
+one and zero respectively. Compare 40 projected steps to 220 alternating
+iterations at separate common CPU and propagation ceilings, through the
+last complete iteration. Count full, receiver-only and adjoint calls,
+including initial consistency checks. Exclude the extra terminal gradient
+diagnostic. These single-run CPU measurements are indicative.
+
+The current maximum of 0.001 and 1e-5 times current J triggers both
+recovery and weak-cycle counting. Dividing both gains by 10, 100 or 1000
+changes the search itself. With the original recovery threshold and 41
+weak cycles allowed, the baseline prefix is reproduced exactly. For F0
+the final J falls from 1.76e-4 to 3.97e-7, but H0 viscosity error rises
+from 17.63% to 25.87%. All four original stops have projected gradient
+infinity norms above 0.002. Separate configurable recovery and
+stopping thresholds during migration, preserving the existing defaults. A gain stop alone does not establish
+stationarity or material resolution.
 
 Carry calibration, thickness and seed uncertainty through recovery.
 Separate sensitivity to initialization from parameter resolution and
@@ -1483,6 +1505,27 @@ and PCA, including sensitivity of scores and modes to deformation maps.
   from formulation. Record failed predictions alongside successful ones.
 
 ## 7. Numerical validation
+
+**Inversion convergence experiment 01.** The
+[stopping study](docs/validation/inversion_convergence/stopping_criteria.rst) preserves the
+original comparison at `e3606e2` under
+`results/validation/inversion_convergence/stopping_criteria.tar.gz`.
+The replay matches 1,419 non-timing rows and 64 propagation-matched
+endpoints. Preserve recorded CPU comparisons separately. In H0, updates
+15–17 reduce J while relative viscosity error increases from 17.23% to
+25.93%. The reorganization reproduces the tables from saved campaign
+outputs and the figures from archived tables without further inversions.
+This same-grid synthetic recovery test establishes neither propagation
+accuracy nor experimental validity.
+
+**Open questions for validation.**
+
+- How does resolvable spatial structure compare with the nodal parameter count?
+- Can profiled source gain compensate for dissipation errors?
+- How does recovery change with independently calibrated, fixed source amplitude?
+- Can effective transition properties be distinguished from gouge interiors?
+- How sensitive are recovered properties to stopping and recovery criteria?
+- What changes when propagation and inversion use independent discretizations?
 
 Separate grid and transfer errors from experimental uncertainty. Compare
 linearized and ensemble propagation where feasible. Test uniform and
