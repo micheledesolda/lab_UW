@@ -185,3 +185,63 @@ modules symmetric by entity and share graphic style centrally.
   Ordinary tests and CI must never regenerate committed archives.
 - Report synthetic recovery, numerical accuracy and experimental validity
   separately. Distinguish reproducible quantities from timing observations.
+
+## Verification sufficiency and resource economy
+
+Use the smallest verification set sufficient to establish the
+specific mathematical, numerical or software property under review.
+
+Prefer analytical solutions, invariants, boundary cases and targeted
+counterexamples over large randomized campaigns.
+
+Ordinary per-intervention budgets for additional verification:
+
+- 10 analytical cases.
+- 10 boundary and failure cases.
+- 100 randomized samples with a fixed seed.
+- 10 independent numerical reference comparisons.
+- 10 additional full forward simulations.
+- 4 additional complete synthetic inversions.
+- 5 new permanent test cases.
+- 5 CPU minutes of additional exploratory computations.
+
+These are ceilings, not targets. Existing test suites and explicitly
+approved scientific validation campaigns have separate budgets.
+
+Before exceeding a budget, explain the unresolved question, why
+the existing evidence is insufficient, the proposed experiment
+and its estimated computational cost. Obtain author approval.
+
+Do not repeat unchanged verification campaigns when reliable
+evidence already exists and the relevant implementation is unchanged.
+
+During development, run targeted tests. Reserve the complete
+ordinary suite for final integration verification, normally once
+per commit candidate.
+
+Permanent tests must protect public contracts, mathematical
+invariants, supported user functionality or significant demonstrated
+regressions.
+
+Retire development-only migration checks, temporary equivalence
+comparisons and redundant tests after verification. Never remove
+unique scientific or functional coverage without explicit review.
+
+Report separately:
+- Tests executed and evidence reused.
+- New permanent tests and their justification.
+- Temporary numerical experiments and computational cost.
+- Remaining uncertainty.
+
+Keep reports concise. Avoid repeating unchanged repository status,
+previously approved results and unrelated historical information.
+
+Ordinary report limits:
+- Design proposal: 600 words.
+- Implementation: 400 words.
+- Correction: 200 words.
+- Review without findings: 150 words.
+- Commit closure: 100 words.
+
+Approved code excerpts, equations and necessary scientific results
+are excluded from these limits.
