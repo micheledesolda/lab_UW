@@ -159,7 +159,11 @@ def _prepare_material_mode(self, n_iterations: int) -> tuple[bool, bool, bool]:
             "density_bounds_g_cm3"
         ]
     elastic = (coordinate_policy or {}).get("material_mode") == "elastic"
-    return use_effective_adjoint, invert_density, elastic
+    if elastic and np.any(self.velocity_model_handler.damping_array):
+        raise ValueError("Elastic local inversion requires exactly zero damping")
+    # The legacy loop's elastic branch specifically requires a density adjoint.
+    # For fixed density the explicit c or M mask freezes damping at zero.
+    return use_effective_adjoint, invert_density, elastic and invert_density
 
 
 def _material_update_indices(geometry_type: str, idx_dict) -> np.ndarray:

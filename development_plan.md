@@ -33,7 +33,8 @@ the intended destination of each responsibility.
 - Interventions 1–3 are complete. Inspection phase B includes the approved
   dependency migration. The cumulative patch is `../inspection.patch`
   against `8ed0e9a`. The design baseline for intervention 4 is
-  `22abfbe`. 4A is committed as `95d21a3`. Only 4B.1 is under review.
+  `22abfbe`. 4A is committed as `95d21a3`. Through 4B.2a and instrumental cleanup
+  the implementation is committed. 4B.2b.1 is under review.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -1113,9 +1114,12 @@ Expose this sequence in `calibrate_instrument.py`.
 3. Reproduce the measured response with the analytical model.
 4. Identify physically justified parameters, including velocity if unknown.
 5. Compare analytical and numerical forwards and resolve propagation errors.
-6. If needed, estimate a constrained residual instrumental correction
-   against measured data from a physically justified amplitude, phase and
-   timing approximation. Never absorb numerical errors into this correction.
+6. If needed, invert constrained corrections to transmitter and receiver
+   responses against measured calibration data using the equivalent
+   numerical forward. Initialize amplitude, phase and timing from the
+   analytical reconstruction. Never absorb propagation errors into the
+   correction. Separate Tx and Rx responses may be non-identifiable even
+   when their combined response is well constrained.
 7. Test prediction on observations excluded from estimation.
 8. Export the transferable calibration.
 
@@ -1146,9 +1150,11 @@ the Tx drive response exactly once across preparation and prediction.
   single HDF5 file per sensor pair and mounting configuration with
   multiple excitation settings. Include source, receiver, excitation,
   reference medium, calibration results, validity conditions, observations
-  and provenance. Preserve physical and corrected responses, both loads,
-  axes, units, orientation, usable bandwidth, operators, assumptions
-  and uncertainties. For each response, applicability metadata must
+  and provenance. In this same file preserve both analytical and corrected
+  instrumental responses and their effective mechanical sources. Record the
+  inversion method, parameterization, constraints, regularization, convergence,
+  held-out validation and applicability, both loads, axes, units, orientation,
+  usable bandwidth, operators, assumptions and uncertainties. For each response, applicability metadata must
   distinguish an excitation-independent instrumental response supported
   by evidence from an effective calibration valid only for specified
   excitation settings. Record the applicable settings and enforce them
@@ -1362,28 +1368,57 @@ to the global script. Modeler output ownership is covered in 4D.
 
 ## 5. Local inversion
 
-**4B.2b review against c5be7e0.** Instrumental cleanup passed 693 tests,
-the architecture gate and Sphinx. Projected L-BFGS remains the primary DDS
-optimizer. During caller migration retire `joint`, `alternating` and
-`cross_talk` as standalone optimizers,
-expose active parameter selection explicitly and reject incompatible exact
-restarts, including legacy implicit joint settings. Preserve the same-step
-interaction diagnostic for external numerical validation. Simultaneous
-updates remain operational. Alternating L-BFGS blocks are a future study.
+**4B.2b migration after instrumental cleanup.**
 
-Use `MaterialInversion` for observations, interval, feasible set, accepted
-and trial states and optimization history. Keep spatial parameterization
-(homogeneous or profiles), active coordinates (physical or constitutive,
-with optional density) and search method independent. Preserve the existing
-optimizer parameterization key as the coordinate choice. Global search
-integration belongs to intervention 7. Before changing the oversized local
-routine, separate feasible-set construction, forward/adjoint evaluation
-and acceptance from search. Preserve projection, line search, recovery,
-stopping and checkpoint identity. Coordinate geometry through the modeler.
-Migrate ignored spatial step arguments with the continuation caller.
-Present the executable body of `run_local()`, its scientific methods and
-ownership for review before implementation. Evaluate simultaneous and
-alternating block updates separately from the choice of search algorithm.
+1. **4B.2b.1, optimizer controls against 8c96ad3.** Separate recovery from
+   stopping, select active coordinates independently and distinguish terminal
+   reasons (see experiment control). Keep simultaneous projected L-BFGS,
+   projection, curvature, safeguards, candidate order and caching. Compared
+   all 265 default trials across F0/F1/H0/HC0 and their gradients against
+   the base. Checked five stopping policies per case against archived
+   trajectories and six synthetic checkpoint continuations. Preserve the
+   historical adaptive readiness flag until its consumers migrate.
+   The fixed-density comparisons do not validate coupled constraints.
+   Both 8c96ad3 and the first candidate falsely reported stationarity at
+   either speed limit for a one-node modulus objective. Correct this with
+   Euclidean projection in scaled coordinates (see experiment control).
+   Require the coupled projection revision for exact continuation. Keep
+   separable problems unchanged. The permanent one-node regressions in
+   `tests/test_optimizer_controls.py` cover both speed limits, stationary
+   extremes and projected quasi-Newton ascent. A separate check (NumPy
+   seed 180, ten scale pairs, 10,000 points) reached all four corners,
+   zero idempotence error and at most 1.78e-15 positive variational
+   residual. The largest coordinate discrepancy over 500 independent
+   SLSQP solutions was 7.22e-14. Four legacy separable restarts reproduced
+   the uninterrupted searches. Two old coupled states were rejected and
+   their new counterparts resumed exactly. These are mathematical checks,
+   not experimental validation. Review composition of shared L-BFGS state
+   separately after this numerical correction.
+2. **4B.2b.2, modeler operations.** Move ownership of forward and adjoint
+   calculations to UltrasonicModeler using existing numerical kernels.
+   Keep residuals, objective and scale with the inverse problem.
+   Independent tests and migration of model-aware callers are feasible.
+   The 862-line local routine binds array-based forward and receiver-only
+   callbacks directly. Rebind these in step 3 together with its removal,
+   avoiding duplicate propagation or changes to its structural allowance.
+3. **4B.2b.3, MaterialInversion and callers.** Accept a selected
+   UltrasonicDataHandler, preserve acquisition identity, time axis, units
+   and processing provenance and extract arrays internally. Own the interval,
+   feasible set and accepted model. Keep trials in optimizer state.
+   Finalize results and release resources even for evaluation only.
+   Separate spatial parameterization, active coordinates and search method.
+   Remove four unused instrumental arguments during caller migration.
+   Retire joint, alternating and cross_talk as standalone optimizers.
+   Preserve the same-step interaction diagnostic for external validation.
+   Alternating L-BFGS blocks remain a future study. Global search integration
+   belongs to intervention 7.
+4. **4B.2b.4, state transitions.** Coordinate adaptation through
+   modeler.with_medium(), rebuild inversion masks and bounds and distinguish
+   initialization, adaptive reuse, continuation and exact restart. Reject
+   incompatible optimizer checkpoints including implicit joint settings
+   while keeping scientific results readable. Migrate ignored spatial step
+   arguments with continuation. Follow with 4B.2c persistent reconstruction
+   and geometry cleanup as specified above.
 
 **Synthetic evidence.** Use the P-wave DDS in `test_calibrated_gain.gain_case`,
 unnormalized traces, interpolation radius 4, velocity limits 0.18 and
@@ -1416,14 +1451,14 @@ last complete iteration. Count full, receiver-only and adjoint calls,
 including initial consistency checks. Exclude the extra terminal gradient
 diagnostic. These single-run CPU measurements are indicative.
 
-The current maximum of 0.001 and 1e-5 times current J triggers both
+The historical maximum of 0.001 and 1e-5 times current J triggered both
 recovery and weak-cycle counting. Dividing both gains by 10, 100 or 1000
 changes the search itself. With the original recovery threshold and 41
 weak cycles allowed, the baseline prefix is reproduced exactly. For F0
 the final J falls from 1.76e-4 to 3.97e-7, but H0 viscosity error rises
 from 17.63% to 25.87%. All four original stops have projected gradient
-infinity norms above 0.002. Separate configurable recovery and
-stopping thresholds during migration, preserving the existing defaults. A gain stop alone does not establish
+infinity norms above 0.002. The two independent thresholds
+retain these defaults. A gain stop alone does not establish
 stationarity or material resolution.
 
 Carry calibration, thickness and seed uncertainty through recovery.

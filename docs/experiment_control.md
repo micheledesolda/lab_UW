@@ -406,6 +406,100 @@ requires an elastic seed and zero damping.
 `modulus_viscosity`. `density_bounds_g_cm3` gives explicit bounds.
 With null, active density uses the configured impedance-axis bounds.
 
+The projected L-BFGS controls below are a fragment of `local_optimizer`.
+
+```json
+{
+  "active_parameters": null,
+  "recovery_gain_absolute": 0.001,
+  "recovery_gain_relative": 0.00001,
+  "stopping_gain_absolute": 0.001,
+  "stopping_gain_relative": 0.00001,
+  "weak_cycles": 2
+}
+```
+
+Null selects all coordinates allowed by the material mode. Otherwise supply
+a nonempty subset of `["c", "nu", "rho"]` or `["M", "eta", "rho"]` in the
+selected parameterization. Elasticity excludes dissipation and fixed-density
+KV excludes density. Inactive coordinates stay fixed. When density varies,
+fixed velocity and kinematic viscosity imply varying modulus and dynamic
+viscosity. Conversely fixed M and eta imply c = sqrt(M/rho) and nu = eta/rho.
+Physical bounds still apply.
+
+Each gain threshold is max(absolute, relative × current J). A smaller
+L-BFGS decrease triggers recovery. The final decrease after recovery
+determines weak cycles. Set **both** stopping entries to null to disable
+gain stopping alone. Stalled searches still count toward the cycle limit.
+A complete historical minimum-gain pair represents equal thresholds.
+Mixing historical and split settings is invalid.
+
+Read `reason` for termination. Only `projected_gradient_converged` sets
+`mathematically_converged`. The legacy adaptive readiness flag `converged`
+also admits `insufficient_improvement` and `no_active_parameters`.
+After `budget_exhausted`, a compatible continuation retains search state.
+After `insufficient_improvement` or `search_failed`, continuation requires
+an allowed policy change and resets weak cycles. This is a new batch,
+distinct from exact restart. A zero budget gives `evaluation_only`.
+Numerical breakdown reports `numerical_failure` and propagates the error.
+
+### Coupled modulus and density projection
+
+At pure gouge nodes with both modulus and density active, the speed
+limits couple the two coordinates. Assume positive density, positive
+velocity limits and fixed positive optimizer scales. Write
+`m = M/s_M`, `r = rho/s_rho` and `e = eta/s_eta`.
+With `a = c_min² s_rho/s_M` and `b = c_max² s_rho/s_M`, the feasible
+polygon has `r_min <= r <= r_max` and `a r <= m <= b r`. Density limits
+here are divided by `s_rho`. Active viscosity projects independently
+onto `e >= 0`. The metric is Euclidean in the scaled coordinates.
+
+For input (u, v), first clip v to the density interval and clip u to
+the corresponding modulus interval. This gives the input for a feasible
+point and covers a nearest point on either constant-density face.
+For each slope k in {a, b}, project orthogonally onto the line, then
+restrict the result to the segment:
+
+```text
+t = clip((k u + v)/(1 + k²), r_min, r_max)
+(m, r) = (k t, t)
+```
+
+Choose the closest of the three candidates. The endpoints include all
+four corners. At fixed M, intersect the physical density bounds with
+[M/c_max², M/c_min²]. At fixed density, clip M directly. The physical
+velocity and kinematic viscosity parameterization keeps independent
+bounds. Frozen coordinates are stored in the selected parameterization.
+
+Let P denote this projection and g the scaled gradient of J/2. Stop for
+stationarity when the infinity norm of x − P(x − g) is within tolerance.
+For d = P(x − g) − x, the projection inequality gives g·d ≤ −‖d‖².
+For a quasi-Newton proposal P(x − H g) − x this guarantee does not hold.
+Test its actual slope, discard unreliable curvature and fall back to d
+if the proposal fails the descent safeguard. For example, on m = r at
+(1, 1), g = (−2, 1) and −H g = (0.1, −0.2) give an uphill projected
+step (−0.05, −0.05) despite an initially negative slope.
+
+Each trial uses y = P(x + alpha p). Require strict improvement and
+J(y) ≤ J(x) + armijo g·(y − x). This historical coefficient corresponds
+to half the configured value when expressed with the gradient of J.
+The cache key, model evaluation and accepted curvature displacement use
+the feasible point. The trial direction name identifies the originating
+proposal. A modulus recovery may also move density. For coupled searches
+`increment_inf` reports the maximum absolute accepted change in each
+unscaled optimization coordinate, including zeros for frozen coordinates.
+
+At c = 0.35, rho = 2 and nu = 0.001 with speed bounds [0.15, 0.35]
+and density bounds [1, 4], take J = (M − 0.30)². With scales
+(0.245, 0.002, 2), the upper face is m = r. The projected negative
+gradient increases both m and r by 0.0067375. Sequential clipping
+incorrectly gives a zero step. Coupled continuations now require
+`projection_revision = scaled_modulus_density_polygon_v1`. Earlier
+scientific results remain readable. Start a fresh optimization from a
+verified model to change projection rules, without importing old curvature.
+
+### Saved objectives and continuation
+
 `global_objective_list` stores the global objective. Results include
 the axes, primary family and local selection. Local checkpoints save
 policy, bounds, profiles and amplitude scale. Ordinary continuation

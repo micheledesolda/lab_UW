@@ -748,48 +748,45 @@ class UltrasonicModeler:
         retain_wavefield: bool = True,
         plot_name_prefix: Optional[str] = None,
     ) -> None:
+        """Fit materials or evaluate the initial model when the budget is zero.
+
+        Spatial operators and STF remain fixed. A profiled gain is refitted
+        per trial. A fixed gain is shared across the sequence. Release the
+        final wavefield unless explicitly retained.
         """
-        Local waveform inversion for nodal velocity and damping in the
-        selected update region, using a discrete adjoint matched to the
-        Kelvin–Voigt finite-difference stencil.
-
-        In the current workflow source and receiver functions are fixed.
-        ``amplitude_scale_mode='fixed'`` preserves one reference
-        calibration across the waveform sequence; ``'profiled'`` retains
-        the former per-model shape-only behaviour.  Set
-        ``retain_wavefield=False`` when only the accepted model and
-        synthetic trace are needed: the complete final wavefield is then
-        released before returning.  This does not change the inversion
-        result and is appropriate for sequential or parallel waveform
-        processing without movie generation.
-
-        ``update_strategy='joint'`` preserves the historical
-        simultaneous velocity/damping update.  ``'alternating'`` changes
-        one parameter block per iteration and accepts it independently.
-        ``'cross_talk'`` evaluates velocity-only, damping-only and joint
-        trials, stores their mixed interaction, and accepts only the
-        best improving candidate.
-        """
-
-        return medium_properties.run_medium_properties_inversion(
-            self,
-            n_iterations=n_iterations,
-            dc_max_start=dc_max_start,
-            dc_threshold=dc_threshold,
-            da_max_start=da_max_start,
-            da_threshold=da_threshold,
-            reduce_factor=reduce_factor,
-            misfit_threshold=misfit_threshold,
-            normalize_waveform=normalize_waveform,
-            amplitude_scale_mode=amplitude_scale_mode,
-            fixed_trace_scale=fixed_trace_scale,
-            spectral_gamma=spectral_gamma,
-            objective_taper_fraction=objective_taper_fraction,
-            update_strategy=update_strategy,
-            enable_plotting=enable_plotting,
-            make_movie=make_movie,
-            plot_output_path=plot_output_path,
-            movie_output_path=movie_output_path,
-            retain_wavefield=retain_wavefield,
-            plot_name_prefix=plot_name_prefix,
-        )
+        try:
+            medium_properties.run_medium_properties_inversion(
+                self,
+                n_iterations=n_iterations,
+                dc_max_start=dc_max_start,
+                dc_threshold=dc_threshold,
+                da_max_start=da_max_start,
+                da_threshold=da_threshold,
+                reduce_factor=reduce_factor,
+                misfit_threshold=misfit_threshold,
+                normalize_waveform=normalize_waveform,
+                amplitude_scale_mode=amplitude_scale_mode,
+                fixed_trace_scale=fixed_trace_scale,
+                spectral_gamma=spectral_gamma,
+                objective_taper_fraction=objective_taper_fraction,
+                update_strategy=update_strategy,
+                enable_plotting=enable_plotting,
+                make_movie=make_movie,
+                plot_output_path=plot_output_path,
+                movie_output_path=movie_output_path,
+                retain_wavefield=retain_wavefield,
+                plot_name_prefix=plot_name_prefix,
+            )
+        except (FloatingPointError, OverflowError):
+            self.local_stop_diagnostics = dict(
+                reason="numerical_failure",
+                converged=False,
+                mathematically_converged=False,
+            )
+            raise
+        if n_iterations == 0 and self.local_stop_diagnostics is None:
+            self.local_stop_diagnostics = dict(
+                reason="evaluation_only",
+                converged=False,
+                mathematically_converged=False,
+            )

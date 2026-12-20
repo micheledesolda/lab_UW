@@ -150,6 +150,13 @@ modules symmetric by entity and share graphic style centrally.
 
 ## Contratti scientifici e documentazione
 
+- Prima di modificare un algoritmo scientifico, esplicita il problema
+  matematico, le ipotesi, le unità, le coordinate e la metrica. Verifica
+  che formule, vincoli e criteri di arresto siano coerenti con il codice.
+  Confronta con soluzioni analitiche o riferimenti indipendenti, includendo
+  casi limite e controlli negativi. Conserva i controesempi come regressioni
+  permanenti. Distingui le correzioni matematiche dall'equivalenza con
+  l'implementazione precedente.
 - Preserva forward, aggiunto, L-BFGS, salvaguardie, risultati e ripartenze.
   `gamma=0` è L2 quadratica relativa. Il gradiente è di `0.5*J_gamma`.
   STF e finestre globale e locale sono indipendenti. Ogni variazione di

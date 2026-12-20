@@ -174,6 +174,7 @@ control-depth = 3
     "UltrasonicDataHandler.compute_amplitude_phase_spectrum",
 ]
 "lab_uw/modeling/modeler.py" = [
+    "UltrasonicModeler.run_local_inversion",
     "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
     "UltrasonicModeler.forward_simulation",
     "UltrasonicModeler._predict_interfaces",
@@ -515,7 +516,20 @@ control-depth = 3
     "_require_same_mount",
     "_validate_resume_seeds",
 ]
+"lab_uw/inversion/optimizer.py" = [
+    "ParameterizedOptimizer.__init__",
+    "ParameterizedOptimizer.search",
+    "make_optimizer",
+]
+"lab_uw/inversion/parameters.py" = [
+    "settings",
+    "material_selection",
+    "require_checkpoint_policy",
+    "canonical_policy",
+    "policy_changes",
+]
 "lab_uw/inversion/medium_properties.py" = [
+    "_prepare_material_mode",
     "_plot_accepted_local_result",
 ]
 "lab_uw/modeling/materials.py" = [

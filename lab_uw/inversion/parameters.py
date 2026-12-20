@@ -7,10 +7,21 @@ changed.
 
 from __future__ import annotations
 
-from copy import deepcopy
 import hashlib
 import json
+from copy import deepcopy
+
 import numpy as np
+
+from .optimizer_controls import (
+    DENSITY_DEFAULTS,
+    POLICY_KEYS,
+    active_axes,
+    density_bounds,
+    normalize_gains,
+    select_parameters,
+    validate_controls,
+)
 
 MODES = ("velocity_damping", "modulus_viscosity")
 ACTIVE_MATERIAL_PARAMETERS = {
@@ -28,153 +39,51 @@ def parameterization(policy):
             " modulus_viscosity"
         )
     if mode == "modulus_viscosity" and not policy.get("enabled", True):
-        raise ValueError(
-            "modulus_viscosity requires local_optimizer.enabled=True"
-        )
+        raise ValueError("modulus_viscosity requires local_optimizer.enabled=True")
     return mode
 
 
-# Schema only: no implicit numerical defaults. Values live in main
-# params.
-CORE_REQUIRED = (
-    "enabled",
-    "memory",
-    "initial_fraction",
-    "armijo",
-    "backtracks",
-    "expansions",
-    "backtrack_factor",
-    "expansion_factor",
-    "lbfgs_initial_alpha",
-    "minimum_gain_absolute",
-    "minimum_gain_relative",
-    "weak_cycles",
-    "projected_gradient_tolerance",
-    "material_scale_floor",
-    "bound_projection_tolerance",
-    "curvature_absolute_tolerance",
-    "curvature_relative_tolerance",
-    "descent_direction_tolerance",
-    "direction_norm_floor",
-    "checkpoint_search_history",
-    "velocity_lower_bound_fraction",
-    "forward_consistency_rtol",
-    "forward_consistency_atol",
-)
-DENSITY_DEFAULTS = {"invert_density": False, "density_bounds_g_cm3": None}
-POLICY_KEYS = (
-    *CORE_REQUIRED, "parameterization", *DENSITY_DEFAULTS, "material_mode",
-)
-
-
-def settings(params):
+def settings(params: dict) -> dict:
+    """Resolve the independently selected coordinates and numerical controls."""
     if "local_optimizer" not in params:
         raise ValueError('Missing explicit params["local_optimizer"]')
-    p = deepcopy(params["local_optimizer"])
-    missing = set(CORE_REQUIRED) - set(p)
-    if missing:
-        raise ValueError(f"local_optimizer: missing {sorted(missing)}")
-    if not 0 < p["backtrack_factor"] < 1:
-        raise ValueError("local_optimizer.backtrack_factor must lie in (0,1)")
-    if p["expansion_factor"] <= 1:
-        raise ValueError("local_optimizer.expansion_factor must exceed 1")
-    for key in (
-        "lbfgs_initial_alpha",
-        "material_scale_floor",
-        "bound_projection_tolerance",
-        "curvature_absolute_tolerance",
-        "curvature_relative_tolerance",
-        "descent_direction_tolerance",
-        "direction_norm_floor",
-        "velocity_lower_bound_fraction",
-        "forward_consistency_rtol",
-        "forward_consistency_atol",
-    ):
-        if not np.isfinite(p[key]) or p[key] <= 0:
-            raise ValueError(f"local_optimizer.{key} must be positive finite")
-    if (
-        not isinstance(p["checkpoint_search_history"], int)
-        or p["checkpoint_search_history"] < 1
-    ):
-        raise ValueError(
-            "local_optimizer.checkpoint_search_history must be positive"
-            " integer"
-        )
-    for k in ("memory", "backtracks", "expansions", "weak_cycles"):
-        if isinstance(p[k], bool) or int(p[k]) != p[k] or p[k] < 1:
-            raise ValueError(f"local_optimizer.{k} must be positive integer")
-    for k in (
-        "initial_fraction",
-        "minimum_gain_absolute",
-        "minimum_gain_relative",
-        "projected_gradient_tolerance",
-    ):
-        if not np.isfinite(p[k]) or p[k] <= 0:
-            raise ValueError(f"local_optimizer.{k} must be positive")
-    if not 0 < p["armijo"] < 0.5:
-        raise ValueError("Invalid Armijo coefficient")
+    p = normalize_gains(params["local_optimizer"])
+    validate_controls(p)
     parameterization(p)
     mode = params.get("local_material_mode")
-    if mode is not None:
-        if mode not in ACTIVE_MATERIAL_PARAMETERS:
-            raise ValueError(f"Invalid local_material_mode: {mode!r}")
-        invert_density = "density" in ACTIVE_MATERIAL_PARAMETERS[mode]
-        if "invert_density" in p and p["invert_density"] != invert_density:
-            raise ValueError(
-                "invert_density conflicts with local_material_mode"
-            )
-        p.update(material_mode=mode, invert_density=invert_density)
-    if not isinstance(p.get("invert_density", False), (bool, np.bool_)):
-        raise ValueError("local_optimizer.invert_density must be boolean")
-    p["invert_density"] = bool(p.get("invert_density", False))
-    if p["invert_density"] and not p["enabled"]:
-        raise ValueError(
-            "Density inversion requires local_optimizer.enabled=True"
-        )
-    bounds = p.get("density_bounds_g_cm3")
-    if p["invert_density"] and bounds is None:
-        values = np.asarray(
-            params.get(
-                "impedance_density_values_g_cm3",
-                params.get("gouge_density_values_g_cm3", [1.4, 3.0]),
-            ),
-            dtype=float,
-        )
-        bounds = [float(np.min(values)), float(np.max(values))]
-    if bounds is not None:
-        a = np.asarray(bounds, dtype=float)
-        if (
-            a.shape != (2,)
-            or not np.all(np.isfinite(a))
-            or not 0 < a[0] < a[1]
-        ):
-            raise ValueError(
-                "density_bounds_g_cm3 must be [positive lower, larger upper]"
-            )
-        p["density_bounds_g_cm3"] = a.tolist()
+    if mode is not None and mode not in ACTIVE_MATERIAL_PARAMETERS:
+        raise ValueError(f"Invalid local_material_mode: {mode!r}")
+    select_parameters(p, mode)
+    density_bounds(p, params)
     return p
 
 
 def material_selection(policy):
     mode = policy.get("material_mode")
-    if mode is None:
+    if mode is None and "active_parameters" not in policy:
         return None
     fixed = {}
     if mode == "elastic":
-        fixed["damping_cm2_us"] = 0.
+        fixed["damping_cm2_us"] = 0.0
     if not policy["invert_density"]:
         fixed["density"] = "seed_profile"
+    if policy.get("active_parameters"):
+        first, second, _ = active_axes(policy)
+        for key in (first, second):
+            if key not in policy["active_parameters"]:
+                fixed[key] = "seed_profile"
     return {
         "mode": mode,
-        "active_parameters": list(ACTIVE_MATERIAL_PARAMETERS[mode]),
+        "active_parameters": list(
+            policy.get("active_parameters") or ACTIVE_MATERIAL_PARAMETERS[mode]
+        ),
         "fixed_parameters": fixed,
         "coordinates": parameterization(policy),
-        "velocity_lower_bound_fraction": policy[
-            "velocity_lower_bound_fraction"
-        ],
+        "velocity_lower_bound_fraction": policy["velocity_lower_bound_fraction"],
         "density_bounds_g_cm3": (
             deepcopy(policy["density_bounds_g_cm3"])
-            if policy["invert_density"] else None
+            if policy["invert_density"]
+            else None
         ),
     }
 
@@ -190,17 +99,24 @@ def require_checkpoint_policy(state, params):
             "use the original settings or regenerate the checkpoint."
         )
     if saved.get("material_mode") == "elastic" and np.any(
-        np.asarray(state["damping_array"]) != 0.
+        np.asarray(state["damping_array"]) != 0.0
     ):
         raise ValueError("Elastic checkpoint requires exactly zero damping")
-    return deepcopy(saved)
+    return normalize_gains(saved)
 
 
 def canonical_policy(policy):
     """Retain historical digests when the default coordinates are
     selected.
     """
-    result = deepcopy(policy)
+    result = normalize_gains(policy)
+    if "recovery_gain_absolute" in result and all(
+        result[f"recovery_gain_{k}"] == result[f"stopping_gain_{k}"]
+        for k in ("absolute", "relative")
+    ):
+        for k in ("absolute", "relative"):
+            result[f"minimum_gain_{k}"] = result.pop(f"recovery_gain_{k}")
+            del result[f"stopping_gain_{k}"]
     if parameterization(result) == "velocity_damping":
         result.pop("parameterization", None)
     if not result.get("invert_density", False):
@@ -211,44 +127,31 @@ def canonical_policy(policy):
 
 def policy_changes(previous, current):
     if not isinstance(previous, dict) or not isinstance(current, dict):
-        raise ValueError(
-            "Cannot migrate an unknown material optimizer policy."
-        )
-    old = {**DENSITY_DEFAULTS, **previous}
-    new = {**DENSITY_DEFAULTS, **current}
+        raise ValueError("Cannot migrate an unknown material optimizer policy.")
+    old = {**DENSITY_DEFAULTS, "active_parameters": None, **normalize_gains(previous)}
+    new = {**DENSITY_DEFAULTS, "active_parameters": None, **normalize_gains(current)}
+    if old["active_parameters"] != new["active_parameters"]:
+        raise ValueError("Active parameters changed; cannot resume optimizer.")
     old.setdefault("material_mode", None)
     new.setdefault("material_mode", None)
     if old["material_mode"] != new["material_mode"]:
-        raise ValueError(
-            "Local material mode changed; regenerate the checkpoint."
-        )
+        raise ValueError("Local material mode changed; regenerate the checkpoint.")
     old.setdefault("parameterization", "velocity_damping")
     new.setdefault("parameterization", "velocity_damping")
     if set(old) != set(POLICY_KEYS) or set(new) != set(POLICY_KEYS):
-        raise ValueError(
-            "Cannot migrate an unknown material optimizer policy."
-        )
+        raise ValueError("Cannot migrate an unknown material optimizer policy.")
     if not old["enabled"] or not new["enabled"]:
         raise ValueError(
-            "Changing local_optimizer.enabled requires a separate result"
-            " sequence."
+            "Changing local_optimizer.enabled requires a separate result sequence."
         )
     if old["invert_density"] != new["invert_density"]:
-        raise ValueError(
-            "Density inversion mode changed; use a new output folder."
-        )
+        raise ValueError("Density inversion mode changed; use a new output folder.")
     if old["invert_density"] and (
         old["density_bounds_g_cm3"] != new["density_bounds_g_cm3"]
         or old["parameterization"] != new["parameterization"]
     ):
-        raise ValueError(
-            "Density bounds/coordinates changed; use a new output folder."
-        )
-    return {
-        k: {"old": old[k], "new": new[k]}
-        for k in POLICY_KEYS
-        if old[k] != new[k]
-    }
+        raise ValueError("Density bounds/coordinates changed; use a new output folder.")
+    return {k: {"old": old[k], "new": new[k]} for k in POLICY_KEYS if old[k] != new[k]}
 
 
 class MaterialCoordinates:
@@ -257,14 +160,10 @@ class MaterialCoordinates:
     """
 
     def __init__(self, mode, density, regions, size):
-        self.mode = parameterization(
-            {"parameterization": mode, "enabled": True}
-        )
+        self.mode = parameterization({"parameterization": mode, "enabled": True})
         self.regions = np.asarray(regions, dtype=int).copy()
         if self.regions.ndim != 1 or not self.regions.size:
-            raise ValueError(
-                "Material update regions must be a nonempty index vector."
-            )
+            raise ValueError("Material update regions must be a nonempty index vector.")
         if np.any(self.regions < 0) or np.any(self.regions >= size):
             raise ValueError("Material update region is outside the model.")
         if density is None:
@@ -280,8 +179,7 @@ class MaterialCoordinates:
             or np.any(self.density <= 0)
         ):
             raise ValueError(
-                "Material density must be a positive finite vector matching"
-                " the model."
+                "Material density must be a positive finite vector matching the model."
             )
         self.density.setflags(write=False)
 
@@ -338,18 +236,14 @@ class MaterialCoordinates:
             v[ii] = np.sqrt(first[ii] / self.density[ii])
         if active[1]:
             if np.any(~np.isfinite(second[ii])) or np.any(second[ii] < 0):
-                raise ValueError(
-                    "Trial viscosity must be non-negative and finite."
-                )
+                raise ValueError("Trial viscosity must be non-negative and finite.")
             a[ii] = second[ii] / self.density[ii]
         return v, a
 
 
 def pure_gouge_indices(idx):
     wanted = np.unique(
-        np.concatenate(
-            [np.asarray(idx[k], dtype=int) for k in ("gouge_1", "gouge_2")]
-        )
+        np.concatenate([np.asarray(idx[k], dtype=int) for k in ("gouge_1", "gouge_2")])
     )
     others = [
         np.asarray(v, dtype=int)
@@ -370,18 +264,14 @@ def prepare(sim, policy):
     restarts.
     """
     sim.local_density_inverted = bool(policy.get("invert_density", False))
-    sim.local_density_bounds_g_cm3 = deepcopy(
-        policy.get("density_bounds_g_cm3")
-    )
+    sim.local_density_bounds_g_cm3 = deepcopy(policy.get("density_bounds_g_cm3"))
     if sim.local_density_inverted:
         sim.optimization_policy = deepcopy(policy)
 
 
 def annotate_result(row, sim):
     policy = getattr(sim, "optimization_policy", None) or {}
-    mode = getattr(
-        sim, "local_material_parameterization", parameterization(policy)
-    )
+    mode = getattr(sim, "local_material_parameterization", parameterization(policy))
     selection = material_selection(policy)
     if selection is not None:
         row["local_material_selection"] = selection
@@ -396,9 +286,7 @@ def annotate_result(row, sim):
     if active:
         m = sim.velocity_model_handler
         row["density_profile"] = m.density_array.copy()
-        row["local_density_bounds_g_cm3"] = deepcopy(
-            sim.local_density_bounds_g_cm3
-        )
+        row["local_density_bounds_g_cm3"] = deepcopy(sim.local_density_bounds_g_cm3)
         for k in ("gouge_1", "gouge_2"):
             row[k + "_density_g_cm3"] = m.density_array[m.idx_dict[k]].copy()
         row["density_inversion_interpretation"] = (

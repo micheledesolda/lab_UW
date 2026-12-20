@@ -168,10 +168,12 @@ SECTIONS = {
                 "checkpoint_search_history"
             ),
             text="parameterization",
+            selection="active_parameters",
+            optional_number="stopping_gain_absolute stopping_gain_relative",
             interval="density_bounds_g_cm3",
             number="""
                 initial_fraction armijo backtrack_factor expansion_factor
-                lbfgs_initial_alpha minimum_gain_absolute minimum_gain_relative
+                lbfgs_initial_alpha recovery_gain_absolute recovery_gain_relative
                 projected_gradient_tolerance material_scale_floor
                 bound_projection_tolerance curvature_absolute_tolerance
                 curvature_relative_tolerance descent_direction_tolerance
