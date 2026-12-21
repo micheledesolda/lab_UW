@@ -14,25 +14,29 @@ if TYPE_CHECKING:
 
 import numpy as np
 
-from lab_uw.data_io.calibrated_source import require_saved_source
-from lab_uw.execution.selection import (
-    trace_index, update_assembly_dict_with_mech_data,
-)
-from lab_uw.modeling.geometry import (
-    compute_dds_travel_time, extended_dds_velocity_limits,
-    with_common_gouge_density, with_dds_gouge_thicknesses,
-)
-from lab_uw.workflows.dds import run_dds_forward
 from lab_uw.data_io.adaptive_results import (
-    DEFAULT_ADDITIONAL_ITERATIONS, is_global_result_row,
-    build_local_result_row, load_pickle_stream,
-    restore_local_continuation_state,
+    DEFAULT_ADDITIONAL_ITERATIONS,
+    build_local_result_row,
+    is_global_result_row,
+    load_pickle_stream,
     merge_iteration_history,
     restore_checkpoint_runtime,
+    restore_local_continuation_state,
+)
+from lab_uw.data_io.calibrated_source import require_saved_source
+from lab_uw.execution.selection import (
+    trace_index,
+    update_assembly_dict_with_mech_data,
 )
 from lab_uw.inversion import objective
-from lab_uw.modeling.forward import propagate_receiver_trace
+from lab_uw.modeling.geometry import (
+    compute_dds_travel_time,
+    extended_dds_velocity_limits,
+    with_common_gouge_density,
+    with_dds_gouge_thicknesses,
+)
 from lab_uw.processing.windows import direct_misfit_interval
+from lab_uw.workflows.dds import run_dds_forward
 
 
 def _saved_layer_mean(
@@ -383,31 +387,9 @@ def _matching_pair(saved, paired):
 
 
 def _model_trace(simulation) -> np.ndarray:
-    """Recompute a trace with the same FD operator, source and receiver.
-    """
-    model = simulation.velocity_model_handler
-    clock = simulation.sim_time_handler
-    boundary = simulation.boundary_condition
-    if boundary is None:
-        boundary = "absorbing" if simulation.absorbing else "legacy_fixed"
-    trace, _ = propagate_receiver_trace(
-        num_x=simulation.grid_handler.total_grid_points,
-        dx=simulation.grid_handler.dx,
-        num_t=clock.num_t,
-        dt=clock.dt,
-        simulation_time=clock.simulation_time,
-        observed_time=simulation.observed_time,
-        source_spatial_function=simulation.source_handler.spatial_function,
-        source_time_function=simulation.source_handler.time_function,
-        receiver_spatial_function=simulation.receiver_handler.spatial_function,
-        velocity_model=model.velocity_array,
-        damping_model=model.damping_array,
-        density_model=model.density_array,
-        boundary_condition=boundary,
-        boundary_impedance=simulation.boundary_impedance,
-        source_injection=simulation.source_injection,
-        receiver_quantity=simulation.receiver_quantity,
-        store_wavefield=True,
+    """Recompute the saved trace with the original full-field sampling order."""
+    trace, _ = simulation.forward(
+        simulation.velocity_model_handler, store_wavefield=True
     )
     return trace * float(simulation.trace_scale)
 

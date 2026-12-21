@@ -174,6 +174,11 @@ control-depth = 3
     "UltrasonicDataHandler.compute_amplitude_phase_spectrum",
 ]
 "lab_uw/modeling/modeler.py" = [
+    "UltrasonicModeler.forward",
+    "UltrasonicModeler.material_gradient",
+    "UltrasonicModeler._legacy_material_gradient",
+    "UltrasonicModeler._validate_material",
+    "UltrasonicModeler.require_local_model_adjoint_configuration",
     "UltrasonicModeler.run_local_inversion",
     "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
     "UltrasonicModeler.forward_simulation",
@@ -540,7 +545,9 @@ control-depth = 3
     "canonical_policy",
     "policy_changes",
 ]
+"lab_uw/workflows/continuation.py" = ["_model_trace"]
 "lab_uw/inversion/medium_properties.py" = [
+    "_differentiate_model",
     "_prepare_material_mode",
     "_plot_accepted_local_result",
 ]

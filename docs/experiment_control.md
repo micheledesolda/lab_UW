@@ -912,3 +912,74 @@ rx = modeler.receiver_handler.transfer_to(next_grid)
   A changed block, incompatible grid, unsupported operator or violated
   resolution or stability bound requires a new preparation. No automatic
   time resampling or solver execution occurs during adaptation.
+
+### Evaluating a prepared finite-difference experiment (4B.2b.2)
+
+After preparing the measurement chain, evaluate a MaterialModel1D on the
+same Grid1D instance as the spatial operators. A trial can be constructed
+with `material.with_properties(...)`. A matching array length alone is
+insufficient. For a prescribed real scale and the verified effective surface
+operator, use the following sequence.
+
+```python
+from lab_uw.inversion.objective import relative_waveform_objective
+
+trace, field = modeler.forward(material, store_wavefield=True)
+loss = relative_waveform_objective(
+    observed, scale * trace, interval, spectral_gamma=gamma, return_gradient=True
+)
+dc, dnu, drho = modeler.material_gradient(
+    material, field, scale * loss["gradient_predicted"], include_density=True
+)
+```
+
+The trace is unscaled and sampled at observation times. Receiver-only
+evaluation returns the same observable and None for the field. Neither
+evaluation publishes a trial model or prediction, including on failure.
+The derivative reads the supplied displacement without modifying it.
+The inverse problem must pair each field with its generating material,
+clock, forcing, boundary conditions and receiver. Shapes cannot establish
+provenance. Gradients are Euclidean nodal derivatives in the input units
+(cm/µs, cm²/µs and g/cm³). The third result is None by default.
+
+Row k of the (time, space) field stores the displacement **after** the
+update driven by source sample k, starting with two zero states. The code
+labels that row with simulation time k times dt, without an extra initial
+row. Receiver weights sample displacement. Velocity uses centered temporal
+differences with one-sided first and last differences. Linear interpolation
+then samples observation times, extending endpoint values outside the
+simulation axis. Use a common zero origin. The clock starts at zero while
+the sampler uses observation times directly.
+
+The verified adjoint transposes interpolation and velocity sampling before
+reversing the free-boundary Kelvin–Voigt update. The body_force input is
+prescribed acceleration independent of density. Unsupported combinations
+and diagnostic interface models have no verified material derivative.
+The historical legacy_stack exception retains fixed ends, legacy_increment
+and displacement sampling, without density inversion. Its reverse
+interpolation generally differs from the discrete transpose. For example,
+sampling three equally spaced times at the two endpoints sends a central
+unit pulse to zero. Reverse interpolation of two ones gives three ones,
+whereas the transpose gives (1, 0, 1). Do not use this branch as evidence
+of gradient accuracy.
+
+#### Observation gain and differentiation
+
+The objective returns the prediction derivative g of half the reported
+loss. For unscaled trace s and gain a the differential is
+`a gᵀ ds + (gᵀ s) da`. The implementation supplies only the first term.
+For positive gain and nondegenerate signals the normalized Fourier magnitude
+penalty is invariant to gain, including for nonzero gamma. The interior
+optimum for the same window and taper W is
+`a = (Wd)ᵀ(Ws) / ||Ws||²`, with d the data. There the second term vanishes.
+The actual fit clips at zero and adds 1e-12 to the denominator. This is
+only approximately the interior optimum and the argument excludes zero
+norms and clipping boundaries.
+
+Local density inversion uses the objective taper for fitting. The fixed
+density fit ignores it and initial normalization can use another interval.
+In these cases the implemented derivative at frozen gain need not equal
+the derivative after refitting. With d = (10, 1, 2, 1, −1), s = (1, 1, 1, 2, 1),
+gamma 1 and Tukey fraction 0.5, changing the first sample gives a frozen
+derivative of zero but a centered refitted derivative of 0.744792 for the
+untapered fit. Both vanish with matching weights.

@@ -13,18 +13,9 @@ from lab_uw.inversion.objective import (
 )
 from lab_uw.modeling import geometry
 from lab_uw.modeling.fd1d import (
-    discrete_model_gradient_1d_kelvin_voigt,
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
-    interpolation_adjoint,
-    receiver_adjoint,
     sample_receiver,
-)
-from lab_uw.modeling.legacy_adjoint import (
-    build_adjoint_data_gradient,
-    compute_discrete_gradients_velocity_damping,
-    discrete_adjoint_1D_kelvin_voigt,
-    residual_to_simulation_time,
 )
 from lab_uw.visualization import inversion as inversion_plots
 
@@ -377,60 +368,16 @@ def _differentiate_model(
     invert_density,
 ):
     """Differentiate the cached model without another forward simulation."""
-    observed_time = model.observed_time
-    simulation_time = model.sim_time_handler.simulation_time
-    delta_t = model.sim_time_handler.dt
-    delta_x = model.grid_handler.dx
+    if not np.array_equal(receiver_spatial, model.receiver_handler.spatial_function):
+        raise ValueError("Receiver changed since the forward evaluation")
     objective = evaluate_trace(synthetic_waveform, return_gradient=True)
     trace_gradient = scale * objective["gradient_predicted"]
-    if model.embedding_mode == "effective_surface":
-        trace_gradient_sim = interpolation_adjoint(
-            simulation_time, observed_time, trace_gradient
-        )
-        wavefield_gradient = receiver_adjoint(
-            trace_gradient_sim,
-            receiver_spatial,
-            quantity=model.receiver_quantity,
-            delta_t=delta_t,
-        )
-        gradients = discrete_model_gradient_1d_kelvin_voigt(
-            wavefield=wavefield,
-            wavefield_gradient=wavefield_gradient,
-            velocity_model=velocity,
-            damping_model=damping,
-            density_model=density,
-            delta_x=delta_x,
-            delta_t=delta_t,
-            boundary_condition=model.boundary_condition,
-            consume_wavefield_gradient=True,
-            return_density_gradient=invert_density,
-        )
-        return gradients[0], gradients[1], gradients[2] if invert_density else None
-
-    residual = residual_to_simulation_time(
-        observed_time=observed_time,
-        simulation_time=simulation_time,
-        observed_residual=trace_gradient,
+    material = model.velocity_model_handler.with_properties(
+        velocity=velocity, nu=damping, density=density
     )
-    wavefield_gradient = build_adjoint_data_gradient(
-        residual_sim=residual,
-        receiver_spatial_function=receiver_spatial,
+    return model.material_gradient(
+        material, wavefield, trace_gradient, include_density=invert_density
     )
-    adjoint_wavefield = discrete_adjoint_1D_kelvin_voigt(
-        dJdu=wavefield_gradient,
-        velocity_model=velocity,
-        damping_model=damping,
-        delta_x=delta_x,
-        delta_t=delta_t,
-    )
-    gradient_velocity, gradient_damping = compute_discrete_gradients_velocity_damping(
-        wavefield_forward=wavefield,
-        adjoint_wavefield=adjoint_wavefield,
-        velocity_model=velocity,
-        delta_x=delta_x,
-        delta_t=delta_t,
-    )
-    return gradient_velocity, gradient_damping, None
 
 
 def _publish_material_profiles(model, velocity, damping, indices, *, is_dds):

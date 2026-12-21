@@ -35,8 +35,8 @@ the intended destination of each responsibility.
   against `8ed0e9a`. The design baseline for intervention 4 is
   `22abfbe`. 4A is committed as `95d21a3`. Through 4B.2a and instrumental cleanup
   the implementation is committed. Optimizer controls and the projection
-  correction are committed in `0064205`. The redistribution on `ae277fa`
-  is under review.
+  correction are committed in `0064205`. The redistribution is committed in
+  `ea65de4`. Prepared modeler operations are under review.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -1435,10 +1435,19 @@ to the global script. Modeler output ownership is covered in 4D.
    direction for stationarity. With active density use x − P(x − g), even
    for separable bounds. Both use metric projection for actual trial points.
    Their residual norms and finite-tolerance stopping decisions can differ.
-2. **4B.2b.2, modeler operations.** Move ownership of forward and adjoint
-   calculations to UltrasonicModeler using existing numerical kernels.
-   Keep residuals, objective and scale with the inverse problem.
-   Independent tests and migration of model-aware callers are feasible.
+2. **4B.2b.2, modeler operations.** The prepared modeler owns
+   `forward` and `material_gradient` using the existing kernels. Saved
+   continuation uses the full forward and local differentiation delegates
+   the pullback. The inverse problem owns observation scale, objective and
+   material-field provenance. A heterogeneous directional check of half
+   the objective at fixed gain and separate receiver and interpolation
+   transpose tests pass. See experiment_control for indexing and limits.
+   Resolve inconsistent gain windows and tapers before claiming a profiled
+   gradient. The historical stack retains reverse interpolation, which is
+   generally not the transpose. Review it separately with explicit PZT
+   propagation. In 4C/4D revisit the density derivative if prescribed
+   acceleration (`body_force`) becomes physical force per volume divided
+   by density, including any load dependence.
    The 862-line local routine binds array-based forward and receiver-only
    callbacks directly. Rebind these in step 3 together with its removal,
    avoiding duplicate propagation or changes to its structural allowance.

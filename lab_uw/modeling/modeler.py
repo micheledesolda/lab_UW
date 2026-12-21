@@ -15,8 +15,19 @@ from lab_uw.inversion.objective import (
 )
 from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.dds import DDS
+from lab_uw.modeling.fd1d import (
+    discrete_model_gradient_1d_kelvin_voigt,
+    interpolation_adjoint,
+    receiver_adjoint,
+)
 from lab_uw.modeling.forward import propagate_receiver_trace
 from lab_uw.modeling.grid import Grid1D, SimulationTime, model_grid_length
+from lab_uw.modeling.legacy_adjoint import (
+    build_adjoint_data_gradient,
+    compute_discrete_gradients_velocity_damping,
+    discrete_adjoint_1D_kelvin_voigt,
+    residual_to_simulation_time,
+)
 from lab_uw.modeling.materials import MaterialModel1D, require_elastic_solid
 from lab_uw.modeling.operators import Receiver1D, Source1D
 from lab_uw.processing.spectra import compare_arrival_spectra
@@ -253,6 +264,147 @@ class UltrasonicModeler:
         self.source_injection = source_injection
         self.receiver_quantity = receiver_quantity
         self.points_per_wavelength = int(points_per_wavelength)
+
+    def _validate_material(self, material: MaterialModel1D) -> None:
+        """Require one prepared nodal FD domain for all three operators."""
+        if (
+            getattr(self, "teeth_bank_options", None) is not None
+            or getattr(self, "teeth_continuous_options", None) is not None
+            or material.diagnostic_partition_only
+        ):
+            raise NotImplementedError("Interface diagnostics are not an FD model")
+        grid = getattr(self, "grid_handler", None)
+        if grid is None:
+            raise RuntimeError("Prepare the finite-difference experiment first")
+        if material.grid is not grid:
+            raise ValueError("Material and modeler must share the propagation grid")
+        for operator in (self.source_handler, self.receiver_handler):
+            if operator.grid is not grid or operator.spatial_function.shape != (
+                grid.total_grid_points,
+            ):
+                raise ValueError("Spatial operator does not match the propagation grid")
+
+    def forward(
+        self,
+        material: MaterialModel1D,
+        *,
+        store_wavefield: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray | None]:
+        """Evaluate the prepared FD chain without changing the accepted model.
+
+        Return the unscaled receiver trace on observed_time and optionally
+        displacement (num_t, num_x). Row k holds the result of update k,
+        labelled simulation_time[k]. The body_force input prescribes
+        acceleration independently of density. Lengths use cm and time uses µs.
+        """
+        self._validate_material(material)
+        grid = self.grid_handler
+        clock = self.sim_time_handler
+        boundary = self.boundary_condition
+        if boundary is None:
+            boundary = "absorbing" if self.absorbing else "legacy_fixed"
+        return propagate_receiver_trace(
+            num_x=grid.total_grid_points,
+            dx=grid.dx,
+            num_t=clock.num_t,
+            dt=clock.dt,
+            simulation_time=clock.simulation_time,
+            observed_time=self.observed_time,
+            source_spatial_function=self.source_handler.spatial_function,
+            source_time_function=self.source_handler.time_function,
+            receiver_spatial_function=self.receiver_handler.spatial_function,
+            velocity_model=material.velocity_array,
+            damping_model=material.damping_array,
+            density_model=material.density_array,
+            boundary_condition=boundary,
+            boundary_impedance=self.boundary_impedance,
+            source_injection=self.source_injection,
+            receiver_quantity=self.receiver_quantity,
+            store_wavefield=store_wavefield,
+        )
+
+    def material_gradient(
+        self,
+        material: MaterialModel1D,
+        wavefield: np.ndarray,
+        trace_gradient: np.ndarray,
+        *,
+        include_density: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Pull an unscaled trace derivative back to nodal c, nu and optionally rho.
+
+        The caller must pair the displacement field with the exact material,
+        clock and operators used by forward. Shape checks cannot prove this.
+        Only the private adjoint workspace is consumed. The legacy branch
+        retains historical reverse interpolation and its fixed-density stencil.
+        """
+        self._validate_material(material)
+        self.require_local_model_adjoint_configuration()
+        clock = self.sim_time_handler
+        if np.shape(wavefield) != (clock.num_t, self.grid_handler.total_grid_points):
+            raise ValueError("Expected a complete displacement field on this grid")
+        if np.shape(trace_gradient) != np.shape(self.observed_time):
+            raise ValueError("Trace derivative must match observed_time")
+        if self.embedding_mode == "legacy_stack":
+            if include_density:
+                raise NotImplementedError("Legacy density derivatives are unavailable")
+            return self._legacy_material_gradient(material, wavefield, trace_gradient)
+
+        trace_gradient_sim = interpolation_adjoint(
+            clock.simulation_time, self.observed_time, trace_gradient
+        )
+        field_gradient = receiver_adjoint(
+            trace_gradient_sim,
+            self.receiver_handler.spatial_function,
+            quantity=self.receiver_quantity,
+            delta_t=clock.dt,
+        )
+        gradients = discrete_model_gradient_1d_kelvin_voigt(
+            wavefield=wavefield,
+            wavefield_gradient=field_gradient,
+            velocity_model=material.velocity_array,
+            damping_model=material.damping_array,
+            density_model=material.density_array,
+            delta_x=self.grid_handler.dx,
+            delta_t=clock.dt,
+            boundary_condition=self.boundary_condition,
+            consume_wavefield_gradient=True,
+            return_density_gradient=include_density,
+        )
+        return gradients[0], gradients[1], gradients[2] if include_density else None
+
+    def _legacy_material_gradient(self, material, wavefield, trace_gradient):
+        """Preserve historical displacement sampling and reverse interpolation."""
+        clock = self.sim_time_handler
+        delta_t = clock.dt
+        delta_x = self.grid_handler.dx
+        velocity = material.velocity_array
+        residual = residual_to_simulation_time(
+            observed_time=self.observed_time,
+            simulation_time=clock.simulation_time,
+            observed_residual=trace_gradient,
+        )
+        wavefield_gradient = build_adjoint_data_gradient(
+            residual_sim=residual,
+            receiver_spatial_function=self.receiver_handler.spatial_function,
+        )
+        adjoint_wavefield = discrete_adjoint_1D_kelvin_voigt(
+            dJdu=wavefield_gradient,
+            velocity_model=velocity,
+            damping_model=material.damping_array,
+            delta_x=delta_x,
+            delta_t=delta_t,
+        )
+        gradient_velocity, gradient_damping = (
+            compute_discrete_gradients_velocity_damping(
+                wavefield_forward=wavefield,
+                adjoint_wavefield=adjoint_wavefield,
+                velocity_model=velocity,
+                delta_x=delta_x,
+                delta_t=delta_t,
+            )
+        )
+        return gradient_velocity, gradient_damping, None
 
     def _predict_trace(self, fixed_trace_scale, plot_name_prefix):
         prepared = self._prepare_fd_problem()
@@ -701,6 +853,8 @@ class UltrasonicModeler:
             raise NotImplementedError(
                 "The P2 bank forward is currently limited to global search"
             )
+        if self.embedding_mode not in ("legacy_stack", "effective_surface"):
+            raise NotImplementedError("Unknown embedding for material inversion")
         if self.embedding_mode == "legacy_stack":
             self._require_legacy_adjoint_configuration()
             return
