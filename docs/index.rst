@@ -6,6 +6,11 @@ lab_uw documentation master file, created by
 lab_uw documentation
 ====================
 
+.. only:: html
+
+   `Interactive architecture map (Italian) <architecture.html>`_
+   — select a revision or explore the objects it affects.
+
 .. toctree::
    :maxdepth: 2
    :caption: Contents:

@@ -286,3 +286,14 @@ substitute for independent verification of these contracts.
 These checks remain subject to the existing verification economy
 rules. Retain permanent tests only for fundamental invariants and
 significant demonstrated defects.
+
+## Architecture map
+
+Keep `docs/architecture.html` aligned with `development_plan.md` whenever
+responsibilities, scientific contracts or intervention status change.
+Use Git for completed revisions and the plan for future work. After a
+commit, reconcile its hash at the next documentation update. Never
+invent a pending hash. Summarize scope, replacements and residual limits
+without maintaining a second plan. Preserve offline use, commit selection,
+object highlighting and reverse lookup. Check the Sphinx link and the
+standalone page when updating the map.

@@ -2,6 +2,12 @@
 
 ## Current operating state
 
+The [interactive architecture map](docs/architecture.html) links target
+responsibilities to reviewed changes and planned interventions. Select a
+commit to highlight objects or an object to find related work. Git owns
+history and this plan owns decisions. The map is a view of both.
+
+
 This is the sole active plan. The original operational baseline was commit
 `36b77b7f2e5072b76b95c7896cf90869c24f2376` on
 `validation/dds-numerical`. The sibling archive

@@ -40,3 +40,4 @@ exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "**/__pycache__"]
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = "sphinx_rtd_theme"
+html_extra_path = ["architecture.html"]
