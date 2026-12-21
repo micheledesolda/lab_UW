@@ -112,12 +112,12 @@ def test_density_frees_only_requested_coordinates(coords, active):
     opt = optimizer(p)
     result, calls = step(opt)
     assert result["density"][2] != RHO[2]
-    first, second = opt._coefficients(V, NU, RHO)
+    first, second = opt.coordinates._coefficients(V, NU, RHO)
     for call in calls:
         v, a, r = call.args
         assert 0.15 <= v[2] <= 0.35 and 1 <= r[2] <= 4
         np.testing.assert_array_equal(r[:2], RHO[:2])
-        got = opt._coefficients(v, a, r)
+        got = opt.coordinates._coefficients(v, a, r)
         if not {"M", "c"}.intersection(active):
             np.testing.assert_allclose(got[0], first, rtol=4e-16)
         if not {"eta", "nu"}.intersection(active):
@@ -125,10 +125,10 @@ def test_density_frees_only_requested_coordinates(coords, active):
     opt.observe(iteration=1, best_misfit=result["misfit"], accepted=True)
     state = finish(opt)["continuation"]
     fields = (result["velocity"], result["damping"], result["density"])
-    packed = opt._vector(*fields[:2])
-    for block, active_axis in enumerate(opt.active[:2]):
+    packed = opt.coordinates.encode(*fields)
+    for block, active_axis in enumerate(opt.coordinates.active[:2]):
         if not active_axis:
-            assert packed[2 * block + 1] == opt.last_x[2 * block + 1]
+            assert packed[2 * block + 1] == opt.coordinates.last_x[2 * block + 1]
     resumed = optimizer(p, state, *fields)
     old, calls = step(opt, *fields)
     new, replayed = step(resumed, *fields)
@@ -139,22 +139,22 @@ def test_density_frees_only_requested_coordinates(coords, active):
 
 def test_density_chain_rule_and_feasible_set_at_fixed_modulus_and_viscosity():
     opt = optimizer(policy(VARIABLE, "modulus_viscosity", ["rho"]))
-    opt.set_density_gradient(RHO, 2 * (RHO - 2.1))
-    grad = opt._gradient(V, NU, 2 * (V - 0.22), 2 * NU)
-    x = opt._vector(V, NU)
+    axes = opt.coordinates
+    grad = axes.gradient(V, NU, RHO, 2 * (V - 0.22), 2 * NU, 2 * (RHO - 2.1))
+    x = opt.coordinates.encode(V, NU, RHO)
     delta = np.zeros_like(x)
     delta[-1] = 1.0e-6
-    plus = loss(*opt._decode(x + delta, V, NU))[2]["total"]
-    minus = loss(*opt._decode(x - delta, V, NU))[2]["total"]
+    plus = loss(*opt.coordinates.decode(x + delta, V, NU, RHO))[2]["total"]
+    minus = loss(*opt.coordinates.decode(x - delta, V, NU, RHO))[2]["total"]
     assert grad[-1] == pytest.approx((plus - minus) / 2.0e-6, rel=1.0e-8)
     x[-1] = 0.0
-    v, _, rho = opt._decode(opt._project(x), V, NU)
+    v, _, rho = opt.coordinates.decode(opt.coordinates.project(x), V, NU, RHO)
     assert v[-1] == pytest.approx(0.35)
     assert rho[-1] == pytest.approx(RHO[-1] * (V[-1] / 0.35) ** 2)
     x[-1] = 10.0
-    point = opt._project(x)
-    np.testing.assert_array_equal(point[:-1], opt.last_x[:-1])
-    assert point[-1] * opt.scales[-1] == pytest.approx(4.0)
+    point = opt.coordinates.project(x)
+    np.testing.assert_array_equal(point[:-1], opt.coordinates.last_x[:-1])
+    assert point[-1] * opt.coordinates.scales[-1] == pytest.approx(4.0)
 
 
 def test_gain_stopping_is_independent_of_recovery():
@@ -331,7 +331,7 @@ def test_gain_stop_is_not_an_exact_restart():
     assert continued.weak == 0 and continued.last_iteration == 1
 
 
-def boundary_optimizer(c, rho):
+def boundary_optimizer(c, rho, resume=None):
     return make_optimizer(
         policy(VARIABLE, "modulus_viscosity"),
         c,
@@ -343,6 +343,7 @@ def boundary_optimizer(c, rho):
         True,
         density_model=rho,
         density_regions=np.array([0]),
+        resume=resume,
     )
 
 
@@ -367,11 +368,11 @@ def test_one_node_constrained_stationarity(speed, density, target):
     error = modulus - target
     opt.set_density_gradient(rho, error * c**2)
     gc, gn = 2 * error * rho * c, np.zeros(1)
-    g = opt._gradient(c, nu, gc, gn)
-    x = opt._vector(c, nu)
+    g = opt.coordinates.gradient(c, nu, rho, gc, gn, opt.gradient_rho)
+    x = opt.coordinates.encode(c, nu, rho)
     stationary = density != 2.0
     shift = 0.0 if stationary else -error * modulus / 2
-    d = opt._project(x - g) - x
+    d = opt.coordinates.project(x - g) - x
     np.testing.assert_allclose(d, [shift, 0, shift], atol=1e-15)
     evaluate = Mock(side_effect=partial(modulus_loss, target=target))
     trial = opt.search(c, nu, gc, gn, error**2, evaluate)
@@ -393,7 +394,7 @@ def test_projected_quasi_newton_ascent_discards_curvature():
     x, g = np.ones(3), np.array([-2.0, 0.0, 1.0])
     s, y = np.array([0.1, 0.0, -0.2]), -g
     opt.pairs = [(s, y, 1 / (s @ y))]
-    assert g @ s < 0 < g @ (opt._project(x + s) - x)
+    assert g @ s < 0 < g @ (opt.coordinates.project(x + s) - x)
     direction = opt._direction(x, g)
     assert not opt.pairs and g @ direction < 0
-    np.testing.assert_allclose(direction, opt._project(x - g) - x)
+    np.testing.assert_allclose(direction, opt.coordinates.project(x - g) - x)

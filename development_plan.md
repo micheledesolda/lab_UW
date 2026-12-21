@@ -34,7 +34,9 @@ the intended destination of each responsibility.
   dependency migration. The cumulative patch is `../inspection.patch`
   against `8ed0e9a`. The design baseline for intervention 4 is
   `22abfbe`. 4A is committed as `95d21a3`. Through 4B.2a and instrumental cleanup
-  the implementation is committed. 4B.2b.1 is under review.
+  the implementation is committed. Optimizer controls and the projection
+  correction are committed in `0064205`. The redistribution on `ae277fa`
+  is under review.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -1094,6 +1096,13 @@ gives the desktop command.
 
 ## 2. Calibration
 
+**Before intervention 5**, review the ordinary test suite by scientific
+invariant, public contract and demonstrated regression. Identify temporary
+migration checks and redundant coverage, preserve unique cases for explicit
+review and keep scientific campaigns separate from routine integration.
+Include the remaining size excess in `tests/test_material_search_execution.py`
+(641 lines, previously 644). Preserve its DDS restart and failure coverage.
+
 Record correlated response and mounting uncertainties, including
 remounting variability and excitation applicability, for transfer to DDS.
 
@@ -1392,8 +1401,40 @@ to the global script. Modeler output ownership is covered in 4D.
    SLSQP solutions was 7.22e-14. Four legacy separable restarts reproduced
    the uninterrupted searches. Two old coupled states were rejected and
    their new counterparts resumed exactly. These are mathematical checks,
-   not experimental validation. Review composition of shared L-BFGS state
-   separately after this numerical correction.
+   not experimental validation. Committed in `0064205`.
+
+   **Optimizer composition against ae277fa.** One MaterialOptimizer owns
+   projected L-BFGS, curvature, acceptance, stopping and continuation.
+   MaterialCoordinates owns all field transformations, scales, masks and
+   feasible sets. Density has a separately selected subset of the material
+   nodes. Keep numerical controls and policy identity in parameters.py.
+   The existing flat checkpoint layout requires disjoint keys for common
+   state and coordinate data, including search diagnostics. Four algebraic
+   trajectories matched all 113 trial evaluations, accepted fields, curvature
+   and continuation records, including recovery and restart from the base.
+   The physical-mode integration test now checks elastic trials at the
+   receiver evaluation and the inactive dissipation flag in the checkpoint.
+   The integration run passed 732 tests. The final collision guard for
+   per-search diagnostics was checked separately with targeted tests.
+   No gate allowance increased. The archived benchmark remains unchanged.
+
+   **Acceptance contract.** Search may update curvature and trial diagnostics.
+   Only a positive full-forward decision in observe() commits the proposed
+   coordinates. A rejected or interrupted trial must leave accepted density
+   and the scaled checkpoint point unchanged. Pending trials are transient.
+   The one-node targets 0.30 and 0.2450001 exposed premature publication,
+   including a gain below the absolute consistency tolerance. After rejection
+   both replayed identically with and without restoration. The correction
+   passed 37 targeted tests and the gate. The full suite above predates it.
+
+   **Subsequent numerical review.** Evaluate uniform configurable search
+   controls regardless of density activation and a common metric projected
+   gradient criterion separately. For equivalence keep the historical scale
+   floors, initial steps, contraction, expansion, direction floors and
+   recovery order. With fixed density use the bound-tolerant tangent
+   direction for stationarity. With active density use x − P(x − g), even
+   for separable bounds. Both use metric projection for actual trial points.
+   Their residual norms and finite-tolerance stopping decisions can differ.
 2. **4B.2b.2, modeler operations.** Move ownership of forward and adjoint
    calculations to UltrasonicModeler using existing numerical kernels.
    Keep residuals, objective and scale with the inverse problem.
@@ -1406,6 +1447,19 @@ to the global script. Modeler output ownership is covered in 4D.
    and processing provenance and extract arrays internally. Own the interval,
    feasible set and accepted model. Keep trials in optimizer state.
    Finalize results and release resources even for evaluation only.
+   Pass all material gradients together with their corresponding model.
+   Remove `set_density_gradient()` and the obsolete `dc`, `da`, `ct`, `at`
+   arguments of `finish()` during this caller migration.
+
+   ```python
+   optimizer.search(
+       model=material_model,
+       gradient=material_gradient,
+       current_misfit=current_misfit,
+       evaluate=evaluate_trial,
+   )
+   ```
+
    Separate spatial parameterization, active coordinates and search method.
    Remove four unused instrumental arguments during caller migration.
    Retire joint, alternating and cross_talk as standalone optimizers.

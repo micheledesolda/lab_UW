@@ -517,9 +517,21 @@ control-depth = 3
     "_validate_resume_seeds",
 ]
 "lab_uw/inversion/optimizer.py" = [
-    "ParameterizedOptimizer.__init__",
-    "ParameterizedOptimizer.search",
+    "MaterialOptimizer.__init__",
+    "MaterialOptimizer.search",
+    "MaterialOptimizer.observe",
+    "MaterialOptimizer.finish",
+    "MaterialOptimizer._restore",
     "make_optimizer",
+]
+"lab_uw/inversion/material_coordinates.py" = [
+    "MaterialCoordinates.__init__",
+    "MaterialCoordinates.gradient",
+    "MaterialCoordinates.encode",
+    "MaterialCoordinates.decode",
+    "MaterialCoordinates.project",
+    "MaterialCoordinates.project_direction",
+    "MaterialCoordinates.restore",
 ]
 "lab_uw/inversion/parameters.py" = [
     "settings",
