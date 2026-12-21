@@ -245,3 +245,44 @@ Ordinary report limits:
 
 Approved code excerpts, equations and necessary scientific results
 are excluded from these limits.
+
+## Design by contract and verification by counterexample
+
+For every new or substantially rewritten stateful scientific object,
+Phase A must identify:
+
+- The scientific meaning and ownership of its state.
+- Preconditions and postconditions of state-changing operations.
+- Invariants that must survive each operation.
+- Permitted mutations and required immutability.
+- Behavior after rejection, failure, interruption and restoration,
+  where applicable.
+
+Before implementation, derive the smallest deterministic
+counterexamples capable of falsifying these contracts.
+
+Prefer one-node algebraic examples, limiting cases and short
+sequences of state transitions over full simulations.
+
+For stateful numerical algorithms, explicitly consider:
+
+- Successful update.
+- Rejected update.
+- Failure during an update.
+- Repeated operation.
+- Serialization and restoration.
+- Preservation of inactive parameters and accepted state.
+
+Select only applicable cases. Do not generate exhaustive
+combinations or additional documentation files.
+
+Phase A must describe the proposed checks and expected outcomes.
+Phase B must execute the relevant minimal checks before expensive
+regression comparisons.
+
+Numerical equivalence with a previous implementation cannot
+substitute for independent verification of these contracts.
+
+These checks remain subject to the existing verification economy
+rules. Retain permanent tests only for fundamental invariants and
+significant demonstrated defects.
