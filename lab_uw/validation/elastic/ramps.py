@@ -193,3 +193,119 @@ def run_ramps(path, root):
     _write_json(root / "summary.json", summary)
     _write_table(root / "metrics.csv", groups)
     return summary
+
+
+def _profile(assembly, model):
+    blocks = [
+        assembly[f"{side}_params"]
+        for side in (
+            "side1",
+            "central",
+            "side2",
+        )
+    ]
+    width = blocks[0]["h_grooves"]
+    if any(block["h_grooves"] != width for block in blocks):
+        raise ValueError("This reference expects four equal ramp widths")
+    c = model["velocity_cm_us"]
+    rho = model["density_g_cm3"]
+    profile = {
+        "interfaces": "ramps",
+        "ramp_width_cm": width,
+        "thicknesses_cm": assembly["sample_dimensions"],
+        "densities_g_cm3": [
+            blocks[0]["density_g_cm3"],
+            rho,
+            blocks[1]["density_g_cm3"],
+            rho,
+            blocks[2]["density_g_cm3"],
+        ],
+        "cases": {
+            "s": {
+                "velocities_cm_us": [
+                    blocks[0]["velocity_s"],
+                    c,
+                    blocks[1]["velocity_s"],
+                    c,
+                    blocks[2]["velocity_s"],
+                ],
+                "damping_cm2_us": [model["damping_cm2_us"]] * 2,
+            }
+        },
+    }
+    return ramp_regions(profile, "s")
+
+
+def _profile_difference(regions, arrays):
+    x = arrays["fd_x_cm"]
+    bounds = np.r_[0.0, np.cumsum([r.length_cm for r in regions])]
+    material = np.zeros((3, len(x)))
+    ramp = np.zeros(len(x), dtype=bool)
+    for i, region in enumerate(regions):
+        mask = (x >= bounds[i]) & (x < bounds[i + 1])
+        if i == len(regions) - 1:
+            mask |= x == x[-1]
+        fraction = (x[mask] - bounds[i]) / region.length_cm
+        material[:, mask] = region.sample(fraction)
+        if region.left != region.right:
+            ramp |= mask
+    material[0] **= 2
+    fd = np.array(
+        [
+            arrays["fd_model_velocity_cm_us"] ** 2,
+            arrays["fd_model_density_g_cm3"],
+            arrays["fd_model_damping_cm2_us"],
+        ]
+    )
+    output = {}
+    for name, ref, sampled in zip(("c2", "density", "nu"), material, fd):
+        scale = np.linalg.norm(ref[ramp])
+        output[name] = (
+            float(np.linalg.norm((sampled - ref)[ramp]) / scale) if scale > 0 else None
+        )
+        arrays[f"continuous_{name}_on_fd_nodes"] = ref
+    arrays["continuous_ramp_mask_on_fd_nodes"] = ramp
+    return output
+
+
+def _window_reference(reference, saved, index):
+    fine, coarse, info = reference
+    scale = np.linalg.norm(fine[index])
+    rows = deepcopy(info["refinement"])
+    for previous, current in zip(rows, rows[1:]):
+        a = saved[f"subdivision_{previous['subdivisions_per_ramp']}_velocity"]
+        b = saved[f"subdivision_{current['subdivisions_per_ramp']}_velocity"]
+        current["relative_l2_from_previous"] = float(
+            np.linalg.norm((b - a)[index]) / np.linalg.norm(b[index])
+        )
+    out = dict(info, refinement=rows)
+    out.update(
+        {
+            "relative_l2_spatial_sensitivity": rows[-1]["relative_l2_from_previous"],
+            "relative_l2_sampling_sensitivity": float(
+                np.linalg.norm((fine - coarse)[index]) / scale
+            ),
+            "relative_l2_padding_sensitivity": float(
+                np.linalg.norm((fine - saved["short_period_velocity"])[index]) / scale
+            ),
+        }
+    )
+    summed = sum(
+        out[key]
+        for key in (
+            "relative_l2_spatial_sensitivity",
+            "relative_l2_sampling_sensitivity",
+            "relative_l2_padding_sensitivity",
+        )
+    )
+    decreased = (
+        rows[-1]["relative_l2_from_previous"] < rows[-2]["relative_l2_from_previous"]
+    )
+    out.update(
+        sum_of_sensitivities=summed,
+        last_spatial_difference_decreased=decreased,
+        reference_sensitivity_target_met=(
+            decreased and summed <= out["sensitivity_target"]
+        ),
+    )
+    return fine, coarse, out

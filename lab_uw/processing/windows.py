@@ -297,3 +297,32 @@ def trace_window_slice(
     if stop - start < 4:
         raise ValueError("The selected trace window must contain at least 4 samples.")
     return slice(start, stop)
+
+
+def _weights(mask, taper):
+    n = int(np.count_nonzero(mask))
+    return taper_weights(n, taper)
+
+
+def window_energies(
+    data: np.ndarray,
+    signal_mask: np.ndarray,
+    noise_mask: np.ndarray,
+    taper: float,
+    energy_floor: float,
+) -> tuple[float, float, float]:
+    """Measure weighted signal and noise energies and window power ratio."""
+    ws, wn = _weights(signal_mask, taper), _weights(noise_mask, taper)
+    d = ws * np.asarray(data)[signal_mask]
+    n = wn * np.asarray(data)[noise_mask]
+    if (
+        not np.all(np.isfinite(d))
+        or not np.all(np.isfinite(n))
+        or float(d @ d) <= energy_floor
+        or float(n @ n) <= energy_floor
+    ):
+        raise ValueError(
+            "Adaptive thresholds require finite nonzero signal and noise;"
+            " check preprocessing and windows."
+        )
+    return float(d @ d), float(n @ n), float(ws @ ws) / float(wn @ wn)

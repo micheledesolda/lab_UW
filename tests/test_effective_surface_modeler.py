@@ -22,8 +22,18 @@ class _STF:
 
 
 def _assembly(gouge_velocity):
-    side1 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.57, "density_g_cm3": 7.8}
-    side2 = {"z_pzt2grove": 0.5, "h_grooves": 0.05, "velocity_p": 0.55, "density_g_cm3": 7.8}
+    side1 = {
+        "z_pzt2grove": 0.5,
+        "h_grooves": 0.05,
+        "velocity_p": 0.57,
+        "density_g_cm3": 7.8,
+    }
+    side2 = {
+        "z_pzt2grove": 0.5,
+        "h_grooves": 0.05,
+        "velocity_p": 0.55,
+        "density_g_cm3": 7.8,
+    }
     central = {"z": 0.8, "h_grooves": 0.05, "velocity_p": 0.56, "density_g_cm3": 7.8}
     return {
         "side1_params": side1,
@@ -154,14 +164,17 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
                 frequency_max_mhz=2.0,
             )
             self.assertTrue(
-                (Path(directory) / "spectrum_effective_wavelet_vs_recorded_direct.png").is_file()
+                (
+                    Path(directory)
+                    / "spectrum_effective_wavelet_vs_recorded_direct.png"
+                ).is_file()
             )
             self.assertTrue(
-                (Path(directory) / "spectrum_recorded_vs_simulated_direct.png").is_file()
+                (
+                    Path(directory) / "spectrum_recorded_vs_simulated_direct.png"
+                ).is_file()
             )
-            self.assertTrue(
-                np.isfinite(diagnostics["recorded_vs_simulated_distance"])
-            )
+            self.assertTrue(np.isfinite(diagnostics["recorded_vs_simulated_distance"]))
         # Grid-search candidates need the scalar without writing two figures
         # for every forward run.
         diagnostics_only = model.write_direct_arrival_spectral_diagnostics(
@@ -169,9 +182,7 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
             frequency_min_mhz=0.2,
             frequency_max_mhz=2.0,
         )
-        self.assertTrue(
-            np.isfinite(diagnostics_only["recorded_vs_simulated_distance"])
-        )
+        self.assertTrue(np.isfinite(diagnostics_only["recorded_vs_simulated_distance"]))
 
     def test_receiver_only_mode_matches_stored_wavefield(self):
         class CustomPlotter:
@@ -180,7 +191,9 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
 
         observed_time = np.arange(0.0, 7.0, 0.02)
         assembly = dict(
-            _assembly(0.38), gouge_thickness_1=0.05, gouge_thickness_2=0.05,
+            _assembly(0.38),
+            gouge_thickness_1=0.05,
+            gouge_thickness_2=0.05,
         )
         common = dict(
             geometry_type="dds",
@@ -207,8 +220,10 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         plotter = CustomPlotter()
         stored = UltrasonicModeler(plotter=plotter)
         stored.forward_simulation(
-            store_wavefield=True, enable_plotting=True,
-            plot_output_path=Path("fixture"), **common,
+            store_wavefield=True,
+            enable_plotting=True,
+            plot_output_path=Path("fixture"),
+            **common,
         )
         streamed = UltrasonicModeler()
         streamed.forward_simulation(store_wavefield=False, **common)
@@ -216,18 +231,10 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         self.assertIsNotNone(stored.wavefield_forward)
         self.assertIsNone(streamed.wavefield_forward)
         self.assertIs(stored.plotter, plotter)
-        self.assertIs(
-            plotter.waveform["sp_simulated"], stored.synthetic_waveform
-        )
-        self.assertIs(
-            plotter.waveform["sp_recorded"], common["observed_waveform"]
-        )
-        self.assertIs(
-            plotter.waveform["misfit_interval"], common["misfit_interval"]
-        )
-        self.assertEqual(
-            plotter.waveform["outfile_path"].parent, Path("fixture")
-        )
+        self.assertIs(plotter.waveform["sp_simulated"], stored.synthetic_waveform)
+        self.assertIs(plotter.waveform["sp_recorded"], common["observed_waveform"])
+        self.assertIs(plotter.waveform["misfit_interval"], common["misfit_interval"])
+        self.assertEqual(plotter.waveform["outfile_path"].parent, Path("fixture"))
         np.testing.assert_allclose(
             streamed.synthetic_waveform,
             stored.synthetic_waveform,
@@ -246,7 +253,9 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
             minimum_velocity=0.30,
             maximum_velocity=0.57,
             maximum_damping=0.0002,
-            misfit_interval=np.flatnonzero((observed_time >= 3.0) & (observed_time <= 6.0)),
+            misfit_interval=np.flatnonzero(
+                (observed_time >= 3.0) & (observed_time <= 6.0)
+            ),
             embedding_mode="effective_surface",
             boundary_condition="free",
             source_injection="body_force",
@@ -266,21 +275,15 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         inversion.forward_simulation(
             observed_waveform=truth.synthetic_waveform.copy(),
             assembly_dict=_assembly(0.34),
-            normalize_waveform=True,
+            normalize_waveform=False,
             **common,
         )
         initial_misfit = inversion.misfit
-        inversion.run_local_inversion(
-            n_iterations=2,
-            dc_max_start=0.002,
-            dc_threshold=1e-6,
-            da_max_start=0.0,
-            da_threshold=0.0,
-            reduce_factor=2.0,
-            normalize_waveform=True,
-            enable_plotting=False,
-            retain_wavefield=False,
-        )
+        from test_material_inversion import problem
+        from test_optimizer_controls import policy
+
+        inversion.optimization_policy = policy(active=["c"])
+        problem(inversion, 2, 1.0).run_local()
         self.assertTrue(np.isfinite(inversion.misfit))
         self.assertLessEqual(inversion.misfit, initial_misfit + 1e-12)
         self.assertIsNone(inversion.wavefield_forward)
@@ -289,7 +292,9 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
             sum(_assembly(0.34)["sample_dimensions"]),
         )
 
-    def test_variable_density_forward_is_streamable_and_allows_fixed_density_local_adjoint(self):
+    def test_variable_density_streaming_and_fixed_density_adjoint(
+        self,
+    ):
         observed_time = np.arange(0.0, 7.0, 0.02)
         density_parameters = {
             "density_model_enabled": True,
@@ -330,7 +335,7 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         stored.forward_simulation(
             observed_waveform=truth.synthetic_waveform.copy(),
             assembly_dict=initial_assembly,
-            normalize_waveform=True,
+            normalize_waveform=False,
             store_wavefield=True,
             **common,
         )
@@ -338,7 +343,7 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         streamed.forward_simulation(
             observed_waveform=truth.synthetic_waveform.copy(),
             assembly_dict=initial_assembly,
-            normalize_waveform=True,
+            normalize_waveform=False,
             store_wavefield=False,
             **common,
         )
@@ -350,88 +355,19 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         )
         initial_misfit = stored.misfit
         initial_density = stored.velocity_model_handler.density_array.copy()
-        stored.run_local_inversion(
-            n_iterations=2,
-            dc_max_start=0.002,
-            dc_threshold=1e-6,
-            da_max_start=0.0,
-            da_threshold=0.0,
-            normalize_waveform=True,
-            enable_plotting=False,
-        )
+        from test_material_inversion import problem
+        from test_optimizer_controls import policy
+
+        stored.optimization_policy = policy(active=["c"])
+        problem(stored, 2, 1.0).run_local()
         self.assertLessEqual(stored.misfit, initial_misfit + 1e-12)
         np.testing.assert_array_equal(
             stored.velocity_model_handler.density_array, initial_density
         )
 
-    def test_alternating_and_cross_talk_local_schedules_run_and_record_diagnostics(self):
-        observed_time = np.arange(0.0, 7.0, 0.02)
-        common = dict(
-            geometry_type="dds",
-            observed_time=observed_time,
-            stf_handler=_STF(),
-            frequency_cutoff=2.0,
-            minimum_velocity=0.30,
-            maximum_velocity=0.57,
-            maximum_damping=0.0004,
-            misfit_interval=np.flatnonzero(
-                (observed_time >= 3.0) & (observed_time <= 6.0)
-            ),
-            embedding_mode="effective_surface",
-            boundary_condition="free",
-            source_injection="body_force",
-            receiver_quantity="velocity",
-            points_per_wavelength=12,
-            source_receiver_config={"interpolation_radius_cells": 4},
-        )
-        truth = UltrasonicModeler()
-        truth.forward_simulation(
-            observed_waveform=np.zeros_like(observed_time),
-            assembly_dict=_assembly(0.38),
-            normalize_waveform=False,
-            **common,
-        )
-
-        for strategy in ("alternating", "cross_talk"):
-            with self.subTest(strategy=strategy):
-                inversion = UltrasonicModeler()
-                inversion.forward_simulation(
-                    observed_waveform=truth.synthetic_waveform.copy(),
-                    assembly_dict=_assembly(0.35),
-                    normalize_waveform=True,
-                    **common,
-                )
-                initial_misfit = inversion.misfit
-                inversion.run_local_inversion(
-                    n_iterations=2,
-                    dc_max_start=0.002,
-                    dc_threshold=1e-6,
-                    da_max_start=1e-5,
-                    da_threshold=1e-8,
-                    reduce_factor=2.0,
-                    normalize_waveform=True,
-                    update_strategy=strategy,
-                    enable_plotting=False,
-                    retain_wavefield=False,
-                )
-                self.assertEqual(inversion.local_update_strategy, strategy)
-                self.assertLessEqual(inversion.misfit, initial_misfit + 1e-12)
-                self.assertEqual(
-                    inversion.local_inversion_history[-1]["update_strategy"],
-                    strategy,
-                )
-                if strategy == "cross_talk":
-                    row = inversion.local_inversion_history[1]
-                    self.assertIsNotNone(row["velocity_only_misfit"])
-                    self.assertIsNotNone(row["damping_only_misfit"])
-                    self.assertIsNotNone(row["joint_misfit"])
-                    self.assertIsNotNone(row["cross_talk_interaction"])
-
     def test_local_inversion_keeps_first_record_amplitude_calibration(self):
         observed_time = np.arange(0.0, 7.0, 0.02)
-        interval = np.flatnonzero(
-            (observed_time >= 3.0) & (observed_time <= 6.0)
-        )
+        interval = np.flatnonzero((observed_time >= 3.0) & (observed_time <= 6.0))
         common = dict(
             geometry_type="dds",
             observed_time=observed_time,
@@ -460,7 +396,8 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         inversion = UltrasonicModeler()
         inversion.forward_simulation(
             observed_waveform=2.0 * truth.synthetic_waveform,
-            normalize_waveform=True,
+            fixed_trace_scale=2.0,
+            normalize_waveform=False,
             store_wavefield=True,
             **common,
         )
@@ -472,16 +409,11 @@ class EffectiveSurfaceModelerTests(unittest.TestCase):
         # fit would silently change the scale to one; fixed mode must retain
         # the factor two and therefore report an amplitude ratio of two.
         inversion.observed_waveform = truth.synthetic_waveform.copy()
-        inversion.run_local_inversion(
-            n_iterations=0,
-            dc_max_start=0.0,
-            da_max_start=0.0,
-            normalize_waveform=False,
-            amplitude_scale_mode="fixed",
-            fixed_trace_scale=calibration,
-            spectral_gamma=1.0,
-            enable_plotting=False,
-        )
+        from test_material_inversion import problem
+        from test_optimizer_controls import policy
+
+        inversion.optimization_policy = policy(active=["c"])
+        problem(inversion, 0, calibration).run_local()
         self.assertAlmostEqual(inversion.trace_scale, calibration, places=12)
         self.assertAlmostEqual(
             inversion.objective_components["amplitude_ratio"],

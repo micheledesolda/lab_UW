@@ -167,7 +167,8 @@ def _export_without_solver(monkeypatch, control, results, tmp_path):
     forbidden = Mock(side_effect=AssertionError("Exporter entered the solver"))
     monkeypatch.setattr(driver, "process_uw_file", forbidden)
     monkeypatch.setattr(UltrasonicModeler, "forward_simulation", forbidden)
-    monkeypatch.setattr(UltrasonicModeler, "run_local_inversion", forbidden)
+    target = "lab_uw.inversion.medium_properties.MaterialInversion.run_local"
+    monkeypatch.setattr(target, forbidden)
     assert (
         exporter.main(
             [

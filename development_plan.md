@@ -14,6 +14,10 @@ This is the sole active plan. The original operational baseline was commit
 `../lab_UW_current_20261214_190313.o1EKBQ.zip` preserves the withdrawn
 calibration experiment for consultation (SHA-256
 `3257a53fc9f1d35956461f41d32395be86e1253105999a31c582ed8d9d6e4fb4`).
+Intervention numbering is limited to five levels. Keep the current
+identifiers intact and use descriptive headings for work within them.
+Do not subdivide the current numbering further.
+
 The ten interventions below govern the rewrite. The domain sections retain
 scientific contracts and historical evidence. Use the ownership table for
 the intended destination of each responsibility.
@@ -42,7 +46,11 @@ the intended destination of each responsibility.
   `22abfbe`. 4A is committed as `95d21a3`. Through 4B.2a and instrumental cleanup
   the implementation is committed. Optimizer controls and the projection
   correction are committed in `0064205`. The redistribution is committed in
-  `ea65de4`. Prepared modeler operations are under review.
+  `ea65de4`. Prepared modeler operations are committed in `da2e3b0`
+  after comparison with the reviewed patch. The ordinary suite passed
+  (736 tests), as did the architecture gate and Sphinx. The map is published in
+  `5d62706`. The local material rewrite and prescribed gain are under
+  independent review against that revision.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -684,13 +692,13 @@ in-memory path.
 | 3 | `workflows/inspection_files.py`, `workflows/inspection.py` | File and channel loops in `inspect_waveforms.py`, channel operations in data I/O and processing, rendering in visualization. DDS supplies prepared data. |
 | 5 | `workflows/wavelet.py` | Sequence in `calibrate_instrument.py`, packet and decay calculations in processing, figures in visualization, reference export in data I/O. |
 | 6 | `workflows/adaptive_preselection.py`, `workflows/acquisition_differences.py` | Chronological comparisons and export in `select_waveforms.py`, noise and difference calculations in processing, records in data I/O. |
-| 4, 6–8 | `workflows/dds.py` | In 4 move physical assembly to DDS. In 6 move source and mechanical input and pairing to data I/O and expose construction in the selection script. In 7 move search settings to configuration and forward prediction to modeling. Migrate remaining local callers in 8. |
+| 4, 6–8 | `workflows/dds.py` | In 4 move physical assembly to DDS. In 6 move source and mechanical input and pairing to data I/O and expose construction in the selection script. In 7 move search settings and `workflows.dds._optional_stages` to configuration, expose stage order in external scripts and move forward prediction to modeling. Migrate remaining local callers in 8. |
 | 4, 6, 8 | `execution/selection.py` | In 4 separate geometry updates from record fields. In 6 move settings to configuration, pairing and export to data I/O, gate operations to processing. In 8 move restart identity and reuse decisions to inversion. |
 | 7 | `workflows/source_gain_scan.py` | Grid sequence in `global_inversion.py`, candidate scoring in inversion and prediction in modeling. |
 | 8 | `execution/local.py`, `execution/independent.py`, `execution/sequential.py` | Record order and resumption in `local_inversion.py`, single-record refinement and worker resources behind inversion APIs. |
 | 8 | `execution/reuse.py`, `workflows/ordinary_resume.py`, `workflows/continuation.py` | Restart and reuse invariants in inversion, checkpoint I/O in data I/O, model reconstruction in modeling, continuation sequence in the local script. |
 | 8–9 | `workflows/local_report.py` | Read saved fields through data I/O, summarize in analysis, publish from `analyze_results.py`. Preserve local result publication in 8. |
-| 8, 9 | `execution/__init__.py`, `workflows/__init__.py` | Delete each package with its last caller and implementation. Intervention 10 checks their absence from the distribution. |
+| 8, 9 | `execution/__init__.py`, `workflows/__init__.py` | Complete removal of both packages and their allowances with their last callers and implementations. Intervention 10 checks their absence from the distribution. |
 
 These assignments supersede temporary reuse instructions in the domain
 sections. Remove replaced implementations and their allowances incrementally.
@@ -1120,6 +1128,11 @@ reflection displays and export.
 numerical validation. The PZT calibration remains scientifically open.
 Software equivalence alone cannot establish predictive accuracy.
 Design any instrumental correction from first principles in intervention 5.
+Distinguish `source_amplitude`, the multiplier on the injected excitation
+or effective mechanical drive, from `gain`, the prescribed observation
+scale converting the predicted response to the measurement convention.
+Their product alone may be identifiable for a linear chain. Establish units
+and calibration provenance separately and avoid applying a correction twice.
 Source owns the temporal mechanical forcing and its spatial distribution.
 Receiver owns the mechanical-to-electrical response and spatial sensitivity.
 Expose this sequence in `calibrate_instrument.py`.
@@ -1448,41 +1461,88 @@ to the global script. Modeler output ownership is covered in 4D.
    material-field provenance. A heterogeneous directional check of half
    the objective at fixed gain and separate receiver and interpolation
    transpose tests pass. See experiment_control for indexing and limits.
-   Resolve inconsistent gain windows and tapers before claiming a profiled
-   gradient. The historical stack retains reverse interpolation, which is
+   The historical fitted gain can use inconsistent tapers. Its frozen
+   derivative does not generally differentiate the refitted loss.
+   The historical stack retains reverse interpolation, which is
    generally not the transpose. Review it separately with explicit PZT
    propagation. In 4C/4D revisit the density derivative if prescribed
    acceleration (`body_force`) becomes physical force per volume divided
    by density, including any load dependence.
-   The 862-line local routine binds array-based forward and receiver-only
-   callbacks directly. Rebind these in step 3 together with its removal,
-   avoiding duplicate propagation or changes to its structural allowance.
-3. **4B.2b.3, MaterialInversion and callers.** Accept a selected
-   UltrasonicDataHandler, preserve acquisition identity, time axis, units
-   and processing provenance and extract arrays internally. Own the interval,
-   feasible set and accepted model. Keep trials in optimizer state.
-   Finalize results and release resources even for evaluation only.
-   Pass all material gradients together with their corresponding model.
-   Remove `set_density_gradient()` and the obsolete `dc`, `da`, `ct`, `at`
-   arguments of `finish()` during this caller migration.
-
-   ```python
-   optimizer.search(
-       model=material_model,
-       gradient=material_gradient,
-       current_misfit=current_misfit,
-       evaluate=evaluate_trial,
-   )
-   ```
-
-   Separate spatial parameterization, active coordinates and search method.
-   Remove four unused instrumental arguments during caller migration.
-   Retire joint, alternating and cross_talk as standalone optimizers.
-   Preserve the same-step interaction diagnostic for external validation.
-   Alternating L-BFGS blocks remain a future study. Global search integration
+3. **4B.2b.3, MaterialInversion and callers.** Implementation under review.
+   A selected UltrasonicDataHandler and immutable MaterialInversionConfig
+   bind one observation, time axis, local interval and material policy.
+   MaterialInversion evaluates the objective, couples the full solution
+   to its generating trial, confirms descent and records history.
+   UltrasonicModeler retains its identity and the accepted nodal fields,
+   wavefield and prediction. Its operators remain fixed throughout a batch.
+   MaterialOptimizer.search receives all gradients together. MaterialCoordinates
+   transforms them before masking inactive parameters. Density activity
+   follows the selected coordinates. The only implemented local search
+   is projected L-BFGS on nodal profiles. The 862-line routine, instrumental
+   arguments, separate density setter, obsolete finish arguments and standalone
+   joint, alternating and cross_talk searches are retired. Preserve their
+   archived evidence on e3606e2 and study parameter interactions externally.
+   Alternating L-BFGS blocks remain a future study. Global integration
    belongs to intervention 7.
-4. **4B.2b.4, state transitions.** Coordinate adaptation through
-   modeler.with_medium(), rebuild inversion masks and bounds and distinguish
+
+   **Prescribed observation gain (approved scientific change).** Source
+   amplitude changes global minima and can compensate for attenuation.
+   Preserve `source_gain_scan` as a separate user diagnostic of material
+   minima at prescribed gains. The user selects one finite positive scalar
+   per instrument setup and excitation. Record its origin, units, validity
+   and setup identity. Changing excitation voltage or instrumentation
+   requires new identification or compatible calibration. A gain already
+   embedded in a steel-reference wavelet and an absolutely calibrated Tx/Rx
+   chain both require unity, with distinct applicability claims.
+
+   Apply the same scalar once across global, local and continued searches
+   and all acquisitions in scope. Never refit by material, iteration or
+   acquisition. Explain amplitude changes through evolving materials,
+   impedance, dissipation, layer geometry and toothed transitions. Preserve
+   all internal objective normalizations. With prediction a s(m), pull
+   back the derivative of half the loss using a times the prediction
+   gradient. No gain derivative enters. Fixed amplitude retains information
+   but cannot guarantee viscosity resolution. Study uncertainty in the
+   common gain separately.
+
+   **Implementation and checks.** The shipped profiles prescribe unity
+   on top of existing source amplitudes. This is a migration assumption,
+   without a claim of absolute calibration. Global grids, local profiles
+   and continuation use the same gain. Older results remain readable.
+   Exact restart requires a compatible policy, gain identity, bounds,
+   runtime and optimizer history. Geometry still follows the historical
+   contraction path between records.
+
+   **Configuration dependency constraint.** Moving MaterialInversionConfig
+   into configuration now adds four responsibility-cycle edges from
+   execution.local, execution.reuse, workflows.dds and workflows.continuation.
+   Configuration still calls execution.selection.validate and
+   workflows.dds.material_search_contract. Keep the immutable class and
+   experimental gain validation together in inversion.local_setup until
+   these dependencies retire. Numerical controls stay in inversion.parameters.
+   Move the class to configuration with its validation after breaking the
+   cycles. No gate allowance or settings factory in runtime dictionaries.
+
+   An explicit first association binds a fresh model only. Prepared DDS,
+   reused and restored models require recorded identity. The algebraic
+   interruption after a completed step formerly left two history rows but
+   zero optimizer acceptances. The rollback boundary now spans optimizer
+   exit and partial publication. Both failures retain the initial decision.
+
+   Publication uses prepared material arrays and references to the last
+   complete step. A rejected trial leaves the accepted material and
+   predictions intact. Exceptions during observation or publication restore
+   the previous optimizer state. Numerical failure and scientific stopping
+   precede budget exhaustion. Evaluation alone still finalizes results.
+   The proportional-trace and algebraic state regressions pass. A fixed
+   gain of 1.7 reproduced one heterogeneous step exactly, including the
+   receiver search, profiles, trace and field. Historical candidate-fitted
+   trajectories are intentionally outside this equivalence claim.
+   The ordinary run identified two simulated restarts missing gain identity.
+   The corrected fixtures passed the focused restart and record checks.
+   No archived validation campaign was rerun.
+4. **4B.2b.4, state transitions.** Retire `prepare_record_geometry` and
+   manual contraction in favor of `UltrasonicModeler.with_medium()`, rebuild inversion masks and bounds and distinguish
    initialization, adaptive reuse, continuation and exact restart. Reject
    incompatible optimizer checkpoints including implicit joint settings
    while keeping scientific results readable. Migrate ignored spatial step
@@ -1625,7 +1685,16 @@ accuracy nor experimental validity.
 **Open questions for validation.**
 
 - How does resolvable spatial structure compare with the nodal parameter count?
-- Can profiled source gain compensate for dissipation errors?
+- How does uncertainty in a common prescribed gain affect dissipation
+  recovery relative to the historical profiled-gain benchmark?
+  Propagate one common scale uncertainty across acquisitions. Under the
+  simplified law A(t) = a q(t) exp(−k ν(t)), a known positive q(t),
+  constant positive k and a linear, stable instrument chain, a multiplicative
+  gain error b adds log(b)/k to every recovered viscosity. This cancels
+  in differences. Test whether changes are more robust than absolute values
+  in DDS, allowing evolving thickness, impedance, transition properties,
+  frequency sensitivity and parameter trade-offs. Cancellation is a
+  hypothesis for DDS, not an established result.
 - How does recovery change with independently calibrated, fixed source amplitude?
 - Can effective transition properties be distinguished from gouge interiors?
 - How sensitive are recovered properties to stopping and recovery criteria?

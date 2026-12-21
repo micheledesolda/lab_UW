@@ -12,7 +12,9 @@ from typing import Any, Mapping
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lab_uw.inversion.local_setup import prepare_local_material
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.inversion.local_setup import MaterialInversionConfig
+from lab_uw.inversion.medium_properties import MaterialInversion
 from lab_uw.inversion.parameters import material_selection
 from lab_uw.modeling.modeler import UltrasonicModeler
 from lab_uw.processing.spectra import compare_spectral_shapes
@@ -348,39 +350,36 @@ def _equivalent_model_ranges(
 def _run_local_inversion(configuration, simulation, misfit_interval):
     settings = configuration["inversion"]["local"]
     objective = configuration["objective"]["local"]
-    simulation.misfit_interval = misfit_interval
-    policy = prepare_local_material(simulation, settings)
-    if not policy["enabled"]:
-        raise ValueError("Synthetic local inversion requires material L-BFGS")
-    simulation.optimization_policy = policy
-    simulation.run_local_inversion(
-        n_iterations=int(settings["iterations"]),
-        normalize_waveform=False,
-        amplitude_scale_mode="fixed",
-        fixed_trace_scale=_known_gain(configuration),
-        spectral_gamma=float(objective["spectral_gamma"]),
-        objective_taper_fraction=float(objective["taper_fraction"]),
-        update_strategy="material_search",
-        enable_plotting=False,
-        retain_wavefield=False,
+    config = MaterialInversionConfig.from_experiment(
+        dict(
+            settings,
+            gain=_known_gain(configuration),
+            gain_provenance="synthetic truth",
+            instrument_configuration="synthetic",
+            excitation="prescribed STF",
+        ),
+        objective=objective,
+        iterations=settings["iterations"],
     )
-    recovered_assembly = simulation.assembly_dict
-    idx = simulation.velocity_model_handler.idx_dict
+    observed = UltrasonicDataHandler(
+        simulation.observed_waveform,
+        dict(time_ax_waveform=simulation.observed_time, source="synthetic"),
+    )
+    MaterialInversion(
+        simulation, observed, misfit_interval, config, first_association=True
+    ).run_local()
+    material = simulation.velocity_model_handler
     for layer in (1, 2):
-        gouge = idx[f"gouge_{layer}"]
-        recovered_assembly[f"gouge_velocity_{layer}"] = float(np.mean(
-            simulation.velocity_model_handler.velocity_array[gouge]
-        ))
-        recovered_assembly[f"gouge_density_{layer}"] = float(np.mean(
-            simulation.velocity_model_handler.density_array[gouge]
-        ))
-        recovered_assembly[f"gouge_damping_{layer}"] = float(np.mean(
-            simulation.velocity_model_handler.damping_array[gouge]
-        ))
+        gouge = material.idx_dict[f"gouge_{layer}"]
+        for name in ("velocity", "density", "damping"):
+            values = getattr(material, f"{name}_array")[gouge]
+            simulation.assembly_dict[f"gouge_{name}_{layer}"] = float(np.mean(values))
     return simulation
 
 
-def _plot_profiles(path: Path, truth: UltrasonicModeler, recovered: UltrasonicModeler) -> None:
+def _plot_profiles(
+    path: Path, truth: UltrasonicModeler, recovered: UltrasonicModeler
+) -> None:
     truth_model = truth.velocity_model_handler
     recovered_model = recovered.velocity_model_handler
     tx = truth.grid_handler.spatial_axis

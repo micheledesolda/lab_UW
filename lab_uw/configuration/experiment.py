@@ -506,6 +506,23 @@ def _runtime_parameters(resolved, polarization, analysis, machine, name):
         options = params.get(key)
         if options is not None and options.get("misfit_interval_us") is None:
             options.pop("misfit_interval_us", None)
+    for key in ("gain", "gain_provenance", "instrument_configuration", "excitation"):
+        params[key] = polarization.get(key)
+    from lab_uw.inversion.local_setup import observation_gain
+
+    observation_gain(params)
+    experiment = resolved["experiment"]
+    hardware = ("wave_type", "side1", "side2", "tx_sensor", "rx_sensor")
+    pulse = """source_amplitude stf_machine stf_experiment stf_name
+               stf_cycle_index stf_h5_path calibrated_source_path""".split()
+    identity = [params["instrument_configuration"], machine]
+    identity.extend(experiment.get(k) for k in hardware)
+    params["instrument_configuration"] = json.dumps(identity)
+    params["excitation"] = json.dumps(
+        [params["excitation"], *(polarization.get(k) for k in pulse)], default=str
+    )
+    if polarization.get("calibrated_source_path") and params["gain"] != 1:
+        raise ValueError("A calibrated source requires unit gain")
     _require(params, REQUIRED_RUNTIME, "runtime parameters")
     params["source_receiver_config"]["source_amplitude"] = polarization[
         "source_amplitude"

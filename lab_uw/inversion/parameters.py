@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
+from multiprocessing import cpu_count
 
 import numpy as np
 
@@ -241,6 +242,9 @@ def material_selection(policy):
     }
 
 
+GAIN_FIELDS = ("gain", "gain_provenance", "instrument_configuration", "excitation")
+
+
 def require_checkpoint_policy(state, params):
     """Verify the saved scientific selection and return its policy."""
     attrs = state.get("simulation_attributes", {})
@@ -250,6 +254,15 @@ def require_checkpoint_policy(state, params):
         raise ValueError(
             "Local material contract differs or is missing; "
             "use the original settings or regenerate the checkpoint."
+        )
+    if (
+        attrs.get("observation_gain") != tuple(params[k] for k in GAIN_FIELDS)
+        or attrs.get("amplitude_scale_mode") != "fixed"
+        or attrs.get("local_update_strategy") != "material_search"
+        or attrs.get("trace_scale") != params["gain"]
+    ):
+        raise ValueError(
+            "Incompatible checkpoint gain, instrument configuration or optimizer"
         )
     if saved.get("material_mode") == "elastic" and np.any(
         np.asarray(state["damping_array"]) != 0.0
@@ -325,16 +338,6 @@ def pure_gouge_indices(idx):
     )
 
 
-def prepare(sim, policy):
-    """Persist mode for zero-iteration reused records and compact
-    restarts.
-    """
-    sim.local_density_inverted = bool(policy.get("invert_density", False))
-    sim.local_density_bounds_g_cm3 = deepcopy(policy.get("density_bounds_g_cm3"))
-    if sim.local_density_inverted:
-        sim.optimization_policy = deepcopy(policy)
-
-
 def annotate_result(row, sim):
     policy = getattr(sim, "optimization_policy", None) or {}
     mode = getattr(sim, "local_material_parameterization", parameterization(policy))
@@ -364,3 +367,24 @@ def annotate_result(row, sim):
 def policy_digest(policy):
     encoded = json.dumps(canonical_policy(policy), sort_keys=True).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def resolve_worker_count(
+    params: dict,
+    parameter_name: str,
+    number_of_tasks: int,
+) -> int:
+    """Bound the number of processes by available workers and tasks."""
+
+    if number_of_tasks <= 0:
+        return 0
+
+    cpu_reserve = max(0, int(params.get("parallel_cpu_reserve", 1)))
+    available_workers = max(1, cpu_count() - cpu_reserve)
+    requested_workers = params.get(parameter_name)
+    if requested_workers is not None:
+        available_workers = min(
+            available_workers,
+            max(1, int(requested_workers)),
+        )
+    return min(available_workers, number_of_tasks)

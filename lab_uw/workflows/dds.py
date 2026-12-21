@@ -248,44 +248,38 @@ def material_search_contract(params, *, mode=None):
         raise ValueError("Fixed density requires fixed_gouge_density_g_cm3")
     axes = {
         "velocity_cm_us": validate_material_axis(
-            params.get("impedance_velocity_values_cm_us",
-                       params["velocity_initial_list"]),
-            "velocity", strictly_positive=True,
+            params.get(
+                "impedance_velocity_values_cm_us", params["velocity_initial_list"]
+            ),
+            "velocity",
+            strictly_positive=True,
         ).tolist(),
         "damping_cm2_us": validate_material_axis(
-            [0.] if elastic else params.get(
-                "impedance_damping_values", params["damping_initial_list"],
+            [0.0]
+            if elastic
+            else params.get(
+                "impedance_damping_values",
+                params["damping_initial_list"],
             ),
-            "damping", strictly_positive=False,
+            "damping",
+            strictly_positive=False,
         ).tolist(),
         "density_g_cm3": validate_material_axis(
-            [params["fixed_gouge_density_g_cm3"]] if fixed_density
+            [params["fixed_gouge_density_g_cm3"]]
+            if fixed_density
             else params["impedance_density_values_g_cm3"],
-            "density", strictly_positive=True,
+            "density",
+            strictly_positive=True,
         ).tolist(),
     }
     fixed = (
-        {"density_g_cm3": axes["density_g_cm3"][0]} if fixed_density
-        else {"damping_cm2_us": 0.} if elastic else {}
+        {"density_g_cm3": axes["density_g_cm3"][0]}
+        if fixed_density
+        else {"damping_cm2_us": 0.0}
+        if elastic
+        else {}
     )
-    stages = {
-        flag: optional_search_inputs(params, stage)
-        for flag, stage in (
-            ("velocity_contrast_search_enabled", "velocity_contrast"),
-            ("gouge_thickness_search_enabled", "gouge_thickness"),
-            ("joint_kinematic_search_enabled", "joint_kinematic"),
-            ("density_search_enabled", "density_search"),
-            ("post_impedance_thickness_search_enabled", "gouge_thickness"),
-        )
-        if params.get(flag)
-    }
-    if stages.keys() - {"post_impedance_thickness_search_enabled"}:
-        stages["homogeneous_seed"] = {
-            "damping_cm2_us": np.asarray(
-                params["damping_initial_list"], dtype=float
-            ).tolist(),
-            "points_per_wavelength": params["points_per_wavelength"],
-        }
+    stages = _optional_stages(params)
     return {
         "mode": mode,
         "active_parameters": [key for key in axes if key not in fixed],
@@ -295,37 +289,60 @@ def material_search_contract(params, *, mode=None):
             params["velocity_initial_list"]
         ).tolist(),
         "numerics": {
-            key: params[key] for key in (
-                "embedding_mode", "boundary_condition", "source_injection",
-                "receiver_quantity", "absorbing", "source_receiver_config",
-                "frequency_cutoff", "frequency_min", "normalize_waveform",
-                "misfit_duration_us", "direct_window_padding_us",
-                "min_velocity2simulate", "max_velocity2simulate",
-                "global_spectral_gamma", "global_objective_taper_fraction",
-            ) if key in params
+            key: params[key]
+            for key in """
+                embedding_mode boundary_condition source_injection receiver_quantity
+                absorbing source_receiver_config frequency_cutoff frequency_min gain
+                gain_provenance instrument_configuration excitation misfit_duration_us
+                direct_window_padding_us global_spectral_gamma
+                global_objective_taper_fraction
+            """.split()
+            if key in params
         },
         "optional_stages": stages,
         "elastic_comparison_density_g_cm3": (
             np.asarray(params["impedance_density_values_g_cm3"]).tolist()
-            if params.get("compare_elastic_material") else None
+            if params.get("compare_elastic_material")
+            else None
         ),
         "points_per_wavelength": ppw,
     }
 
 
 def run_dds_forward(
-    assembly, observed_waveform, observed_time, stf_handler, misfit_interval,
-    params, *, velocity_limits, maximum_damping, points_per_wavelength,
-    normalize_waveform, enable_plotting, plot_output_path,
-    store_wavefield=False, **forward_options,
+    assembly,
+    observed_waveform,
+    observed_time,
+    stf_handler,
+    misfit_interval,
+    params,
+    *,
+    velocity_limits,
+    maximum_damping,
+    points_per_wavelength,
+    enable_plotting,
+    plot_output_path,
+    store_wavefield=False,
+    **forward_options,
 ):
     """Run DDS with the caller's resolved limits and waveform policy.
 
     Times are in µs, velocities in cm/µs and damping in cm²/µs.
     Return the modeler with its grid, trace and optional field.
     """
+    from lab_uw.inversion.local_setup import observation_gain
     from lab_uw.modeling.modeler import UltrasonicModeler
 
+    if forward_options.pop("normalize_waveform", False):
+        raise ValueError("DDS inversion requires prescribed gain")
+    if "gain" in params:
+        identity = observation_gain(params)
+        if forward_options.setdefault("fixed_trace_scale", identity[0]) != identity[0]:
+            raise ValueError("Incompatible DDS gain")
+    else:
+        identity = None
+        if "fixed_trace_scale" not in forward_options:
+            raise ValueError("Explicit gain required for numerical reference")
     minimum_velocity, maximum_velocity = velocity_limits
     simulation = UltrasonicModeler()
     simulation.forward_simulation(
@@ -347,10 +364,36 @@ def run_dds_forward(
         points_per_wavelength=points_per_wavelength,
         store_wavefield=store_wavefield,
         source_receiver_config=params["source_receiver_config"],
-        normalize_waveform=normalize_waveform,
+        normalize_waveform=False,
         enable_plotting=enable_plotting,
         make_movie=False,
         plot_output_path=plot_output_path,
         **forward_options,
     )
+    if identity is not None:
+        simulation.observation_gain = identity
+    simulation.amplitude_scale_mode = "fixed"
+    simulation.reference_trace_scale = simulation.trace_scale
     return simulation
+
+
+def _optional_stages(params):
+    stages = {
+        flag: optional_search_inputs(params, stage)
+        for flag, stage in (
+            ("velocity_contrast_search_enabled", "velocity_contrast"),
+            ("gouge_thickness_search_enabled", "gouge_thickness"),
+            ("joint_kinematic_search_enabled", "joint_kinematic"),
+            ("density_search_enabled", "density_search"),
+            ("post_impedance_thickness_search_enabled", "gouge_thickness"),
+        )
+        if params.get(flag)
+    }
+    if stages.keys() - {"post_impedance_thickness_search_enabled"}:
+        stages["homogeneous_seed"] = {
+            "damping_cm2_us": np.asarray(
+                params["damping_initial_list"], dtype=float
+            ).tolist(),
+            "points_per_wavelength": params["points_per_wavelength"],
+        }
+    return stages

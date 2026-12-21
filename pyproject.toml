@@ -179,7 +179,6 @@ control-depth = 3
     "UltrasonicModeler._legacy_material_gradient",
     "UltrasonicModeler._validate_material",
     "UltrasonicModeler.require_local_model_adjoint_configuration",
-    "UltrasonicModeler.run_local_inversion",
     "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
     "UltrasonicModeler.forward_simulation",
     "UltrasonicModeler._predict_interfaces",
@@ -218,6 +217,8 @@ control-depth = 3
 ]
 "lab_uw/processing/windows.py" = [
     "trace_window_slice",
+    "_weights",
+    "window_energies",
 ]
 "lab_uw/validation/reference/case.py" = [
     "_reference_handlers",
@@ -360,6 +361,8 @@ control-depth = 3
     "resume_identity",
     "_record_digest",
     "update_assembly_dict_with_mech_data",
+    "_reference_threshold",
+    "gate_decision",
 ]
 "lab_uw/modeling/dds.py" = [
     "region_lengths",
@@ -398,6 +401,9 @@ control-depth = 3
 ]
 "tests/test_effective_surface_modeler.py" = [
     "EffectiveSurfaceModelerTests.test_legacy_block_forward_plots_the_requested_trace",
+    "EffectiveSurfaceModelerTests.test_forward_and_local_inversion_need_no_pzt_metadata",
+    "EffectiveSurfaceModelerTests.test_variable_density_streaming_and_fixed_density_adjoint",
+    "EffectiveSurfaceModelerTests.test_local_inversion_keeps_first_record_amplitude_calibration",
 ]
 "tests/test_grid_adaptation.py" = [
     "catalog",
@@ -487,6 +493,10 @@ control-depth = 3
 ]
 "lab_uw/validation/elastic/operational.py" = [
     "_resolve_record",
+    "_experiment",
+    "_fd_level",
+    "_resolution_series",
+    "run_operational",
 ]
 "lab_uw/validation/reference/forward.py" = [
     "load_reference_geometry",
@@ -515,6 +525,9 @@ control-depth = 3
     "prepare_dds_assembly",
     "_block_identity",
     "load_dds_preselection",
+    "material_search_contract",
+    "run_dds_forward",
+    "_optional_stages",
 ]
 "lab_uw/workflows/ordinary_resume.py" = [
     "_validate_saved_profiles",
@@ -528,6 +541,10 @@ control-depth = 3
     "MaterialOptimizer.finish",
     "MaterialOptimizer._restore",
     "make_optimizer",
+    "MaterialOptimizer.iteration",
+    "MaterialOptimizer._direction",
+    "MaterialOptimizer._evaluate",
+    "MaterialOptimizer._trial",
 ]
 "lab_uw/inversion/material_coordinates.py" = [
     "MaterialCoordinates.__init__",
@@ -544,12 +561,38 @@ control-depth = 3
     "require_checkpoint_policy",
     "canonical_policy",
     "policy_changes",
+    "resolve_worker_count",
 ]
-"lab_uw/workflows/continuation.py" = ["_model_trace"]
+"lab_uw/workflows/continuation.py" = [
+    "_model_trace",
+    "_saved_batch",
+    "_restore_optimizer",
+    "_verify_start",
+    "_batch_directory",
+    "_verified_history",
+    "_save_batch",
+    "continue_saved_waveform",
+]
 "lab_uw/inversion/medium_properties.py" = [
-    "_differentiate_model",
-    "_prepare_material_mode",
-    "_plot_accepted_local_result",
+    "MaterialInversion.run_local",
+    "MaterialInversion._complete_step",
+    "MaterialInversion._iteration",
+    "MaterialInversion._prepare_local",
+    "MaterialInversion._finish",
+    "MaterialInversion._initialize",
+    "prepare_record_geometry",
+    "MaterialInversion.__init__",
+    "MaterialInversion.material",
+    "MaterialInversion.misfit",
+    "MaterialInversion._objective",
+    "MaterialInversion._evaluate",
+    "MaterialInversion.evaluate_trial",
+    "MaterialInversion.material_gradient",
+    "MaterialInversion._reference_comparison",
+    "MaterialInversion._confirm_proposal",
+    "MaterialInversion._publish",
+    "MaterialInversion._diagnostics",
+    "MaterialInversion._publish_dds",
 ]
 "lab_uw/modeling/materials.py" = [
     "require_elastic_solid",
@@ -576,10 +619,15 @@ control-depth = 3
 ]
 "lab_uw/validation/synthetic/cli.py" = [
     "_model_state",
+    "_run_local_inversion",
 ]
 "lab_uw/data_io/adaptive_results.py" = [
     "apply_checkpoint_runtime",
     "enrich_local_checkpoint",
+    "_annotate_reuse",
+    "_local_spectra",
+    "build_local_result_row",
+    "capture_local_continuation_state",
 ]
 "lab_uw/visualization/inversion.py" = [
     "plot_material_field",
@@ -614,4 +662,146 @@ control-depth = 3
 ]
 "tests/test_fd1d_core.py" = [
     "FiniteDifferenceCoreTests.test_kelvin_voigt_clock_satisfies_combined_stability_bound",
+]
+"lab_uw/execution/local.py" = [
+    "local_refine_waveform",
+    "_local_products",
+    "_local_window",
+]
+"lab_uw/execution/reuse.py" = [
+    "reuse_without_forward",
+    "_mark_skipped",
+    "_inherit_kinematics",
+]
+"lab_uw/inversion/local_setup.py" = [
+    "observation_gain",
+    "MaterialInversionConfig.__post_init__",
+    "MaterialInversionConfig.active_parameters",
+    "MaterialInversionConfig.invert_density",
+    "MaterialInversionConfig.gain_identity",
+    "MaterialInversionConfig.numerical_policy",
+    "MaterialInversionConfig.from_experiment",
+    "_material_policy",
+    "configure_local_optimizer",
+]
+"lab_uw/inversion/objective.py" = [
+    "_compare_forward_trace",
+]
+"lab_uw/inversion/teeth_search.py" = [
+    "_candidate_model",
+]
+"lab_uw/validation/elastic/ramps.py" = [
+    "_profile",
+    "_profile_difference",
+    "_window_reference",
+]
+"lab_uw/visualization/material_maps.py" = [
+    "plot_teeth_maps",
+]
+"local_optimization_FWI_velocity_1D.py" = [
+    "_score_geometry",
+    "_best_geometry",
+    "_search_columns",
+    "search_constant_time_velocity_contrast",
+    "_contrast_grid",
+    "_contrast_result",
+    "search_constant_total_gouge_thickness",
+    "_thickness_grid",
+    "_thickness_result",
+    "search_joint_constant_time_kinematics",
+    "_kinematic_grid",
+    "_kinematic_result",
+    "_density_echo_result",
+    "search_common_gouge_density",
+    "_density_grid",
+    "impedance_material_search_run",
+    "_material_result_arrays",
+    "_plot_material_results",
+    "search_joint_impedance_material",
+    "_impedance_grid",
+    "_impedance_result",
+    "_homogeneous_seed_grid",
+    "_homogeneous_seed",
+    "_geometry_searches",
+    "_global_material_fit",
+    "_global_products",
+    "_global_measurement",
+    "_global_observation",
+    "global_search_homogeneus",
+    "global_search_run",
+]
+"tests/test_adaptive_provenance.py" = [
+    "_save_completed_run",
+]
+"tests/test_dds_numerical_preparation.py" = [
+    "test_importable_forward_preserves_field_and_scaling_contract",
+    "test_block_densities_require_metadata",
+]
+"tests/test_dds_preselection_continuation.py" = [
+    "prepared_case",
+]
+"tests/test_dds_saved_model.py" = [
+    "_check_independent_snapshot",
+    "_test_assembly",
+    "_round_trip",
+]
+"tests/test_experiment_control.py" = [
+    "test_independent_worker_policy_reaches_dispatch",
+]
+"tests/test_impedance_search.py" = [
+    "test_impedance_dispatch_preserves_candidate_order_and_scores",
+    "FakeModel.forward_simulation",
+    "test_duplicate_homogeneous_seed_maps_preserve_forward_results",
+]
+"tests/test_material_search_execution.py" = [
+    "_trial_score",
+    "_step",
+    "test_material_search_continues_with_same_trial_policy",
+    "_experiment",
+    "_observations",
+    "_elastic_trial",
+    "_verify_local",
+    "_reject_changed_contract",
+    "test_physical_modes_with_dds_forward_and_restart",
+    "test_separable_stationarity_uses_tangent_not_clipped_step",
+    "test_coordinate_records_cannot_replace_optimizer_state",
+]
+"tests/test_optimizer_controls.py" = [
+    "nodal",
+    "loss",
+    "step",
+    "finish",
+    "test_density_chain_rule_and_feasible_set_at_fixed_modulus_and_viscosity",
+    "test_repeated_rejections_and_nonfinite_search_are_distinct",
+    "test_stationarity_and_evaluation_only",
+    "test_failed_search_reuses_rejected_projections_and_preserves_input",
+    "modulus_loss",
+    "test_one_node_constrained_stationarity",
+    "test_rejected_coupled_step_preserves_accepted_checkpoint",
+]
+"tests/test_synthetic_preflight.py" = [
+    "test_preflight_matches_explicit_dds_pipeline",
+    "_explicit_local",
+    "_explicit_experiment",
+    "_explicit_forward",
+    "_verify_search",
+    "_verify_recovery",
+]
+"tests/test_synthetic_validation.py" = [
+    "test_calibrated_source_carries_its_gain_and_rejects_another",
+    "test_profile_error_uses_overlap_and_absolute_units_for_zero_truth",
+    "test_zero_truth_damping_acceptance",
+    "test_nonzero_truth_keeps_relative_acceptance",
+]
+"tests/test_material_inversion.py" = [
+    "initial_model",
+    "problem",
+    "test_zero_iterations_finalizes_trace_and_releases_wavefield",
+    "test_public_material_search_honours_active_blocks",
+    "_linear_response",
+    "_linear_problem",
+    "test_prescribed_amplitude_and_experimental_identity",
+    "test_publication_matches_the_last_complete_optimizer_decision",
+    "_interrupt_trial",
+    "_after_step",
 ]

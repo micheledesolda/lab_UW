@@ -37,9 +37,12 @@ PROFILE = {
         optional_text="uw_basename",
     ),
     "source": _fields(
-        number="source_amplitude stf_truncate_us",
+        number="gain source_amplitude stf_truncate_us",
         integer="stf_cycle_index",
-        text="stf_machine stf_experiment stf_name",
+        text=(
+            "stf_machine stf_experiment stf_name gain_provenance "
+            "instrument_configuration excitation"
+        ),
         path="stf_h5_path calibrated_source_path",
     ),
 }
@@ -76,7 +79,7 @@ SECTIONS = {
     ),
     "forward": {
         **_fields(
-            boolean="normalize_waveform absorbing",
+            boolean="absorbing",
             text="embedding_mode",
             optional_text=(
                 "boundary_condition source_injection "
@@ -344,7 +347,10 @@ REQUIRED_RUNTIME = (
     "receiver_quantity",
     "points_per_wavelength",
     "source_receiver_config",
-    "normalize_waveform",
+    "gain",
+    "gain_provenance",
+    "instrument_configuration",
+    "excitation",
     "num_waveform2process",
     "minimum_SNR",
     "direct_window_padding_us",

@@ -2,7 +2,6 @@ import unittest
 
 import numpy as np
 
-from lab_uw.inversion.medium_properties import select_cross_talk_candidate
 from lab_uw.inversion.objective import (
     fit_trace_scale,
     relative_waveform_objective,
@@ -28,7 +27,10 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
         for gamma in (1.0, 2.5):
             with self.subTest(gamma=gamma):
                 weighted = relative_waveform_objective(
-                    data, scale * synthetic, interval, spectral_gamma=gamma,
+                    data,
+                    scale * synthetic,
+                    interval,
+                    spectral_gamma=gamma,
                 )
                 self.assertAlmostEqual(
                     weighted["total"],
@@ -72,8 +74,7 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
         )
         ratio = result["amplitude_ratio"]
         relative_l2 = result["amplitude_misfit"] + 2.0 * ratio * (
-            result["spectral_shape_misfit"]
-            + result["phase_misfit"]
+            result["spectral_shape_misfit"] + result["phase_misfit"]
         )
         self.assertAlmostEqual(result["relative_l2"], relative_l2, places=12)
         decomposed = relative_l2 + 1.8 * result["spectral_shape_misfit"]
@@ -94,21 +95,30 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
                         taper_fraction=taper,
                     )
                     result = relative_waveform_objective(
-                        data, predicted, return_gradient=True, **common,
+                        data,
+                        predicted,
+                        return_gradient=True,
+                        **common,
                     )
                     step = 1.0e-6
                     plus = relative_waveform_objective(
-                        data, predicted + step * direction, **common,
+                        data,
+                        predicted + step * direction,
+                        **common,
                     )["total"]
                     minus = relative_waveform_objective(
-                        data, predicted - step * direction, **common,
+                        data,
+                        predicted - step * direction,
+                        **common,
                     )["total"]
                     finite_difference = 0.5 * (plus - minus) / (2.0 * step)
                     adjoint_directional = float(
                         np.dot(result["gradient_predicted"], direction)
                     )
                     self.assertAlmostEqual(
-                        adjoint_directional, finite_difference, delta=2.0e-7,
+                        adjoint_directional,
+                        finite_difference,
+                        delta=2.0e-7,
                     )
 
     def test_gamma_zero_matches_analytic_relative_squared_l2(self):
@@ -116,32 +126,20 @@ class RelativeWaveformObjectiveTests(unittest.TestCase):
         predicted = np.array([0.5, -0.2, 1.0, 0.1, -0.6, -0.4])
         interval = np.arange(1, 5)
         result = relative_waveform_objective(
-            data, predicted, interval, spectral_gamma=0.0, return_gradient=True,
+            data,
+            predicted,
+            interval,
+            spectral_gamma=0.0,
+            return_gradient=True,
         )
         energy = float(np.dot(data[interval], data[interval]))
         residual = predicted[interval] - data[interval]
         self.assertAlmostEqual(result["total"], np.dot(residual, residual) / energy)
         expected_gradient = np.zeros_like(predicted)
         expected_gradient[interval] = residual / energy
-        np.testing.assert_allclose(result["gradient_predicted"], expected_gradient, atol=1e-15)
-
-
-class CrossTalkCandidateTests(unittest.TestCase):
-    def test_joint_candidate_is_selected_when_it_is_best(self):
-        result = select_cross_talk_candidate(1.0, 0.8, 0.9, 0.7)
-        self.assertEqual(result["selected"], "joint")
-        self.assertAlmostEqual(result["interaction"], 0.0)
-
-    def test_single_parameter_candidate_can_reject_worse_joint_change(self):
-        result = select_cross_talk_candidate(1.0, 0.8, 1.1, 0.85)
-        self.assertEqual(result["selected"], "velocity")
-        self.assertAlmostEqual(result["selected_misfit"], 0.8)
-        self.assertAlmostEqual(result["interaction"], -0.05)
-
-    def test_current_model_is_kept_when_every_candidate_is_worse(self):
-        result = select_cross_talk_candidate(1.0, 1.1, 1.2, 1.05)
-        self.assertEqual(result["selected"], "current")
-        self.assertAlmostEqual(result["selected_misfit"], 1.0)
+        np.testing.assert_allclose(
+            result["gradient_predicted"], expected_gradient, atol=1e-15
+        )
 
 
 if __name__ == "__main__":

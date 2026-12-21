@@ -39,7 +39,7 @@ def test_impedance_dispatch_preserves_candidate_order_and_scores():
         boundary_condition="free",
         source_injection="body_force",
         receiver_quantity="velocity",
-        normalize_waveform=True,
+        gain=1.75,
         source_receiver_config={"interpolation_radius_cells": 4},
         global_spectral_gamma=1.0,
         global_objective_taper_fraction=0.15,
@@ -220,6 +220,7 @@ def test_optional_map_preference_controls_renderer_calls(
 
 class FakeModel:
     def forward_simulation(self, **options):
+        self.trace_scale = options["fixed_trace_scale"]
         self.misfit = 0.25
         self.grid_handler = SimpleNamespace(dx=0.02)
         self.velocity_model_handler = SimpleNamespace(
@@ -297,7 +298,7 @@ def test_duplicate_homogeneous_seed_maps_preserve_forward_results(tmp_path):
         boundary_condition="free",
         source_injection="body_force",
         receiver_quantity="velocity",
-        normalize_waveform=True,
+        gain=1.0,
         source_receiver_config={"interpolation_radius_cells": 4},
         plot_save_interval=1,
         plot_constitutive_maps=False,

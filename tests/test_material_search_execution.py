@@ -2,7 +2,7 @@
 
 import pickle
 from copy import deepcopy
-from functools import partial
+from functools import partial, partialmethod
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from test_calibrated_gain import gain_case as r035_gain_case  # noqa: F401
 from test_effective_surface_modeler import _STF, _assembly
-from test_optimizer_controls import boundary_optimizer, modulus_loss
+from test_optimizer_controls import nodal
 
 import local_optimization_FWI_velocity_1D as driver
 from lab_uw.configuration.experiment import load_experiment
@@ -42,21 +42,21 @@ def _trial_score(v_trial, a_trial, rho_trial=None, *, rho, trials, invert_densit
     score = np.sum((v_trial[region] - 0.22) ** 2 + a_trial[region] ** 2)
     if invert_density:
         score += (rho_trial[2] - 2.1) ** 2
-    return None, None, {"total": score}
+    return score
 
 
 def _step(optimizer, v, a, rho):
     invert_density = optimizer.policy["invert_density"]
     trials = []
-    if invert_density:
-        optimizer.set_density_gradient(rho, 2 * (rho - 2.1))
 
     evaluate = partial(
         _trial_score, rho=rho, trials=trials, invert_density=invert_density
     )
     args = (rho,) if invert_density else ()
-    score = evaluate(v, a, *args)[2]["total"]
-    result = optimizer.search(v, a, 2 * (v - 0.22), 2 * a, score, evaluate)
+    score = evaluate(v, a, *args)
+    result = optimizer.search(
+        nodal(v, a, rho), (2 * (v - 0.22), 2 * a, 2 * (rho - 2.1)), score, evaluate
+    )
     assert result["misfit"] < score
     return result, np.asarray(trials)
 
@@ -102,7 +102,7 @@ def test_material_search_continues_with_same_trial_policy(invert_density):
     optimizer = create(velocity, damping, density)
     first, _ = _step(optimizer, velocity, damping, density)
     optimizer.observe(accepted=True, best_misfit=first["misfit"], iteration=1)
-    checkpoint = optimizer.finish("budget_exhausted", 0, 0, 0, 0)
+    checkpoint = optimizer.finish("budget_exhausted")
     accepted = (first["velocity"], first["damping"], first.get("density", density))
     resumed = create(*accepted, resume=checkpoint["continuation"])
     actual, actual_trials = _step(resumed, *accepted)
@@ -127,7 +127,7 @@ def _experiment(mode, coordinates, calibrated, tmp_path):
         boundary_condition="free",
         source_injection="body_force",
         receiver_quantity="velocity",
-        normalize_waveform=not calibrated,
+        gain=1.0 if calibrated else 1.4,
         source_receiver_config={"interpolation_radius_cells": 4},
         velocity_initial_list=np.array([0.32, 0.37]),
         damping_initial_list=np.array([0.0002, 0.0004]),
@@ -230,7 +230,7 @@ def _observations(mode, params, calibrated, request, dds):
         enable_plotting=False,
         plot_output_path=None,
     )
-    observed = truth.synthetic_waveform * (1.0 if calibrated else 1.4)
+    observed = truth.synthetic_waveform
     data = np.stack([observed, observed])
     return paired, pair, base, assembly, metadata, stf, observed, data
 
@@ -296,9 +296,9 @@ def _verify_global(winner, mode, params, tmp_path, observed, metadata, stf, asse
         assert assembly[f"{key}_1"] == result[key_list][best]
 
 
-def _elastic_trial(v, a, *args, evaluate, **kwargs):
+def _elastic_trial(problem, v, a, *args, evaluate, **kwargs):
     assert not np.any(a)
-    return evaluate(v, a, *args, **kwargs)
+    return evaluate(problem, v, a, *args, **kwargs)
 
 
 def _verify_local(mode, calibrated, model, seed_density, pure, fixed):
@@ -313,7 +313,7 @@ def _verify_local(mode, calibrated, model, seed_density, pure, fixed):
         assert np.any(density_after[pure] != seed_density[pure])
     if elastic:
         assert not np.any(model.velocity_model_handler.damping_array)
-    assert model.trace_scale == (1.0 if calibrated else pytest.approx(1.4, rel=0.25))
+    assert model.trace_scale == (1.0 if calibrated else 1.4)
 
 
 def _verify_reconstruction(
@@ -422,8 +422,7 @@ def _reject_changed_contract(
         solver = Mock(side_effect=AssertionError("Solver started"))
         selection = Mock(side_effect=AssertionError("Selection started"))
         patch.setattr(
-            driver.UltrasonicModeler,
-            "run_local_inversion",
+            "lab_uw.inversion.medium_properties.MaterialInversion.run_local",
             solver,
         )
         patch.setattr(driver, "select_mechanical_records", selection)
@@ -544,11 +543,11 @@ def test_physical_modes_with_dds_forward_and_restart(
     fixed = np.setdiff1d(np.arange(len(seed_density)), pure)
 
     if elastic:
-        evaluate = medium_properties._evaluate_receiver_only_candidate
+        evaluate = medium_properties.MaterialInversion.evaluate_trial
         monkeypatch.setattr(
-            medium_properties,
-            "_evaluate_receiver_only_candidate",
-            partial(_elastic_trial, evaluate=evaluate),
+            medium_properties.MaterialInversion,
+            "evaluate_trial",
+            partialmethod(_elastic_trial, evaluate=evaluate),
         )
     result = local_refine_waveform("synthetic", params, assembly, model, stf)
 
@@ -596,7 +595,9 @@ def test_separable_stationarity_uses_tangent_not_clipped_step():
     np.testing.assert_array_equal(axes.project_direction(x, -outward), -outward)
     np.testing.assert_allclose(axes.project(x - outward) - x, [0.8, -0.8, 0.0, 0.0])
     evaluate = Mock()
-    opt.search(v, a, np.array([0.0, 8.0, -8.0]), a, 1.0, evaluate)
+    opt.search(
+        nodal(v, a, axes.density), (np.array([0.0, 8.0, -8.0]), a, None), 1.0, evaluate
+    )
     assert opt.last_info["stationary"]
     evaluate.assert_not_called()
 
@@ -609,33 +610,14 @@ def test_coordinate_records_cannot_replace_optimizer_state(monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(opt.coordinates, name, Mock(return_value={key: None}))
             with pytest.raises(ValueError, match=key):
-                opt.finish("budget_exhausted", 0, 0, 0, 0)
+                opt.finish("budget_exhausted")
     monkeypatch.setattr(
         opt.coordinates, "increments", Mock(return_value={"receiver_calls": -1})
     )
     with pytest.raises(ValueError, match="receiver_calls"):
-        opt.search(np.full(3, 0.25), np.zeros(3), np.zeros(3), np.zeros(3), 1.0, Mock())
-
-
-def test_rejected_coupled_step_preserves_accepted_checkpoint():
-    """Receiver descent along the upper velocity face is only a proposal."""
-    c, nu, rho = np.array([0.35]), np.array([0.001]), np.array([2.0])
-    opt = boundary_optimizer(c, rho)
-    accepted = opt.coordinates.last_x.copy()
-    error = rho * c**2 - 0.30
-    opt.set_density_gradient(rho, error * c**2)
-    j = float(error[0] ** 2)
-    trial = opt.search(
-        c, nu, 2 * error * rho * c, np.zeros(1), j, partial(modulus_loss, target=0.30)
-    )
-    assert trial["density"][0] == pytest.approx(2.32)
-    np.testing.assert_array_equal(opt.coordinates.density, rho)
-    opt.observe(accepted=False, best_misfit=j, iteration=1)
-    np.testing.assert_array_equal(opt.coordinates.density, rho)
-    np.testing.assert_array_equal(opt.coordinates.last_x, accepted)
-    state = opt.finish("budget_exhausted", 0, 0, 0, 0)["continuation"]
-    assert state["accepted"] == 0 and state["weak"] == 1
-    assert not state["searches"][-1]["accepted"]
-    restored = boundary_optimizer(c, rho, pickle.loads(pickle.dumps(state)))
-    np.testing.assert_array_equal(restored.coordinates.last_x, accepted)
-    np.testing.assert_array_equal(restored.coordinates.density, rho)
+        opt.search(
+            nodal(np.full(3, 0.25), np.zeros(3), np.ones(3)),
+            (np.zeros(3), np.zeros(3), None),
+            1.0,
+            Mock(),
+        )

@@ -33,7 +33,7 @@ def prepared_case():
         min_velocity2simulate=.18, max_velocity2simulate=.65,
         absorbing=False, embedding_mode="effective_surface",
         boundary_condition="free", source_injection="body_force",
-        receiver_quantity="velocity", normalize_waveform=True,
+        receiver_quantity="velocity",
         source_receiver_config={"interpolation_radius_cells": 4},
         velocity_initial_list=np.array([.32, .37]),
         damping_initial_list=np.array([.0002, .0004]),

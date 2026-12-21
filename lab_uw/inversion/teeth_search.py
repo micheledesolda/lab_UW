@@ -1,17 +1,16 @@
 """Global DDS material searches using multimodal P2 interfaces."""
 
-from collections import OrderedDict
 import csv
 import gc
 import json
 import multiprocessing as mp
-from pathlib import Path
 import time as clock
+from collections import OrderedDict
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
-from ..execution.local import resolve_worker_count
 from ..modeling.geometry import predict_event_windows
 from ..modeling.interfaces.bank import P2MatrixBank
 from ..modeling.interfaces.continuous import (
@@ -20,8 +19,11 @@ from ..modeling.interfaces.continuous import (
 )
 from ..modeling.interfaces.geometry import candidate_assembly
 from ..modeling.interfaces.scattering import METALS
+from ..modeling.modeler import UltrasonicModeler
 from ..processing.windows import direct_misfit_interval, evaluate_snr
 from ..visualization.material_maps import plot_teeth_maps
+from .local_setup import observation_gain
+from .parameters import resolve_worker_count
 
 
 def validate_configuration(params):
@@ -85,17 +87,14 @@ def _direct_window(time, stf, assembly, rows, mode, options, padding_us):
 
 
 def _candidate_model(
-    context, row, backend_options, *, plot_path=None, continuous=False, plot=False
+    context, row, options, *, plot_path=None, continuous=False, plot=False
 ):
-    from ..modeling.modeler import UltrasonicModeler
-
-    params = context["params"]
-    mode = context["mode"]
+    params, mode = context["params"], context["mode"]
     key = "cp" if mode == 0 else "cs"
-    assembly = candidate_assembly(context["assembly"], row, mode, backend_options)
     backend = "teeth_continuous_options" if continuous else "teeth_bank_options"
-    simulation = UltrasonicModeler()
-    simulation.forward_simulation(
+    sim = UltrasonicModeler()
+    sim.observation_gain = observation_gain(params)
+    sim.forward_simulation(
         geometry_type="dds",
         observed_time=context["time"],
         observed_waveform=context["observed"],
@@ -103,7 +102,7 @@ def _candidate_model(
         frequency_cutoff=params["frequency_cutoff"],
         minimum_velocity=row[key] / 10,
         maximum_velocity=max(METALS["steel"][key], row[key]) / 10,
-        assembly_dict=assembly,
+        assembly_dict=candidate_assembly(context["assembly"], row, mode, options),
         misfit_interval=context["interval"],
         embedding_mode="effective_surface",
         boundary_condition="free",
@@ -111,16 +110,17 @@ def _candidate_model(
         receiver_quantity="velocity",
         store_wavefield=False,
         points_per_wavelength=params.get("points_per_wavelength", 8),
-        normalize_waveform=True,
-        normalization_interval=context["interval"],
+        fixed_trace_scale=sim.observation_gain[0],
         source_receiver_config=params.get("source_receiver_config", {}),
         enable_plotting=plot,
         plot_output_path=plot_path,
         spectral_gamma=context["gamma"],
         objective_taper_fraction=context["taper"],
-        **{backend: backend_options},
+        **{backend: options},
     )
-    return simulation
+    meta = sim.teeth_continuous_metadata if continuous else sim.teeth_bank_metadata
+    meta["observation_gain"] = sim.observation_gain
+    return sim
 
 
 def search_bank_global(

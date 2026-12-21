@@ -105,7 +105,12 @@ def _save_completed_run(path, runner, params, rows, acquisition):
     data = acquisition["observed_waveform_data"]
     metadata = acquisition["waveform_metadata"]
     stf = acquisition["stf_handler"]
-    restore_calls = Mock()
+    from lab_uw.inversion.local_setup import observation_gain
+
+    attrs = dict(optimization_policy=optimizer_settings(params))
+    attrs.update(trace_scale=params["gain"], amplitude_scale_mode="fixed")
+    attrs["observation_gain"] = observation_gain(params)
+    attrs["local_update_strategy"] = "material_search"
     last = rows[-1].uw_idx
     simulation = SimpleNamespace(
         observed_time=metadata["time_ax_waveform"],
@@ -116,9 +121,8 @@ def _save_completed_run(path, runner, params, rows, acquisition):
     )
     global_row = {"global_best_misfit": 0.5, "idx_wave": rows[0].uw_idx}
     global_row["global_material_search"] = material_search_contract(params)
-    global_row["local_material_selection"] = material_selection(
-        optimizer_settings(params)
-    )
+    policy = attrs["optimization_policy"]
+    global_row["local_material_selection"] = material_selection(policy)
     fingerprint = selection.annotate_global(
         global_row, rows, metadata, stf, params, data
     )
@@ -138,23 +142,18 @@ def _save_completed_run(path, runner, params, rows, acquisition):
                     reference_idx_wave=last, reference_observed=data[last],
                 )
                 result["local_continuation_state"] = enrich_local_checkpoint(
-                    {"simulation_attributes": {
-                        "optimization_policy": optimizer_settings(params),
-                    }}, simulation
+                    {"simulation_attributes": attrs}, simulation
                 )
             pickle.dump(result, stream)
     if runner is independent:
         directory = independent._directory(path)
         independent.write_checkpoint(
             directory / "manifest.pkl",
-            {"optimizer_policy": optimizer_settings(params)},
+            {"optimizer_policy": policy},
         )
 
-    def restore(*_):
-        restore_calls()
-        return {}
-
-    return lambda **_: ({}, simulation), restore, restore_calls
+    restore = Mock(return_value={})
+    return Mock(return_value=({}, simulation)), restore, restore
 
 
 @pytest.mark.parametrize("runner", [sequential, independent],

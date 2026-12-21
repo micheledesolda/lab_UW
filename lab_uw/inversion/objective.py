@@ -3,6 +3,7 @@
 from typing import Any, Dict, NamedTuple
 
 import numpy as np
+
 from lab_uw.processing.windows import contiguous_segments, taper_weights
 
 
@@ -225,40 +226,16 @@ def _compare_forward_trace(
     misfit_interval,
     *,
     normalize_waveform,
-    normalization_interval,
     spectral_gamma,
     objective_taper_fraction,
     fixed_trace_scale=None,
 ) -> _ForwardTraceComparison:
-    """Compare traces on the misfit window after optional amplitude fit.
-
-    Use the normalization window for the fit when supplied and the
-    misfit
-    window otherwise. The returned record keeps the pre-fit copy
-    alongside
-    the possibly mutated synthetic trace.
-    """
+    """Compare the prescribed prediction and keep its unscaled counterpart."""
     raw_synthetic_waveform = synthetic_waveform.copy()
-
-    scale = 1.0
-    if fixed_trace_scale is not None:
-        scale = float(fixed_trace_scale)
-        if normalize_waveform or not np.isfinite(scale) or scale <= 0:
-            raise ValueError("Fixed trace gain requires a positive scale "
-                             "and disabled normalization")
-        synthetic_waveform *= scale
-    elif normalize_waveform:
-        scale_interval = (
-            misfit_interval
-            if normalization_interval is None
-            else normalization_interval
-        )
-        scale = fit_trace_scale(
-            observed_waveform=observed_waveform,
-            synthetic_waveform=synthetic_waveform,
-            misfit_interval=scale_interval,
-        )
-        synthetic_waveform *= scale
+    scale = 1.0 if fixed_trace_scale is None else float(fixed_trace_scale)
+    if normalize_waveform or not np.isfinite(scale) or scale <= 0:
+        raise ValueError("Expected positive prescribed gain without normalization")
+    synthetic_waveform *= scale
 
     objective = relative_waveform_objective(
         observed_waveform,
@@ -472,90 +449,6 @@ def compute_log_spectral_amplitude_misfit(
     log_syn = np.log(scale * amp_syn + eps)
 
     return float(np.sum((log_obs - log_syn) ** 2))
-
-
-def compute_combined_initial_model_misfit(
-    observed_waveform: np.ndarray,
-    synthetic_waveform: np.ndarray,
-    observed_time: np.ndarray,
-    misfit_interval,
-    *,
-    alpha_time: float = 1.0,
-    beta_spec: float = 0.1,
-    time_fit_scale: bool = True,
-    spec_fit_scale: bool = False,
-    fmin: float | None = None,
-    fmax: float | None = None,
-    eps: float = 1e-12,
-) -> tuple[float, float, float, float]:
-    """
-    Combined misfit for global / initial homogeneous-model search.
-
-    Returns
-    -------
-    total_misfit : float
-    time_misfit  : float
-    spec_misfit  : float
-    time_scale   : float
-    """
-    syn_for_time = synthetic_waveform.copy()
-
-    if time_fit_scale:
-        time_scale = fit_trace_scale(
-            observed_waveform=observed_waveform,
-            synthetic_waveform=syn_for_time,
-            misfit_interval=misfit_interval,
-            eps=eps,
-        )
-        syn_for_time *= time_scale
-    else:
-        time_scale = 1.0
-
-    if isinstance(misfit_interval, slice):
-        time_misfit = float(np.linalg.norm(
-            observed_waveform[misfit_interval] - syn_for_time[misfit_interval]
-        ))
-    else:
-        idx = np.asarray(misfit_interval, dtype=int)
-        time_misfit = float(np.linalg.norm(
-            observed_waveform[idx] - syn_for_time[idx]
-        ))
-
-    spec_misfit = compute_log_spectral_amplitude_misfit(
-        observed_waveform=observed_waveform,
-        synthetic_waveform=synthetic_waveform,
-        observed_time=observed_time,
-        misfit_interval=misfit_interval,
-        fmin=fmin,
-        fmax=fmax,
-        fit_scale=spec_fit_scale,
-        eps=eps,
-    )
-
-    total_misfit = alpha_time * time_misfit + beta_spec * spec_misfit
-
-    return total_misfit, time_misfit, spec_misfit, time_scale
-
-
-def fit_density_trace_scale(
-    observed_waveform,
-    synthetic_waveform,
-    misfit_interval,
-    *,
-    taper_fraction=0.0,
-):
-    """Fit the scalar against the same weighted L2 as the adjoint."""
-    if not taper_fraction:
-        return fit_trace_scale(
-            observed_waveform, synthetic_waveform, misfit_interval
-        )
-    ii = _waveform_interval_indices(misfit_interval, len(observed_waveform))
-    weights = taper_weights(len(ii), float(taper_fraction))
-    return fit_trace_scale(
-        weights * np.asarray(observed_waveform)[ii],
-        weights * np.asarray(synthetic_waveform)[ii],
-        slice(None),
-    )
 
 
 def noise_metrics(

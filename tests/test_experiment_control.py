@@ -309,8 +309,8 @@ def test_cli_rejects_invalid_control_before_experiment_io(
 def test_independent_worker_policy_reaches_dispatch(
     document, tmp_path, monkeypatch, workers,
 ):
-    from lab_uw.execution.local import resolve_worker_count
     from lab_uw.execution import independent
+    from lab_uw.inversion.parameters import resolve_worker_count
 
     document["record_selection"]["adaptive_runner"]["mode"] = "independent"
     if workers == "omitted":
@@ -334,18 +334,10 @@ def test_independent_worker_policy_reaches_dispatch(
     ):
         monkeypatch.setattr(independent, name, lambda *a: None)
     monkeypatch.setattr(independent, "_commit", lambda *a: (0, None))
-    dispatches = []
 
-    monkeypatch.setattr("lab_uw.execution.local.cpu_count",
-                        lambda: 8)
+    monkeypatch.setattr("lab_uw.inversion.parameters.cpu_count", Mock(return_value=8))
 
-    def dispatch(**kwargs):
-        dispatches.append(kwargs)
-        assert resolve_worker_count(
-            kwargs["params"], "local_inversion_workers", 8
-        ) == (2 if workers == 2 else 7)
-        return iter(())
-
+    dispatch = Mock(return_value=iter(()))
     independent._execute(
         run_workers=dispatch,
         fingerprint="fixture",
@@ -355,9 +347,11 @@ def test_independent_worker_policy_reaches_dispatch(
         params=params, assembly={}, simulation=None, stf_handler=None,
         stream=io.BytesIO(),
     )
-    assert len(dispatches) == 1
-    assert dispatches[0]["remaining_positions"] == [0]
-    worker_params = dispatches[0]["params"]
+    dispatch.assert_called_once()
+    worker_params = dispatch.call_args.kwargs["params"]
+    count = resolve_worker_count(worker_params, "local_inversion_workers", 8)
+    assert count == (2 if workers == 2 else 7)
+    assert dispatch.call_args.kwargs["remaining_positions"] == [0]
     assert worker_params.get("local_inversion_workers") == params.get(
         "local_inversion_workers"
     )

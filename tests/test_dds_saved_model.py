@@ -273,13 +273,28 @@ def test_elastic_global_row_published_before_local(
         )
 
 
-def _round_trip(output, wave_type):
-    velocity = .24
+def _check_independent_snapshot(row, result, accepted):
+    frozen = pickle.dumps(row)
+    for prop in ("velocity", "damping", "density"):
+        getattr(accepted.velocity_model_handler, f"{prop}_array")[:] = 1.0
+    accepted.grid_handler.spatial_axis[:] = 0.0
+    result["gouge_velocity_list"][:] = 0.0
+    result["homogeneous_spectral_diagnostics"]["interval"][0] = 0.0
+    assert pickle.dumps(row) == frozen
+    return frozen
+
+
+def _test_assembly(velocity, wave_type):
     base = _assembly(velocity)
     base["wave_type"] = wave_type
     for key in ("side1_params", "central_params", "side2_params"):
-        base[key]["velocity_s"] = base[key]["velocity_p"] * .6
+        base[key]["velocity_s"] = base[key]["velocity_p"] * 0.6
 
+    return base
+
+
+def _round_trip(output, wave_type):
+    base = _test_assembly(0.24, wave_type)
     pair = SimpleNamespace(
         records_na=42, uw_idx=0, time_s=11., rgt_lt_mm=.5, ec_disp_mm=.1,
         normal_stress_MPa=4., shear_stress_MPa=3.,
@@ -295,7 +310,7 @@ def _round_trip(output, wave_type):
     update_assembly_dict_with_mech_data(assembly, pair)
     clock = np.arange(0., 12., .025)
     stf = _STF()
-    arrival = compute_dds_travel_time(assembly, velocity, velocity)
+    arrival = compute_dds_travel_time(assembly, 0.24, 0.24)
     window = direct_misfit_interval(
         clock, arrival_min_us=arrival, arrival_max_us=arrival,
         stf_duration_us=params["misfit_duration_us"],
@@ -308,24 +323,21 @@ def _round_trip(output, wave_type):
     )
     unit = run_dds_forward(
         assembly, np.zeros_like(clock), clock, stf, window, params,
-        normalize_waveform=False, **opts,
+        fixed_trace_scale=1.0,
+        **opts,
     )
     observed = 1.4 * unit.synthetic_waveform
+    params["gain"] = 1.4
+    params["gain_provenance"] = params["instrument_configuration"] = "test"
+    params["excitation"] = "pulse"
     accepted = run_dds_forward(
         assembly, observed, clock, stf, window, params,
-        normalize_waveform=True, **opts,
+        **opts,
     )
     assert accepted.trace_scale == pytest.approx(1.4)
-    result = _global_result(accepted, velocity)
+    result = _global_result(accepted, 0.24)
     row = build_global_result_row(result, assembly, stf, params)
-    frozen = pickle.dumps(row)
-    accepted.velocity_model_handler.velocity_array[:] = 1.
-    accepted.velocity_model_handler.damping_array[:] = 0.
-    accepted.velocity_model_handler.density_array[:] = 1.
-    accepted.grid_handler.spatial_axis[:] = 0.
-    result["gouge_velocity_list"][:] = 0.
-    result["homogeneous_spectral_diagnostics"]["interval"][0] = 0.
-    assert pickle.dumps(row) == frozen
+    frozen = _check_independent_snapshot(row, result, accepted)
     output.write_bytes(frozen)
     saved, = load_pickle_stream(output)
 
@@ -383,18 +395,3 @@ assert "local_optimization_FWI_velocity_1D" not in sys.modules
             os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1",
         ),
     )
-
-
-def test_block_densities_require_metadata():
-    base = {
-        "side1_params": {"density_g_cm3": 7.85},
-        "central_params": {"density_g_cm3": 4.5},
-        "side2_params": {},
-        "side2_density": 7.8,
-    }
-    with pytest.raises(ValueError, match="side2.*density_g_cm3"):
-        with_common_gouge_density(base, {}, 2.2)
-    base["side2_params"]["density_g_cm3"] = 7.8
-    model = with_common_gouge_density(base, {}, 2.2)
-    assert model["side2_params"]["density_g_cm3"] == 7.8
-    assert model["gouge_density_1"] == model["gouge_density_2"] == 2.2

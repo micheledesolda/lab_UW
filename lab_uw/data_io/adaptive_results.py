@@ -1,17 +1,20 @@
 """Persist DDS continuation state and adaptive gate products."""
 
 from __future__ import annotations
+
 import csv
-from contextlib import contextmanager
 import gzip
 import json
 import os
 import pickle
 import tempfile
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict
+
 import numpy as np
+
 if TYPE_CHECKING:
     from lab_uw.modeling.modeler import UltrasonicModeler
 
@@ -676,6 +679,30 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
     return global_row
 
 
+def _annotate_reuse(row, simulation):
+    """Keep NaN model misfits separate from the already evaluated data
+    gate.
+    """
+    diagnostics = getattr(simulation, "model_reuse_diagnostics", None)
+    row["forward_evaluated"] = diagnostics is None
+    row["model_misfit_evaluated"] = diagnostics is None
+    if diagnostics is not None:
+        row["model_reuse_diagnostics"] = deepcopy(diagnostics)
+    return row
+
+
+def _local_spectra(local_spectral):
+    values = local_spectral or {}
+    return {
+        "local_spectral_shape_distance": values.get("recorded_vs_simulated_distance"),
+        "local_stf_recorded_spectral_shape_distance": values.get(
+            "stf_vs_recorded_distance"
+        ),
+        "local_spectral_frequency_min_mhz": values.get("frequency_min_mhz"),
+        "local_spectral_frequency_max_mhz": values.get("frequency_max_mhz"),
+    }
+
+
 def build_local_result_row(
     rec_n: int,
     assembly_dict: Dict[str, Any],
@@ -699,47 +726,32 @@ def build_local_result_row(
         "amplitude_misfit": objective.get("amplitude_misfit"),
         "spectral_shape_misfit": objective.get("spectral_shape_misfit"),
         "phase_misfit": objective.get("phase_misfit"),
-        "synthetic_to_recorded_amplitude_ratio": objective.get(
-            "amplitude_ratio"
-        ),
+        "synthetic_to_recorded_amplitude_ratio": objective.get("amplitude_ratio"),
         "waveform_correlation": objective.get("correlation"),
         "spectral_gamma": objective.get("spectral_gamma"),
         "local_update_strategy": getattr(
-            simulation, "local_update_strategy", "material_search",
+            simulation,
+            "local_update_strategy",
+            "material_search",
         ),
         "local_iteration_history": deepcopy(
             list(getattr(simulation, "local_inversion_history", []))
         ),
         "reference_trace_scale": float(simulation.reference_trace_scale),
-        "local_spectral_shape_distance": (
-            None
-            if local_spectral is None
-            else local_spectral["recorded_vs_simulated_distance"]
-        ),
-        "local_stf_recorded_spectral_shape_distance": (
-            None
-            if local_spectral is None
-            else local_spectral["stf_vs_recorded_distance"]
-        ),
-        "local_spectral_frequency_min_mhz": (
-            None
-            if local_spectral is None
-            else local_spectral["frequency_min_mhz"]
-        ),
-        "local_spectral_frequency_max_mhz": (
-            None
-            if local_spectral is None
-            else local_spectral["frequency_max_mhz"]
-        ),
+        **_local_spectra(local_spectral),
+        "observation_gain": getattr(simulation, "observation_gain", None),
         "avg_gouge_velocity": float(
             getattr(simulation, "average_gouge_velocity", np.nan)
         ),
         "avg_gouge_damping": float(
             getattr(simulation, "average_gouge_damping", np.nan)
         ),
-        **deepcopy(_material_profiles(
-            simulation.velocity_model_handler, include_density=True,
-        )),
+        **deepcopy(
+            _material_profiles(
+                simulation.velocity_model_handler,
+                include_density=True,
+            )
+        ),
         "gouge_1_eta": gouge_payload["gouge_1"]["eta"],
         "gouge_1_velocity": gouge_payload["gouge_1"]["velocity"],
         "gouge_1_damping": gouge_payload["gouge_1"]["damping"],
@@ -752,8 +764,8 @@ def build_local_result_row(
     # From this version onward every completed record is also a restart
     # checkpoint.  The state deliberately excludes the full space-time
     # wavefield, so its size is O(nx + nt), not O(nx * nt).
-    result_row["local_continuation_state"] = (
-        capture_local_continuation_state(assembly_dict, simulation)
+    result_row["local_continuation_state"] = capture_local_continuation_state(
+        assembly_dict, simulation
     )
     result_row["local_stopping"] = deepcopy(
         getattr(simulation, "local_stop_diagnostics", None)
@@ -766,8 +778,7 @@ def build_local_result_row(
     annotate_result(result_row, simulation)
     from lab_uw.data_io.calibrated_source import annotate_source
     annotate_source(result_row, getattr(simulation, "stf_handler", None))
-    from lab_uw.execution.reuse import annotate_result as annotate_reuse
-    annotate_reuse(result_row, simulation)
+    _annotate_reuse(result_row, simulation)
     return result_row
 
 
@@ -918,23 +929,13 @@ def capture_local_continuation_state(
     assembly_dict: Dict[str, Any],
     simulation: UltrasonicModeler,
 ) -> Dict[str, Any]:
-    """Return the compact state required to continue a local inversion
-    lane.
-
-    The complete ``UltrasonicModeler`` is intentionally not sent through
-    a
-    multiprocessing queue: it may retain large transient allocations.
-    The
-    next process starts from the common seed and receives only the
-    accepted
-    material/grid state and the scalar inversion metadata.
-    """
-
+    """Capture accepted profiles and instrument metadata without transient fields."""
     simulation_attributes = {}
     for attribute_name in (
         "synthetic_waveform",
         "model_reuse_diagnostics",
         "trace_scale",
+        "observation_gain",
         "reference_trace_scale",
         "source_calibration",
         "misfit",

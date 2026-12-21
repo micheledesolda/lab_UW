@@ -8,7 +8,6 @@ import numpy as np
 
 from lab_uw.data_io.calibrated_source import validate_handler
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
-from lab_uw.inversion import medium_properties
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
     _compute_waveform_misfit,
@@ -116,8 +115,7 @@ class UltrasonicModeler:
         receiver_quantity: Optional[str] = None,
         points_per_wavelength: Optional[int] = None,
         store_wavefield: bool = True,
-        normalize_waveform: bool = True,
-        normalization_interval: Optional[np.ndarray] = None,
+        normalize_waveform: bool = False,
         enable_plotting: bool = False,
         make_movie: bool = False,
         plot_output_path: Optional[str] = None,
@@ -153,7 +151,6 @@ class UltrasonicModeler:
         self.source_receiver_config = source_receiver_config
         self.store_wavefield = bool(store_wavefield)
         self.normalize_waveform = normalize_waveform
-        self.normalization_interval = normalization_interval
         self.enable_plotting, self.make_movie = enable_plotting, make_movie
         self.plot_output_path = plot_output_path
         self.movie_output_path = movie_output_path
@@ -217,9 +214,9 @@ class UltrasonicModeler:
         if teeth_bank_options is not None and teeth_continuous_options is not None:
             raise ValueError("Choose bank or continuous teeth options, not both")
         if fixed_trace_scale is not None and (
-            teeth_bank_options is not None or teeth_continuous_options is not None
+            not np.isfinite(fixed_trace_scale) or fixed_trace_scale <= 0
         ):
-            raise ValueError("Fixed trace gain requires the FD forward")
+            raise ValueError("Expected positive finite trace gain")
 
     def _set_boundary_conditions(self):
         self.teeth_bank_options = None
@@ -438,7 +435,6 @@ class UltrasonicModeler:
             observed_waveform,
             misfit_interval,
             normalize_waveform=self.normalize_waveform,
-            normalization_interval=self.normalization_interval,
             spectral_gamma=spectral_gamma,
             objective_taper_fraction=objective_taper_fraction,
             fixed_trace_scale=fixed_trace_scale,
@@ -873,74 +869,4 @@ class UltrasonicModeler:
                 "effective_surface model inversion is verified only for the "
                 "calibrated free/body_force/velocity operator; got "
                 + ", ".join(incompatible)
-            )
-
-    def run_local_inversion(
-        self,
-        n_iterations: int,
-        dc_max_start: float = 0,
-        dc_threshold: float = 0,
-        da_max_start: float = 0,
-        da_threshold: float = 0,
-        dw_max_start: float = 0,  # ignored in this fixed-source version
-        dw_threshold: float = 0,  # ignored in this fixed-source version
-        stf_duration: float = 4,  # unused by fixed-source inversion
-        ds_max_start: float = 0,  # ignored in this fixed-source version
-        ds_threshold: float = 0,  # ignored in this fixed-source version
-        reduce_factor: float = 2,
-        misfit_threshold: float = 1.0e-8,
-        normalize_waveform: bool = True,
-        amplitude_scale_mode: Optional[str] = None,
-        fixed_trace_scale: Optional[float] = None,
-        spectral_gamma: float = 1.0,
-        objective_taper_fraction: float = 0.0,
-        update_strategy: str = "joint",
-        enable_plotting: bool = True,
-        make_movie: bool = False,
-        plot_output_path: Optional[str] = None,
-        movie_output_path: Optional[str] = "simulation_movie.mp4",
-        retain_wavefield: bool = True,
-        plot_name_prefix: Optional[str] = None,
-    ) -> None:
-        """Fit materials or evaluate the initial model when the budget is zero.
-
-        Spatial operators and STF remain fixed. A profiled gain is refitted
-        per trial. A fixed gain is shared across the sequence. Release the
-        final wavefield unless explicitly retained.
-        """
-        try:
-            medium_properties.run_medium_properties_inversion(
-                self,
-                n_iterations=n_iterations,
-                dc_max_start=dc_max_start,
-                dc_threshold=dc_threshold,
-                da_max_start=da_max_start,
-                da_threshold=da_threshold,
-                reduce_factor=reduce_factor,
-                misfit_threshold=misfit_threshold,
-                normalize_waveform=normalize_waveform,
-                amplitude_scale_mode=amplitude_scale_mode,
-                fixed_trace_scale=fixed_trace_scale,
-                spectral_gamma=spectral_gamma,
-                objective_taper_fraction=objective_taper_fraction,
-                update_strategy=update_strategy,
-                enable_plotting=enable_plotting,
-                make_movie=make_movie,
-                plot_output_path=plot_output_path,
-                movie_output_path=movie_output_path,
-                retain_wavefield=retain_wavefield,
-                plot_name_prefix=plot_name_prefix,
-            )
-        except (FloatingPointError, OverflowError):
-            self.local_stop_diagnostics = dict(
-                reason="numerical_failure",
-                converged=False,
-                mathematically_converged=False,
-            )
-            raise
-        if n_iterations == 0 and self.local_stop_diagnostics is None:
-            self.local_stop_diagnostics = dict(
-                reason="evaluation_only",
-                converged=False,
-                mathematically_converged=False,
             )

@@ -17,6 +17,7 @@ from lab_uw.processing.windows import (
     noise_window,
     sample_interval_mask,
     taper_weights,
+    window_energies,
 )
 
 # Scientific configuration SCHEMA ONLY. No numerical defaults.
@@ -452,39 +453,17 @@ def _masks(
     return mask, noise
 
 
-def _weights(mask, taper):
-    n = int(np.count_nonzero(mask))
-    return taper_weights(n, taper)
-
-
-def _levels(data, signal_mask, noise_mask, taper, energy_floor):
-    ws, wn = _weights(signal_mask, taper), _weights(noise_mask, taper)
-    d = ws * np.asarray(data)[signal_mask]
-    n = wn * np.asarray(data)[noise_mask]
-    if (
-        not np.all(np.isfinite(d))
-        or not np.all(np.isfinite(n))
-        or float(d @ d) <= energy_floor
-        or float(n @ n) <= energy_floor
-    ):
-        raise ValueError(
-            "Adaptive thresholds require finite nonzero signal and noise;"
-            " check preprocessing and windows."
-        )
-    return float(d @ d), float(n @ n), float(ws @ ws) / float(wn @ wn)
-
-
 def _reference_threshold(
     observed, position, rows, data, signal_mask, noise_mask, taper, s
 ):
-    ed, _, factor = _levels(
+    ed, _, factor = window_energies(
         observed,
         signal_mask,
         noise_mask,
         taper,
         s["minimum_signal_energy"],
     )
-    wn = _weights(noise_mask, taper)
+    wn = taper_weights(int(np.count_nonzero(noise_mask)), taper)
     ref = wn * observed[noise_mask]
     values = []
     # Noise only: future observations calibrate a fixed reference
@@ -506,7 +485,7 @@ def _reference_threshold(
     else:
         # No calibration pairs remain. Conservative independent-noise
         # fallback.
-        _, en, _ = _levels(
+        _, en, _ = window_energies(
             observed,
             signal_mask,
             noise_mask,
@@ -545,14 +524,14 @@ def gate_decision(
             taper_fraction=taper,
         )["relative_l2"]
     )
-    ed, _, factor = _levels(
+    ed, _, factor = window_energies(
         reference,
         signal_mask,
         noise_mask,
         taper,
         s["minimum_signal_energy"],
     )
-    wn = _weights(noise_mask, taper)
+    wn = taper_weights(int(np.count_nonzero(noise_mask)), taper)
     n0 = wn * reference[noise_mask]
     n1 = wn * current[noise_mask]
     if not np.all(np.isfinite(n1)) or float(n1 @ n1) <= s["minimum_signal_energy"]:

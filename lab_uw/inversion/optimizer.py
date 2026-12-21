@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
-from typing import Callable
+from typing import Any, Callable
 
 import numpy as np
 
@@ -60,7 +62,6 @@ class MaterialOptimizer:
     ):
         self.coordinates = coordinates
         self.policy = deepcopy(policy)
-        self.gradient_rho = None
         self._pending_step = None
         self.backtrack = policy["backtrack_factor"]
         self.expand = policy["expansion_factor"]
@@ -129,17 +130,49 @@ class MaterialOptimizer:
                     accepted_model_retained=True, weak_cycles_reset=True
                 )
 
-    def set_density_gradient(self, density: np.ndarray, gradient: np.ndarray) -> None:
-        """Supply the accepted density and its derivative for this iteration."""
-        if not self.coordinates.variable_density:
-            raise ValueError("Density is fixed")
-        rho = np.asarray(density, dtype=float)
-        gradient = np.asarray(gradient, dtype=float)
-        if rho.shape != self.coordinates.density.shape or gradient.shape != rho.shape:
-            raise ValueError("Density and derivative must match the material grid")
-        if not np.array_equal(rho, self.coordinates.density):
-            raise ValueError("Density gradient must refer to the accepted model")
-        self.gradient_rho = gradient.copy()
+    @contextmanager
+    def iteration(self) -> Generator[None, None, None]:
+        """Keep references to the last completed L-BFGS step until publication.
+
+        Search replaces curvature lists and iterates. No vector or history
+        entry shared with the accepted step is mutated in place.
+        """
+        c = self.coordinates
+        previous = (
+            self.pairs,
+            self.previous_x,
+            self.previous_g,
+            self.last_alpha,
+            self.weak,
+            self.last_iteration,
+            self.accepted,
+            self.reason,
+            self.searches,
+            self.total_receiver_calls,
+            self.last_info,
+            c.last_x,
+            c.density,
+        )
+        try:
+            yield
+        except BaseException:
+            (
+                self.pairs,
+                self.previous_x,
+                self.previous_g,
+                self.last_alpha,
+                self.weak,
+                self.last_iteration,
+                self.accepted,
+                self.reason,
+                self.searches,
+                self.total_receiver_calls,
+                self.last_info,
+                c.last_x,
+                c.density,
+            ) = previous
+            self._pending_step = None
+            raise
 
     def _direction(self, x, g):
         if self.previous_x is not None:
@@ -159,7 +192,7 @@ class MaterialOptimizer:
                 curvature_pair_accepted=accepted_pair,
             )
             if accepted_pair:
-                self.pairs.append((s.copy(), y.copy(), 1 / sy))
+                self.pairs = [*self.pairs, (s, y, 1 / sy)]
                 self.pairs = self.pairs[-self.policy["memory"] :]
         self.previous_x = x.copy()
         self.previous_g = g.copy()
@@ -188,7 +221,7 @@ class MaterialOptimizer:
     def _evaluate(self, v, a, evaluate, xx):
         coords = self.coordinates
         fields = coords.decode(xx, v, a, coords.density)
-        _, _, objective = evaluate(*fields)
+        objective = evaluate(*fields)
         return dict(zip(("velocity", "damping", "density"), fields), x=xx), objective
 
     def _trial(self, x, g, current_misfit, evaluate, cache, p, alpha, kind):
@@ -203,7 +236,7 @@ class MaterialOptimizer:
             return None
         try:
             candidate, objective = evaluate(xx)
-            j = float(objective["total"])
+            j = float(objective)
         except ValueError as error:
             if "unstable explicit time step" not in str(error):
                 raise
@@ -297,18 +330,19 @@ class MaterialOptimizer:
 
     def search(
         self,
-        v: np.ndarray,
-        a: np.ndarray,
-        gradient_v: np.ndarray,
-        gradient_a: np.ndarray,
+        model: Any,
+        gradient: tuple[np.ndarray, np.ndarray, np.ndarray | None],
         current_misfit: float,
         evaluate: Callable,
     ) -> dict:
         """Propose a receiver-only step. A new search abandons any pending trial."""
         self._pending_step = None
         c = self.coordinates
+        v, a = model.velocity_array, model.damping_array
+        if not np.array_equal(model.density_array, c.density):
+            raise ValueError("Gradient must refer to the accepted density")
         x = c.encode(v, a, c.density)
-        g = c.gradient(v, a, c.density, gradient_v, gradient_a, self.gradient_rho)
+        g = c.gradient(v, a, c.density, *gradient)
         self._begin_search(current_misfit, g, -c.project_direction(x, -g))
         info = self.last_info
         best = dict(
@@ -380,7 +414,7 @@ class MaterialOptimizer:
             best_misfit=float(best_misfit),
             accepted=bool(accepted),
         )
-        self.searches.append(info)
+        self.searches = [*self.searches, info]
         # Keep only recent searches in compact checkpoints.
         self.searches = self.searches[-self.policy["checkpoint_search_history"] :]
 
@@ -397,17 +431,16 @@ class MaterialOptimizer:
     def finish(
         self,
         fallback: str,
-        dc: float,
-        da: float,
-        ct: float,
-        at: float,
         noise_level: float | None = None,
     ) -> dict:
         """Publish diagnostics and a self-contained continuation snapshot."""
         reason = self.reason or fallback
-        if self.last_iteration == self.iteration_offset and self.reason is None:
+        if (
+            reason == "budget_exhausted"
+            and self.last_iteration == self.iteration_offset
+        ):
             reason = "evaluation_only"
-        elif not any(self.coordinates.active):
+        elif reason == "budget_exhausted" and not any(self.coordinates.active):
             reason = "no_active_parameters"
         continuation = {
             k: deepcopy(getattr(self, k))

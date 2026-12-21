@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
-from pathlib import Path
 import pickle
-from typing import Any, Dict, TYPE_CHECKING
+from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Dict
+
+from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 
 if TYPE_CHECKING:
-    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
     from lab_uw.modeling.modeler import UltrasonicModeler
 
 import numpy as np
@@ -29,6 +30,11 @@ from lab_uw.execution.selection import (
     update_assembly_dict_with_mech_data,
 )
 from lab_uw.inversion import objective
+from lab_uw.inversion.local_setup import (
+    MaterialInversionConfig,
+    observation_gain,
+)
+from lab_uw.inversion.medium_properties import MaterialInversion
 from lab_uw.modeling.geometry import (
     compute_dds_travel_time,
     extended_dds_velocity_limits,
@@ -394,151 +400,13 @@ def _model_trace(simulation) -> np.ndarray:
     return trace * float(simulation.trace_scale)
 
 
-def _legacy_window(
-    saved,
-    global_row,
-    rows,
-    assembly,
-    simulation,
-    params,
-    settings,
-):
-    """Recover the window used before layer means were updated for the
-    next record.
-    """
-    explicit = settings.get("misfit_interval_us")
-    time = np.asarray(simulation.observed_time)
-    if explicit is not None:
-        start, stop = map(float, explicit)
-        if not start < stop:
-            raise ValueError("misfit_interval_us deve avere inizio < fine.")
-        mask = (time >= start) & (time <= stop)
-        if np.count_nonzero(mask) < 3:
-            raise ValueError("Finestra di misfit troppo corta.")
-        return mask
-    target_index = int(saved["idx_wave"])
-    if target_index == int(global_row["idx_wave"]):
-        c1, c2 = float(global_row["best_gouge_velocity_1"]), float(
-            global_row["best_gouge_velocity_2"]
-        )
-    else:
-        stride = int(
-            saved.get(
-                "local_anchor_stride", params.get("local_anchor_stride", 3)
-            )
-        )
-        candidates = [
-            row
-            for row in rows
-            if "global_best_misfit" not in row
-            and int(row["idx_wave"]) < target_index
-            and (target_index - int(row["idx_wave"])) % stride == 0
-        ]
-        if candidates:
-            previous = max(candidates, key=lambda row: int(row["idx_wave"]))
-            previous_assembly = previous.get(
-                "local_continuation_state", {}
-            ).get("assembly_dict", {})
-            c1 = previous_assembly.get(
-                "gouge_velocity_1", previous.get("avg_gouge_velocity")
-            )
-            c2 = previous_assembly.get(
-                "gouge_velocity_2", previous.get("avg_gouge_velocity")
-            )
-        elif target_index - int(global_row["idx_wave"]) <= stride:
-            c1, c2 = float(global_row["best_gouge_velocity_1"]), float(
-                global_row["best_gouge_velocity_2"]
-            )
-        else:
-            raise ValueError(
-                "Il vecchio checkpoint non contiene la finestra di "
-                "misfit e manca il predecessore. "
-                "Imposta local_restart['misfit_interval_us'] con gli "
-                "estremi della run originale."
-            )
-    arrival = compute_dds_travel_time(assembly, float(c1), float(c2))
-    stf = simulation.stf_handler
-    stf_time = np.asarray(stf.metadata["time_ax_waveform"])
-    return direct_misfit_interval(
-        time,
-        arrival_min_us=arrival,
-        arrival_max_us=arrival,
-        stf_duration_us=float(stf_time[-1] - stf_time[0]),
-        padding_us=params["direct_window_padding_us"],
-    )
-
-
-def _limits(saved, simulation, params, settings):
-    history = saved.get("local_iteration_history", [])
-    known = getattr(simulation, "orchestration_optimizer_limits", None)
-    initial = history[0] if history else {}
-    last = history[-1] if history else {}
-    assembly = simulation.assembly_dict
-    initial_v = float(
-        initial.get(
-            "velocity_step_limit",
-            params.get("local_velocity_step_fraction", 0.02)
-            * assembly["gouge_velocity_1"],
-        )
-    )
-    initial_d = float(
-        initial.get(
-            "damping_step_limit",
-            params.get("local_damping_step_fraction", 0.05)
-            * assembly["gouge_damping_1"],
-        )
-    )
-    reuse = settings.get("reuse_last_step_limits", True)
-    dc = (
-        float(last.get("velocity_step_limit", initial_v))
-        if reuse
-        else initial_v
-    )
-    da = (
-        float(last.get("damping_step_limit", initial_d))
-        if reuse
-        else initial_d
-    )
-    return {
-        "dc_max_start": dc,
-        "da_max_start": da,
-        "dc_threshold": float(
-            known["dc_threshold"]
-            if known
-            else initial_v
-            * params.get("local_velocity_step_threshold_fraction", 0.01)
-        ),
-        "da_threshold": float(
-            known["da_threshold"]
-            if known
-            else initial_d
-            * params.get("local_damping_step_threshold_fraction", 0.01)
-        ),
-    }
-
-
-def continue_saved_waveform(
-    *,
-    paired,
-    observed_waveform_data,
-    waveform_metadata,
-    stf_handler,
-    params,
-    base_assembly,
-    infile_path,
-    configuration=None,
-):
-    """Run one new local batch and write a separate global+local
-    checkpoint stream.
-    """
-    settings = params["local_restart"]
+def _saved_batch(params, settings, infile_path, base_assembly):
+    """Locate a completed local record without altering its source stream."""
     default_pickle = Path(params["outdir_path_l2norm"]) / (
         Path(infile_path).name.split(".")[0] + ".pkl"
     )
     source_pickle = (
-        Path(settings.get("pickle_path") or default_pickle)
-        .expanduser()
-        .resolve()
+        Path(settings.get("pickle_path") or default_pickle).expanduser().resolve()
     )
     # Reading is non-mutating: never repair/truncate the source pickle
     # here.
@@ -559,8 +427,7 @@ def continue_saved_waveform(
     )
     if not candidates:
         raise ValueError(
-            "Nessun modello locale completato per "
-            f"rec_n={rec_n} in {source_pickle}."
+            f"Nessun modello locale completato per rec_n={rec_n} in {source_pickle}."
         )
     saved = candidates[-1]
     state = deepcopy(saved.get("local_continuation_state"))
@@ -572,96 +439,42 @@ def continue_saved_waveform(
     saved_mode = state["assembly_dict"].get("wave_type")
     if saved_mode != base_assembly["wave_type"]:
         raise ValueError("Il checkpoint appartiene all'altra polarizzazione.")
-    paired_row = _matching_pair(saved, paired)
-    observed = np.asarray(observed_waveform_data[trace_index(paired_row)])
-    observed_time = np.asarray(waveform_metadata["time_ax_waveform"])
-    # The original global result rebuilds the original discretization
-    # and clock.
-    # This is a single forward initialization, not another global
-    # parameter search.
-    _, simulation = rebuild_saved_model(
-        saved_row=global_row,
-        global_row=global_row,
-        paired_row=paired_row,
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
-        params=params,
-        base_assembly=base_assembly,
-    )
-    assembly = restore_local_continuation_state(simulation, state)
-    strategy = str(saved.get("local_update_strategy", "joint"))
-    requested = params.get("local_update_strategy", strategy)
-    if requested != strategy:
-        raise ValueError("Local restart requires the saved update strategy")
-    scale_mode = "fixed"
-    if strategy == "material_search":
-        if "restart_runtime" not in state:
-            raise ValueError("Material restart requires a complete runtime")
-        from lab_uw.inversion.parameters import (
-            canonical_policy, require_checkpoint_policy,
-            settings as policy_settings,
-        )
-
-        policy = require_checkpoint_policy(state, params)
-        if not policy or canonical_policy(policy) != canonical_policy(
-            policy_settings(params)
-        ):
-            raise ValueError(
-                "Material restart requires the saved optimizer policy; "
-                "regenerate incomplete checkpoints."
-            )
-        bounds = getattr(simulation, "material_velocity_bounds_cm_us", None)
-        scale_mode = getattr(simulation, "amplitude_scale_mode", None)
-        if bounds is None or scale_mode not in {"profiled", "fixed", "none"}:
-            raise ValueError(
-                "Material restart requires saved limits and amplitude policy"
-            )
-        simulation.optimization_policy = policy
-        simulation.optimization_resume_state = None
-        simulation._restart_material_velocity_bounds = bounds
-        scale = simulation.trace_scale
-        if not np.isfinite(scale) or scale <= 0:
-            raise ValueError("Saved material scale must be positive")
-    elif params.get("local_material_mode") is not None:
-        raise ValueError(
-            "Explicit DDS local mode requires a material_search checkpoint"
-        )
-    exact_runtime = restore_checkpoint_runtime(
-        simulation, state, observed, observed_time
-    )
-    if not exact_runtime:
-        # The old schema stored the nodal fields but not
-        # dt/window/source time.
-        # Reconstruct from the original global seed, then check the
-        # stored trace.
-        axis = np.asarray(state["grid_spatial_axis"])
-        dx = float(axis[1] - axis[0])
-        if not np.isclose(
-            dx, simulation.grid_handler.dx, rtol=1e-9, atol=1e-12
-        ):
-            raise ValueError(
-                "Passo spaziale ricostruito diverso da quello salvato. "
-                "Ripristina i parametri della run originale."
-            )
-        simulation.grid_handler.dx = dx
-        simulation.observed_time = observed_time.copy()
-        simulation.observed_waveform = observed.copy()
-        simulation.misfit_interval = _legacy_window(
-            saved,
-            global_row,
-            rows,
-            assembly,
-            simulation,
-            params,
-            settings,
-        )
-    gamma = float(
-        saved.get("spectral_gamma", params.get("local_spectral_gamma", 1.0))
-    )
-    if not np.isclose(
-        gamma, params.get("local_spectral_gamma", gamma), rtol=0, atol=0
+    if saved.get("local_update_strategy") != "material_search":
+        raise ValueError("Incompatible optimizer checkpoint")
+    attrs = state["simulation_attributes"]
+    if (
+        attrs.get("amplitude_scale_mode") != "fixed"
+        or attrs.get("observation_gain") != observation_gain(params)
+        or attrs.get("trace_scale") != params["gain"]
+        or saved["reference_trace_scale"] != params["gain"]
     ):
+        raise ValueError("Incompatible instrument configuration or gain policy")
+    return source_pickle, global_row, saved, state
+
+
+def _restore_optimizer(simulation, state, params, saved):
+    """Keep the saved bounds and history only for an identical material policy."""
+    from lab_uw.inversion.parameters import (
+        canonical_policy,
+        require_checkpoint_policy,
+        settings,
+    )
+
+    policy = require_checkpoint_policy(state, params)
+    if canonical_policy(policy) != canonical_policy(settings(params)):
+        raise ValueError("Material restart requires the saved optimizer policy")
+    bounds = getattr(simulation, "material_velocity_bounds_cm_us", None)
+    stop = saved.get("local_stopping") or {}
+    if bounds is None or not stop.get("continuation"):
+        raise ValueError("Material restart requires saved bounds and optimizer state")
+    simulation._restart_material_velocity_bounds = bounds
+    simulation.optimization_resume_state = stop["continuation"]
+
+
+def _verify_start(simulation, state, params, saved, observed):
+    """Verify saved amplitude, window, trace and initial objective."""
+    gamma = float(saved.get("spectral_gamma", params.get("local_spectral_gamma", 1.0)))
+    if not np.isclose(gamma, params.get("local_spectral_gamma", gamma), rtol=0, atol=0):
         raise ValueError(
             "Gamma locale diverso da quello salvato: per continuare "
             "imposta lo stesso local_spectral_gamma."
@@ -680,12 +493,8 @@ def continue_saved_waveform(
     ):
         raise ValueError("Taper diverso dalla run originale.")
     simulation.reference_trace_scale = float(saved["reference_trace_scale"])
-    if strategy != "material_search":
-        simulation.trace_scale = simulation.reference_trace_scale
     starting_trace = _model_trace(simulation)
-    stored_trace = state.get("simulation_attributes", {}).get(
-        "synthetic_waveform"
-    )
+    stored_trace = state.get("simulation_attributes", {}).get("synthetic_waveform")
     if stored_trace is not None and not np.allclose(
         starting_trace, stored_trace, rtol=1e-7, atol=1e-9
     ):
@@ -712,25 +521,12 @@ def continue_saved_waveform(
         )
     simulation.synthetic_waveform = starting_trace
     simulation.misfit = initial_J
-    record = int(saved["rec_n"])
-    additional = settings.get(
-        "additional_iterations", DEFAULT_ADDITIONAL_ITERATIONS
-    )
-    if (
-        isinstance(additional, bool)
-        or int(additional) != additional
-        or int(additional) < 1
-    ):
-        raise ValueError(
-            "additional_iterations deve essere un intero positivo."
-        )
-    limits = _limits(saved, simulation, params, settings)
-    simulation.orchestration_optimizer_limits = deepcopy(limits)
-    previous = saved.get("local_iteration_history", [])
-    offset = max((int(row["iteration"]) for row in previous), default=0)
+    return initial_J
+
+
+def _batch_directory(settings, source_pickle, saved, configuration, params):
     output_root = Path(
-        settings.get("output_directory")
-        or source_pickle.parent / "local_continuations"
+        settings.get("output_directory") or source_pickle.parent / "local_continuations"
     )
     output = output_root / f"{source_pickle.stem}_rec_n_{int(saved['rec_n'])}"
     batch = 1
@@ -744,57 +540,43 @@ def continue_saved_waveform(
         )
 
         save_effective_configuration(output, configuration, params)
-    print(
-        "Continuazione "
-        f"rec_n={saved['rec_n']}: J iniziale verificato={initial_J:.9g}; "
-        f"{int(additional)} iterazioni aggiuntive dopo {offset}, "
-        f"strategia={strategy}.",
-        flush=True,
-    )
-    simulation.run_local_inversion(
-        n_iterations=int(additional),
-        **limits,
-        dw_max_start=0.0,
-        dw_threshold=0.0,
-        ds_max_start=0.0,
-        ds_threshold=0.0,
-        reduce_factor=params.get("reduce_factor", 2),
-        misfit_threshold=float(params.get("local_misfit_threshold", 1e-8)),
-        normalize_waveform=False,
-        amplitude_scale_mode=scale_mode,
-        fixed_trace_scale=(
-            simulation.trace_scale if scale_mode == "fixed" else None
-        ),
-        spectral_gamma=gamma,
-        objective_taper_fraction=taper,
-        update_strategy=strategy,
-        enable_plotting=False,
-        make_movie=False,
-        plot_output_path=output,
-        retain_wavefield=False,
-        plot_name_prefix=f"rec_n_{record}_additional_{int(additional)}",
-    )
+    return output
+
+
+def _verified_history(simulation, previous, initial_J):
     if not simulation.local_inversion_history or not np.isclose(
-        float(simulation.local_inversion_history[0]['best_misfit']),
+        float(simulation.local_inversion_history[0]["best_misfit"]),
         initial_J,
         rtol=1e-6,
         atol=1e-9,
     ):
         raise RuntimeError(
-            'Il solver locale ha ricostruito un modello iniziale diverso '
-            'dal checkpoint verificato.'
+            "Il solver locale ha ricostruito un modello iniziale diverso "
+            "dal checkpoint verificato."
         )
-    history, _ = merge_iteration_history(
-        previous, simulation.local_inversion_history
-    )
+    history, _ = merge_iteration_history(previous, simulation.local_inversion_history)
     simulation.local_inversion_history = history
     boundary = previous[-1] if previous else history[0]
-    if not np.isclose(
-        float(boundary["best_misfit"]), initial_J, rtol=1e-6, atol=1e-9
-    ):
+    if not np.isclose(float(boundary["best_misfit"]), initial_J, rtol=1e-6, atol=1e-9):
         raise RuntimeError("Cronologia del modello iniziale incoerente.")
     if float(simulation.misfit) > initial_J + 1e-10:
         raise RuntimeError("La continuazione ha aumentato il miglior misfit.")
+    return history
+
+
+def _save_batch(
+    simulation,
+    assembly,
+    saved,
+    global_row,
+    paired_row,
+    params,
+    output,
+    source_pickle,
+    initial_J,
+    additional,
+    history,
+):
     # Point the new result at the physical full-file waveform index and
     # retain its record id.
     assembly["idx_wave"] = int(paired_row.uw_idx)
@@ -814,16 +596,15 @@ def continue_saved_waveform(
     result_row = build_local_result_row(
         int(saved["rec_n"]), assembly, simulation, result
     )
-    result_row["density_profile"] = (
-        simulation.velocity_model_handler.density_array.copy()
-    )
     result_row["local_restart"] = {
         "source_pickle": str(source_pickle),
         "source_idx_wave": int(saved["idx_wave"]),
         "initial_misfit": initial_J,
-        "previous_iterations": offset,
+        "previous_iterations": max(
+            (row["iteration"] for row in saved["local_iteration_history"]), default=0
+        ),
         "requested_additional_iterations": int(additional),
-        "exact_runtime_checkpoint": exact_runtime,
+        "exact_runtime_checkpoint": True,
     }
     result_row["local_anchor_stride"] = int(
         saved.get("local_anchor_stride", params.get("local_anchor_stride", 3))
@@ -836,14 +617,13 @@ def continue_saved_waveform(
     )
     destination = output / "continued_results.pkl"
     with destination.open("wb") as stream:
-        pickle.dump(
-            deepcopy(global_row), stream, protocol=pickle.HIGHEST_PROTOCOL
-        )
+        pickle.dump(deepcopy(global_row), stream, protocol=pickle.HIGHEST_PROTOCOL)
         pickle.dump(result_row, stream, protocol=pickle.HIGHEST_PROTOCOL)
     from lab_uw.visualization.inversion import plot_dds_record
 
     plot_dds_record(
-        result_row, output,
+        result_row,
+        output,
         comparisons=params.get("plot_waveform_comparisons", True),
         profiles=params.get("plot_material_profiles", True),
         convergence=params.get("plot_local_convergence", True),
@@ -852,13 +632,9 @@ def continue_saved_waveform(
         **result_row["local_restart"],
         "rec_n": int(saved["rec_n"]),
         "final_misfit": float(simulation.misfit),
-        "total_iterations": max(
-            (int(row["iteration"]) for row in history), default=0
-        ),
+        "total_iterations": max((int(row["iteration"]) for row in history), default=0),
         "checkpoint": str(destination),
-        "step_limits": limits,
-        "restart_kind": "additional local batch; parameter bounds are "
-        "recomputed by the unchanged optimizer",
+        "restart_kind": "additional local batch with saved bounds and optimizer state",
     }
     (output / "continuation_summary.json").write_text(
         json.dumps(summary, indent=2) + "\n"
@@ -868,3 +644,76 @@ def continue_saved_waveform(
         flush=True,
     )
     return result_row
+
+
+def continue_saved_waveform(
+    *,
+    paired,
+    observed_waveform_data,
+    waveform_metadata,
+    stf_handler,
+    params,
+    base_assembly,
+    infile_path,
+    configuration=None,
+):
+    """Run one new local batch and write a separate global+local
+    checkpoint stream.
+    """
+    settings = params["local_restart"]
+    source_pickle, global_row, saved, state = _saved_batch(
+        params, settings, infile_path, base_assembly
+    )
+    paired_row = _matching_pair(saved, paired)
+    observed = np.asarray(observed_waveform_data[trace_index(paired_row)])
+    observed_time = np.asarray(waveform_metadata["time_ax_waveform"])
+    # The original global result rebuilds the original discretization
+    # and clock.
+    # This is a single forward initialization, not another global
+    # parameter search.
+    _, simulation = rebuild_saved_model(
+        saved_row=global_row,
+        global_row=global_row,
+        paired_row=paired_row,
+        observed_waveform_data=observed_waveform_data,
+        waveform_metadata=waveform_metadata,
+        stf_handler=stf_handler,
+        params=params,
+        base_assembly=base_assembly,
+    )
+    assembly = restore_local_continuation_state(simulation, state)
+    if not restore_checkpoint_runtime(simulation, state, observed, observed_time):
+        raise ValueError("Material restart requires an exact saved runtime")
+    _restore_optimizer(simulation, state, params, saved)
+    initial_J = _verify_start(simulation, state, params, saved, observed)
+    additional = settings.get("additional_iterations", DEFAULT_ADDITIONAL_ITERATIONS)
+    if (
+        isinstance(additional, bool)
+        or int(additional) != additional
+        or int(additional) < 1
+    ):
+        raise ValueError("additional_iterations deve essere un intero positivo.")
+    config = MaterialInversionConfig.from_experiment(params, iterations=int(additional))
+    observation = UltrasonicDataHandler(
+        observed, dict(waveform_metadata, rec_n=saved["rec_n"])
+    )
+    inversion = MaterialInversion(
+        simulation, observation, simulation.misfit_interval, config
+    )
+    previous = saved.get("local_iteration_history", [])
+    inversion.run_local()
+    history = _verified_history(simulation, previous, initial_J)
+    output = _batch_directory(settings, source_pickle, saved, configuration, params)
+    return _save_batch(
+        simulation,
+        assembly,
+        saved,
+        global_row,
+        paired_row,
+        params,
+        output,
+        source_pickle,
+        initial_J,
+        additional,
+        history,
+    )

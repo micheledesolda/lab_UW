@@ -712,7 +712,7 @@ def plot_teeth_maps(rows, outdir, mode=None, context_label=""):
                 metric_label=label,
                 output_path=outdir / (filename + suffix + ".png"),
                 elastic_only=elastic,
-                scale_policy="profiled per candidate",
+                scale_policy="prescribed gain",
                 context_label=(
                     f'{context_label + "; " if context_label else ""}'
                     f"Poisson={poisson:g}"

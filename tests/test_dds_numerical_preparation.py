@@ -66,20 +66,35 @@ def test_importable_forward_preserves_field_and_scaling_contract(wave_type):
     )
     options = dict(
         velocity_limits=extended_dds_velocity_limits(params, assembly),
-        maximum_damping=.0002, points_per_wavelength=8,
-        enable_plotting=False, plot_output_path=None, spectral_gamma=0.,
+        maximum_damping=0.0002,
+        points_per_wavelength=8,
+        enable_plotting=False,
+        plot_output_path=None,
+        spectral_gamma=0.0,
     )
     incident = run_dds_forward(
-        assembly, np.zeros_like(time), time, stf, window, params,
-        normalize_waveform=False, **options,
+        assembly,
+        np.zeros_like(time),
+        time,
+        stf,
+        window,
+        params,
+        fixed_trace_scale=1.0,
+        **options,
     )
     assert incident.wavefield_forward is None
-    assert incident.trace_scale == 1.
+    assert incident.trace_scale == 1.0
     assert np.any(incident.synthetic_waveform[window])
     requested = run_dds_forward(
-        assembly, 2 * incident.synthetic_waveform, time, stf, window, params,
-        normalize_waveform=True, store_wavefield=True,
-        normalization_interval=window, **options,
+        assembly,
+        2 * incident.synthetic_waveform,
+        time,
+        stf,
+        window,
+        params,
+        fixed_trace_scale=2.0,
+        store_wavefield=True,
+        **options,
     )
     assert requested.wavefield_forward is not None
     assert requested.trace_scale == pytest.approx(2.)
@@ -140,10 +155,35 @@ sys.argv = [driver, "--validate-config"]
 runpy.run_path(driver, run_name="__main__")
 """
     result = subprocess.run(
-        [sys.executable, "-c", command,
-         str(root / "local_optimization_FWI_velocity_1D.py")],
-        cwd=tmp_path, env=env, check=True, capture_output=True, text=True,
+        [
+            sys.executable,
+            "-c",
+            command,
+            str(root / "local_optimization_FWI_velocity_1D.py"),
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
     )
     assert "numerical startup configured" in result.stdout
     assert "Valid control file" in result.stdout
     assert not list(tmp_path.iterdir())
+
+
+def test_block_densities_require_metadata():
+    from lab_uw.modeling.geometry import with_common_gouge_density
+
+    base = {
+        "side1_params": {"density_g_cm3": 7.85},
+        "central_params": {"density_g_cm3": 4.5},
+        "side2_params": {},
+        "side2_density": 7.8,
+    }
+    with pytest.raises(ValueError, match="side2.*density_g_cm3"):
+        with_common_gouge_density(base, {}, 2.2)
+    base["side2_params"]["density_g_cm3"] = 7.8
+    model = with_common_gouge_density(base, {}, 2.2)
+    assert model["side2_params"]["density_g_cm3"] == 7.8
+    assert model["gouge_density_1"] == model["gouge_density_2"] == 2.2

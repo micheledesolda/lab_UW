@@ -963,23 +963,64 @@ unit pulse to zero. Reverse interpolation of two ones gives three ones,
 whereas the transpose gives (1, 0, 1). Do not use this branch as evidence
 of gradient accuracy.
 
-#### Observation gain and differentiation
+#### Prescribed observation gain and local inversion
 
-The objective returns the prediction derivative g of half the reported
-loss. For unscaled trace s and gain a the differential is
-`a gᵀ ds + (gᵀ s) da`. The implementation supplies only the first term.
-For positive gain and nondegenerate signals the normalized Fourier magnitude
-penalty is invariant to gain, including for nonzero gamma. The interior
-optimum for the same window and taper W is
-`a = (Wd)ᵀ(Ws) / ||Ws||²`, with d the data. There the second term vanishes.
-The actual fit clips at zero and adds 1e-12 to the denominator. This is
-only approximately the interior optimum and the argument excludes zero
-norms and clipping boundaries.
+Each polarization source specifies `gain`, `gain_provenance`,
+`instrument_configuration` and `excitation`. The gain is a dimensionless,
+finite positive multiplier on the receiver trace after the source settings
+have been applied. The shipped value 1 preserves the assigned source
+amplitude. It does not certify an absolute calibration. Select a value
+using the independent gain scan or a compatible calibration and record
+the evidence and validity in the profile. Use unity with the embedded
+steel-reference correction or future absolute Tx/Rx calibration.
+Reassess the choice after rebonding or changing voltage or electronics.
+The experimenter must identify hardware changes outside the recorded
+configuration. Never apply the same correction at both source and receiver.
 
-Local density inversion uses the objective taper for fitting. The fixed
-density fit ignores it and initial normalization can use another interval.
-In these cases the implemented derivative at frozen gain need not equal
-the derivative after refitting. With d = (10, 1, 2, 1, −1), s = (1, 1, 1, 2, 1),
-gamma 1 and Tukey fraction 0.5, changing the first sample gives a frozen
-derivative of zero but a centered refitted derivative of 0.744792 for the
-untapered fit. Both vanish with matching weights.
+For a prepared modeler, one selected UltrasonicDataHandler and local
+sample indices, use the resolved experimental settings.
+
+```python
+from lab_uw.inversion.local_setup import MaterialInversionConfig
+from lab_uw.inversion.medium_properties import MaterialInversion
+
+settings = MaterialInversionConfig.from_experiment(params)
+inversion = MaterialInversion(modeler, observed, interval, settings)
+inversion.run_local(parameterization="profiles", method="lbfgs")
+accepted = inversion.modeler
+```
+
+The constructor checks the recorded gain identity by default. Only for a
+fresh unbound numerical model, explicitly pass `first_association=True`
+to bind it to the prescribed experiment. Never use this for restoring a
+checkpoint with missing provenance. Prepared experimental models must
+already carry their gain identity.
+
+The observation contains one trace of shape (1, nt) on the prepared
+microsecond axis. Keep the acquired units and processing metadata on the
+handler. The inverse problem copies the samples and window. Do not change
+the prepared chain during the run. The same modeler retains accepted
+material arrays, raw trace, scaled trace and optionally the full field.
+Trials are private until the full forward confirms the receiver-only
+objective and strict improvement. A rejected proposal records diagnostics.
+An interrupted step restores accepted references and optimizer memory.
+A zero budget evaluates and finalizes the initial prediction.
+
+For unscaled receiver trace F(m), set p = a F(m). With W selecting
+and tapering the interval, the reported objective for nonzero signals is
+`J_gamma = ||W(p-d)||² / ||Wd||² + gamma D_f²`. The spectral term is one
+minus the dot product of the unit-norm Fourier magnitudes of Wd and Wp.
+The numerical zero-norm conventions are unchanged. The adjoint receives
+`a grad_p(J_gamma/2)`, so the material derivative is
+`F'(m)^T [a grad_p(J_gamma/2)]`. The gain is independent of m.
+For d = q, Wq nonzero, gamma zero and unit gain, predictions q and 2q
+give losses 0 and 1. Refitting would erase that amplitude information.
+
+When M = rho c² and eta = rho nu, the components of the half-loss gradient
+in constitutive coordinates are `g_M = g_c/(2 rho c)`,
+`g_eta = g_nu/rho` and
+`g_rho|M,eta = g_rho|c,nu - c g_c/(2 rho) - nu g_nu/rho`.
+Transform before masking inactive coordinates. Global, local and continued
+fits share the prescribed gain even when their objective windows differ.
+Historical profiled results remain available for analysis. Exact restart
+rejects incompatible or unidentified scales and obsolete optimizer states.

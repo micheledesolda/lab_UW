@@ -168,6 +168,10 @@
       "uw_basename": "002_runin_S",
       "source": {
         "source_amplitude": 2.6,
+        "gain": 1.0,
+        "gain_provenance": "Prescribed unity for the existing source amplitude, not absolute calibration",
+        "instrument_configuration": "MDS mounted pair / s_70V_100nm",
+        "excitation": "s_70V_100nm",
         "stf_name": "s_70V_100nm",
         "stf_truncate_us": 4.0
       }
@@ -199,6 +203,10 @@
       "uw_basename": "005_reload_ss_1_P",
       "source": {
         "source_amplitude": 9,
+        "gain": 1.0,
+        "gain_provenance": "Prescribed unity for the existing source amplitude, not absolute calibration",
+        "instrument_configuration": "MDS mounted pair / p_70V_100nm",
+        "excitation": "p_70V_100nm",
         "stf_name": "p_70V_100nm",
         "stf_truncate_us": 4
       }
@@ -209,7 +217,6 @@
     "minimum_SNR": 3
   },
   "forward": {
-    "normalize_waveform": false,
     "absorbing": false,
     "embedding_mode": "effective_surface",
     "boundary_condition": "free",

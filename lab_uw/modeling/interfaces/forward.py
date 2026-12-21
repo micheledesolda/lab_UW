@@ -107,7 +107,7 @@ def temporal_trace(
 
 
 def forward_with_bank(model, args):
-    from ...inversion.objective import fit_trace_scale, relative_waveform_objective
+    from ...inversion.objective import relative_waveform_objective
 
     args = dict(args)
     args["source_amplitude"] = float(
@@ -144,16 +144,9 @@ def forward_with_bank(model, args):
         mode,
         options,
     )
-    scale_interval = (
-        args["misfit_interval"]
-        if args["normalization_interval"] is None
-        else args["normalization_interval"]
-    )
-    scale = (
-        fit_trace_scale(args["observed_waveform"], raw, scale_interval)
-        if args["normalize_waveform"]
-        else 1.0
-    )
+    if args["normalize_waveform"]:
+        raise ValueError("Teeth search requires prescribed gain")
+    scale = args["fixed_trace_scale"] if args["fixed_trace_scale"] is not None else 1.0
     predicted = raw * scale
     objective = relative_waveform_objective(
         args["observed_waveform"],
@@ -283,7 +276,6 @@ def _publish_bank_geometry(model, args, assembly, vm, timing, grid, sh, rh):
         "source_receiver_config",
         "objective_taper_fraction",
         "spectral_gamma",
-        "normalization_interval",
         "absorbing",
         "maximum_damping",
         "montecarlo",
