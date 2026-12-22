@@ -15,7 +15,14 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from allowances import _start, baseline_grew, dependency_allowances, seal
+from allowances import (
+    _start,
+    baseline_grew,
+    dependency_allowances,
+    metric_key,
+    metric_limits,
+    seal,
+)
 from architecture import FUNCTIONS, SCOPES, _symbols, measure_architecture
 from class_metrics import measure_classes, module_limit
 
@@ -298,7 +305,9 @@ def _baseline(data: str) -> dict:
 
 def _regressions(findings: dict, baseline: dict) -> list[tuple]:
     return [
-        (key, value) for key, value in findings.items() if value > baseline.get(key, 0)
+        (key, value)
+        for key, value in findings.items()
+        if value > baseline.get(metric_key(key), 0)
     ]
 
 
@@ -320,11 +329,15 @@ def _check_quality(against: str | None) -> int:
     baseline = _without_rewritten_exemptions(
         baseline, limits.get("rewritten-functions", {})
     )
+    baseline = metric_limits(baseline)
     new = _regressions(findings, baseline)
     for key, value in sorted(new):
         path, rule, *scope = key
         detail = details.get(key, " ".join(scope))
-        print(f"{path}: {rule}: {detail} ({value}; baseline {baseline.get(key, 0)})")
+        identity = metric_key(key)
+        limit = baseline.get(identity, 0)
+        diagnostic = f" [AST {key[-1]}]" if identity != key else ""
+        print(f"{path}: {rule}: {detail} ({value}; baseline {limit}){diagnostic}")
     print(f"Quality: {len(new)} new or increased findings; {len(findings)} measured.")
     return int(bool(new))
 

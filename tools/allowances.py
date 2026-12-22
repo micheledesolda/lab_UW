@@ -71,7 +71,7 @@ def _identities(path, source):
 def seal(
     entries: dict, sources: dict, details: dict, *, legacy: bool = False
 ) -> Counter:
-    """Keep location shifts harmless while denying rewrites the old allowance."""
+    """Attach AST fingerprints for diagnostics and historical baseline migration."""
     identities = {}
     result = Counter()
     for key, value in entries.items():
@@ -87,6 +87,22 @@ def seal(
             key = sealed
         result[key] = value
     return result
+
+
+def metric_key(key: tuple) -> tuple:
+    """Ignore diagnostic fingerprints only for structural function metrics."""
+    return key[:3] if key[1] in STRUCTURAL else key
+
+
+def metric_limits(entries: dict) -> dict:
+    """Reject ambiguous historical limits independently of AST versions."""
+    limits = {}
+    for key, value in entries.items():
+        identity = metric_key(key)
+        if identity in limits:
+            raise ValueError(f"Duplicate baseline entry: {identity}")
+        limits[identity] = value
+    return limits
 
 
 def _committed_sources(revision):

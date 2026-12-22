@@ -105,15 +105,39 @@ def test_legacy_allowance_does_not_cover_growth_or_new_functions(identities, che
     }
     assert check(legacy, baseline).returncode == 0
     changed = check(legacy.replace("pass", "return", 1), baseline)
-    assert "legacy (81; baseline 0)" in changed.stdout
+    assert changed.returncode == 0, changed.stdout
     longer = check(legacy + "    pass\n", baseline)
     assert longer.returncode == 1
-    assert "legacy (82; baseline 0)" in longer.stdout
+    assert "legacy (82; baseline 81)" in longer.stdout
     new = check(legacy + "\n\n" + legacy.replace("legacy", "new_unit"), baseline)
     assert new.returncode == 1
     assert "new_unit (81; baseline 0)" in new.stdout
     moved = check("", baseline, files={"other.py": legacy})
     assert "other.py: function-lines: legacy (81; baseline 0)" in moved.stdout
+
+
+def test_diagnostic_edit_and_independent_structural_limits(identities, check):
+    branches = "".join(f"    if x == {n}:\n        return {n}\n" for n in range(10))
+    source = (
+        "def legacy(x):\n"
+        + branches
+        + "    pass\n" * 60
+        + '    raise ValueError("old")\n'
+    )
+    digest = identities("unit.py", source)["legacy"]
+    baseline = {
+        "unit.py": [
+            ["function-lines", "legacy", digest, 82],
+            ["C901", "legacy", digest, 11],
+        ]
+    }
+    edited = source.replace("old", "new")
+    assert check(edited, baseline).returncode == 0
+    shorter = edited.replace("    pass\n" * 3, "    if x:\n        return x\n", 1)
+    result = check(shorter, baseline)
+    assert result.returncode == 1
+    assert "C901: legacy (12; baseline 11)" in result.stdout
+    assert "function-lines" not in result.stdout
 
 
 def _fingerprint(text):
@@ -234,7 +258,7 @@ def test_legacy_nested_definition_is_scoped_and_line_independent(identities, che
     edited = check(
         source.replace("return inner", "return inner()"), architecture=baseline
     )
-    assert "old.inner (1; baseline 0)" in edited.stdout
+    assert edited.returncode == 0, edited.stdout
     result = check(source.replace("old", "new"), architecture=baseline)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "new.inner (1; baseline 0)" in result.stdout

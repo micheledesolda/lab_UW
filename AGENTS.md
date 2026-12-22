@@ -110,13 +110,15 @@ modules symmetric by entity and share graphic style centrally.
 - Vietate classi locali e definizioni annidate. Definisci i metodi nella
   classe proprietaria. Non assegnare funzioni esterne come metodi, neppure
   tramite alias, `staticmethod`, `classmethod` o `setattr`.
-- Le deroghe strutturali di funzione richiedono percorso, nome qualificato,
-  regola, limite storico e impronta AST. Commenti e formattazione possono
-  conservare la deroga se non cambiano l'AST e non aumenta la misura.
+- Per modifiche circoscritte confronta ogni misura strutturale con il
+  limite storico per percorso, nome qualificato e regola. Nessun aumento
+  è compensabile. L'impronta AST serve solo alla diagnostica. Applica le
+  soglie ordinarie a funzioni nuove, rinominate, trasferite o dichiarate
+  riscritte.
   Autorizza singole migrazioni di import in `tools/allowances.py` per file,
   funzione, percorso precedente, destinazione e simbolo. Mantieni ordine,
   contesto, livello relativo e alias. Controlla sempre le dipendenze reali.
-  Le riscritture dichiarate restano senza deroghe. Usa `--against` con
+  Usa `--against` con
   la base concordata per controllare anche gli aumenti delle baseline.
 
 - Usa PEP 8 e PEP 257, nomi descrittivi, type hint sulle API pubbliche e
