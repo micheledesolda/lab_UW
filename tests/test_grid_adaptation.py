@@ -13,7 +13,7 @@ from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
 from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.modeling.dds import DDS
-from lab_uw.modeling.geometry import shrink_grid_if_gouge_shrinks, solid_assembly
+from lab_uw.modeling.geometry import solid_assembly
 from lab_uw.modeling.grid import Grid1D
 from lab_uw.modeling.materials import MaterialModel1D
 from lab_uw.modeling.medium import GougeLayer, HomogeneousMedium
@@ -49,7 +49,7 @@ def fields(grid):
     )
 
 
-def prepared():
+def prepared(*, frequency=2.0, max_velocity=0.32):
     blocks = catalog()
     assembly = solid_assembly(
         [blocks[k] for k in BLOCKS],
@@ -74,9 +74,9 @@ def prepared():
         stf_handler=UltrasonicDataHandler(
             waveform_data=np.sin(10 * t), metadata={"time_ax_waveform": t}
         ),
-        frequency_cutoff=2.0,
+        frequency_cutoff=frequency,
         minimum_velocity=0.1,
-        maximum_velocity=0.32,
+        maximum_velocity=max_velocity,
         maximum_damping=0.0005,
         assembly_dict=assembly,
         misfit_interval=np.arange(t.size),
@@ -142,27 +142,13 @@ def test_restriction_matches_historical_deletion():
     target = dds.with_gouge_thicknesses(6 * DX, 4 * DX)
     new = grid.adapt(target)
     trial = model.transfer_to(new, "central_boundary")
-    params = dict(
-        embedding_mode="effective_surface",
-        sample_dimensions=target.layer_thicknesses_cm,
-    )
-    _, indices, x, c, nu, _, _, removed = shrink_grid_if_gouge_shrinks(
-        assembly_dict=params,
-        idx_dict=grid.idx_dict,
-        spatial_axis=grid.spatial_axis,
-        dx=DX,
-        velocity_model=model.velocity_array,
-        damping_model=model.damping_array,
-        source_spatial_function=grid.spatial_axis,
-        receiver_spatial_function=grid.spatial_axis,
-    )
-    for name in indices:
-        np.testing.assert_array_equal(new.idx_dict[name], indices[name])
-    np.testing.assert_array_equal(x, new.spatial_axis)
-    np.testing.assert_array_equal(c, trial.velocity_array)
-    np.testing.assert_array_equal(nu, trial.damping_array)
+    removed = np.r_[grid.idx_dict["gouge_1"][-2:], grid.idx_dict["gouge_2"][:4]]
+    for key in ("velocity_array", "damping_array", "density_array"):
+        np.testing.assert_array_equal(
+            np.delete(getattr(model, key), removed), getattr(trial, key)
+        )
     np.testing.assert_array_equal(
-        np.delete(model.density_array, removed), trial.density_array
+        new.spatial_axis, np.arange(grid.total_grid_points - 6) * DX
     )
     with pytest.raises(ValueError, match="insertion"):
         trial.transfer_to(new.adapt(dds), "central_boundary")
@@ -368,3 +354,33 @@ def test_modeler_rejects_replacement_but_keeps_independent_estimates():
     rebuilt.transfer_to(next_grid)
     with pytest.raises(ValueError, match="origin"):
         fields.transfer_to(next_grid)
+
+
+def test_direct_transfer_uses_published_hysteresis_without_smoothing():
+    """A narrow peak survives a skipped contraction and return to the donor grid."""
+    medium = specimen()
+    donor = Grid1D.from_medium(medium, dx=DX)
+    model = fields(donor)
+    peak = donor.idx_dict["gouge_1"][3]
+    model.velocity_array[peak] += 0.1
+    short = donor.adapt(medium.with_gouge_thicknesses(6 * DX, 10 * DX))
+    assert short.interval_count == donor.interval_count
+    current = donor.adapt(
+        medium.with_gouge_thicknesses(6.51 * DX, 9.49 * DX), hysteresis_grid=short
+    )
+    np.testing.assert_array_equal(current.layer_starts, short.layer_starts)
+    trial = model.transfer_to(current)
+    for name in donor.transition_regions:
+        np.testing.assert_array_equal(
+            trial.velocity_array[current.idx_dict[name]],
+            model.velocity_array[donor.idx_dict[name]],
+        )
+    final = donor.adapt(medium, hysteresis_grid=current)
+    np.testing.assert_array_equal(
+        model.transfer_to(final).velocity_array, model.velocity_array
+    )
+    chained = trial.transfer_to(current.adapt(medium))
+    assert chained.velocity_array[peak] < model.velocity_array[peak]
+    other = Grid1D.from_medium(medium, dx=DX)
+    with pytest.raises(ValueError, match="origin"):
+        donor.adapt(medium, hysteresis_grid=other)

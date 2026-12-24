@@ -240,3 +240,56 @@ def _after_step(inv, *args):
     MaterialInversion._complete_step(inv, *args)
     assert inv.optimizer.accepted == 1 and len(inv.history) == 2
     raise RuntimeError("stop")
+
+
+def test_exact_continuation_reproduces_next_step_and_rejects_changed_problem():
+    """Resume the algebraic receiver after one complete search."""
+    whole = _linear_problem()
+    whole.settings = replace(whole.settings, n_iterations=2)
+    whole.run_local()
+    split = _linear_problem()
+    split.run_local()
+    model = split.modeler
+    model.optimization_resume_state = split.diagnostics["continuation"]
+    model._restart_material_velocity_bounds = split.bounds
+    before = split.material.velocity_array.copy()
+    changed = MaterialInversion(
+        model,
+        split.observed,
+        split.interval,
+        replace(split.settings, taper_fraction=0.1),
+    )
+    with pytest.raises(ValueError, match="checkpoint"):
+        changed.run_local()
+    np.testing.assert_array_equal(before, split.material.velocity_array)
+    resumed = MaterialInversion(model, split.observed, split.interval, split.settings)
+    resumed.run_local()
+    assert len(whole.history) == 3
+    assert resumed.history[-1]["trial_misfit"] == whole.history[-1]["trial_misfit"]
+    np.testing.assert_array_equal(
+        resumed.material.velocity_array, whole.material.velocity_array
+    )
+
+
+def pending_memory_case():
+    """Prepare a completed algebraic step and a larger L-BFGS memory."""
+    from lab_uw.inversion.parameters import policy_digest
+
+    split = _linear_problem()
+    split.run_local()
+    model = split.modeler
+    saved = split.diagnostics["continuation"]
+    old = saved["policy"]
+    new = dict(old, memory=old["memory"] + 1)
+    model.optimization_resume_state = saved
+    model._restart_material_velocity_bounds = split.bounds
+    changed = replace(split.settings, optimizer=new)
+    params = dict(local_optimizer=new, local_material_mode=old["material_mode"])
+    state = dict(
+        pending_position=1,
+        reference_position=1,
+        reference_rec_n=2,
+        pending_stopping=split.diagnostics,
+        optimization_policy_fingerprint=policy_digest(old),
+    )
+    return split, changed, params, state

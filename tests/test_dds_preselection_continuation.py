@@ -1,75 +1,37 @@
 """Sequential DDS with prepared in-memory and archived acquisitions."""
 
-from copy import deepcopy
 import io
 import json
 import pickle
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
+from dds_fixtures import configure_sequence, physical_assembly, sequence_records
+from test_calibrated_gain import gain_case  # noqa: F401
+from test_effective_surface_modeler import _STF
+from test_grid_adaptation import prepared
 
 import local_optimization_FWI_velocity_1D as driver
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.data_io.adaptive_results import load_pickle_stream
 from lab_uw.execution import selection, sequential
 from lab_uw.workflows import (
-    acquisition_differences, adaptive_preselection, dds,
+    acquisition_differences,
+    adaptive_preselection,
+    dds,
 )
-from test_calibrated_gain import gain_case  # noqa: F401
-from test_effective_surface_modeler import _assembly, _STF
 
 
 @pytest.fixture
 def prepared_case():
     params = load_experiment()["params"]
-    params.update(
-        global_material_mode="kelvin_voigt_fixed_density",
-        local_material_mode="kelvin_voigt_fixed_density",
-        fixed_gouge_density_g_cm3=2.2, minimum_SNR=1.,
-        frequency_min=.5, frequency_cutoff=2., maxtime2simulate=8.,
-        min_velocity2simulate=.18, max_velocity2simulate=.65,
-        absorbing=False, embedding_mode="effective_surface",
-        boundary_condition="free", source_injection="body_force",
-        receiver_quantity="velocity",
-        source_receiver_config={"interpolation_radius_cells": 4},
-        velocity_initial_list=np.array([.32, .37]),
-        damping_initial_list=np.array([.0002, .0004]),
-        impedance_velocity_values_cm_us=np.array([.32, .36]),
-        impedance_damping_values=np.array([.0002, .0004]),
-        impedance_points_per_wavelength=8, misfit_duration_us=2.,
-        local_misfit_duration_us=2., global_search_workers=1,
-        global_spectral_gamma=0., local_spectral_gamma=0.,
-        global_objective_taper_fraction=0., local_objective_taper_fraction=0.,
-        plot_objective_maps=False, plot_constitutive_maps=False,
-        plot_material_profiles=False, plot_waveform_comparisons=False,
-        plot_candidate_waveforms=False, plot_local_convergence=False,
-        plot_local_summary=False, local_spectral_diagnostics_enabled=False,
-        spectral_diagnostics_enabled=False,
-    )
-    for key in ("mechanical_selection", "wave_difference_diagnostic",
-                "mechanical_selection_inspection", "source_gain_scan"):
-        params[key]["enabled"] = False
-    params["adaptive_noise_preselection"] = dict(
-        enabled=True, export_only=False, plot_comparisons=False,
-    )
-    params["adaptive_inversion"].update(
-        enabled=True, mode="sequential", signal_window_us=[3., 6.],
-        noise_window_us=[0., 1.], first_max_iterations=1,
-        update_max_iterations=1, require_verified_reference=False,
-        plot_gate_updates=False, plot_gate_reused_records=False,
-        output_subdirectory=None, gate_enabled=True,
-    )
-    params["local_optimizer"]["parameterization"] = "velocity_damping"
-    base = dict(_assembly(.36), steel_only_time_wave=2.5)
-    paired = pd.DataFrame(dict(
-        Index=[10, 11, 12], records_na=[41, 47, 52], uw_idx=[1, 3, 6],
-        time_s=[11., 12., 13.], uw_time_s=[11.1, 12.1, 13.1],
-        rgt_lt_mm=[.5, .5, .62], ec_disp_mm=[.1, .1, .11],
-        normal_stress_MPa=[4., 4., 4.], shear_stress_MPa=[3., 3., 3.],
-    ))
+    configure_sequence(params)
+    base = physical_assembly()
+    paired = sequence_records()
     time = np.arange(0., 8., .025)
     return params, base, paired, time
 
@@ -472,3 +434,41 @@ def test_preselection_rejects_nonfinite_required_samples(
     solver.assert_not_called()
     assert not list(tmp_path.rglob("*.npz"))
     assert not list(tmp_path.rglob("*.pkl"))
+
+
+def test_skip_publishes_geometry_without_evaluating_or_replacing_donor(
+    prepared_case, monkeypatch
+):
+    params, _, _, _ = prepared_case
+    donor = prepared()
+    params.update(_adaptive_reuse=True, _adaptive_model_origin_rec_n=41)
+    donor.observation_gain = tuple(
+        params[k]
+        for k in ("gain", "gain_provenance", "instrument_configuration", "excitation")
+    )
+    donor.kinematic_velocity_m_s = 1400.0
+    donor.kinematic_arrival_us = 5.0
+    original = donor.velocity_model_handler.velocity_array.copy()
+    forward = Mock(side_effect=AssertionError("Skipped record evaluated"))
+    monkeypatch.setattr(type(donor), "forward", forward)
+    current = donor.grid_handler
+    for rec, h1, h2 in ((47, 0.1, 0.15), (52, 0.125, 0.125)):
+        assembly = dict(
+            donor.assembly_dict, rec_n=rec, gouge_thickness_1=h1, gouge_thickness_2=h2
+        )
+        result = driver.local_refine_waveform(
+            "skip", params, assembly, donor, None, current_grid=current
+        )
+        skipped = result["simulation_handler"]
+        current = skipped.grid_handler
+        assert skipped.synthetic_waveform is None and np.isnan(skipped.misfit)
+        assert not skipped.local_stop_diagnostics["converged"]
+        assert skipped.model_reuse_diagnostics["model_origin_rec_n"] == 41
+        assert skipped.observation_gain == donor.observation_gain
+        assert (skipped.kinematic_arrival_us is None) == (rec == 47)
+        assert current.total_grid_points == donor.grid_handler.total_grid_points
+    forward.assert_not_called()
+    np.testing.assert_array_equal(original, donor.velocity_model_handler.velocity_array)
+    np.testing.assert_array_equal(
+        original, skipped.velocity_model_handler.velocity_array
+    )

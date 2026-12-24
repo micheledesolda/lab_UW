@@ -229,6 +229,34 @@ class Grid1D:
         ):
             raise ValueError("Incompatible originating grid")
 
+    def _bind_runtime_partition(
+        self, medium: DDS, seed_grid: Grid1D | None = None
+    ) -> None:
+        """Rebind an existing worker mesh after loading its exact public arrays."""
+        self._check_prescriptions(medium)
+        seed = self if seed_grid is None else seed_grid
+        if seed.dx != self.dx or seed.region_names != self.region_names:
+            raise ValueError("Saved partition does not match the seed grid")
+        initial = seed._initial_starts
+        shift = np.rint((self.layer_starts - initial) / self.dx).astype(int)
+        expected = initial + shift * self.dx
+        if not np.allclose(
+            expected, self.layer_starts, rtol=0, atol=8 * np.spacing(self.length_cm)
+        ):
+            raise ValueError("Saved partition does not match the seed grid phase")
+        if any(
+            np.diff(shift)[i]
+            for i, key in enumerate(self.region_names)
+            if not key.startswith("gouge_")
+        ):
+            raise ValueError("Saved rigid regions changed")
+        self._initial_starts = initial.copy()
+        self._offsets = shift
+        self._medium = medium
+        self._generation = object()
+        self._origin = object()
+        self._prepared = self._signature()
+
     def _check_prescriptions(self, next_medium):
         """Compare physical inputs only. Accepted nodal estimates may differ."""
         for role in ("gouge1", "gouge2"):
@@ -239,7 +267,9 @@ class Grid1D:
                         f"Changed {role}.{name} requires MaterialModel1D.from_medium"
                     )
 
-    def adapt(self, next_medium: DDS) -> Grid1D:
+    def adapt(
+        self, next_medium: DDS, *, hysteresis_grid: Grid1D | None = None
+    ) -> Grid1D:
         """Return a fixed-dx DDS partition with independent layer hysteresis."""
         if not isinstance(self.medium, DDS) or not isinstance(next_medium, DDS):
             raise ValueError("Adaptation requires a physical DDS grid")
@@ -251,10 +281,20 @@ class Grid1D:
         if self._signature() != self._prepared:
             raise ValueError("Modified grid requires reconstruction")
         self._check_prescriptions(next_medium)
-        changes = {
-            "gouge_1": self._gap_change("gouge_1", next_medium.gouge1.length_cm),
-            "gouge_2": self._gap_change("gouge_2", next_medium.gouge2.length_cm),
-        }
+        current = self if hysteresis_grid is None else hysteresis_grid
+        if current is not self:
+            current._require_origin(self)
+        changes = {}
+        for name, layer in (
+            ("gouge_1", next_medium.gouge1),
+            ("gouge_2", next_medium.gouge2),
+        ):
+            # Apply hysteresis at the last published partition. Translate the
+            # resulting count back to a delta from the original profile donor.
+            delta = current._gap_change(name, layer.length_cm)
+            changes[name] = (
+                current.idx_dict[name].size + delta - self.idx_dict[name].size
+            )
         grid = copy(self)
         grid._medium = next_medium
         grid._origin = self._generation
@@ -276,8 +316,8 @@ class Grid1D:
             grid.layer_starts[i + 1] = (
                 self._initial_starts[i + 1] + grid._offsets[i + 1] * self.dx
             )
-        for name in ("pzt_1", "pzt_2"):
-            grid.idx_dict.setdefault(name, np.empty(0, dtype=int))
+        grid.idx_dict.setdefault("pzt_1", np.empty(0, dtype=int))
+        grid.idx_dict.setdefault("pzt_2", np.empty(0, dtype=int))
         grid.total_grid_points += shift
         grid.spatial_axis = np.arange(grid.total_grid_points) * self.dx
         if not shift:

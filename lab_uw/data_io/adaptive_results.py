@@ -194,32 +194,21 @@ def _gouge_profiles(sim) -> Dict[str, Any]:
     model = sim.velocity_model_handler
     idx = model.idx_dict
 
-    def _layer_payload(layer_key, thickness_cm_key):
-        gidx = np.asarray(idx[layer_key], dtype=int)
-
-        v = model.velocity_array[gidx].copy()
-
-        d = None
-        if getattr(model, "damping_array", None) is not None:
-            d = model.damping_array[gidx].copy()
-
-        # normalized coordinate along the layer (0..1)
-        eta = np.linspace(0.0, 1.0, gidx.size, dtype=float)
-
-        thickness_cm = float(sim.assembly_dict.get(thickness_cm_key, np.nan))
-
-        return {
-            "eta": eta,
-            "velocity": v,
-            "damping": d,
-            "npts": int(gidx.size),
-            "thickness_cm": thickness_cm,
+    profiles = {}
+    for number in (1, 2):
+        layer = f"gouge_{number}"
+        nodes = np.asarray(idx[layer], dtype=int)
+        damping = getattr(model, "damping_array", None)
+        profiles[layer] = {
+            "eta": np.linspace(0.0, 1.0, nodes.size),
+            "velocity": model.velocity_array[nodes].copy(),
+            "damping": None if damping is None else damping[nodes].copy(),
+            "npts": int(nodes.size),
+            "thickness_cm": float(
+                sim.assembly_dict.get(f"gouge_thickness_{number}", np.nan)
+            ),
         }
-
-    return {
-        "gouge_1": _layer_payload("gouge_1", "gouge_thickness_1"),
-        "gouge_2": _layer_payload("gouge_2", "gouge_thickness_2"),
-    }
+    return profiles
 
 
 def is_global_result_row(row: Dict[str, Any]) -> bool:
@@ -230,6 +219,8 @@ def _record_fields(rec_n, assembly):
     return {
         "rec_n": rec_n,
         "idx_wave": int(assembly["idx_wave"]),
+        "thickness_column": assembly.get("thickness_column"),
+        "measured_thickness_cm": assembly.get("measured_thickness_cm"),
         # Continuation and reports use the historical mechanical time.
         "acquisition_time_s": float(assembly["acquisition_time"]),
         "mechanical_sample_time_s": float(assembly["acquisition_time"]),
@@ -680,9 +671,7 @@ def build_global_result_row(result_global, assembly_dict, stf_handler, params):
 
 
 def _annotate_reuse(row, simulation):
-    """Keep NaN model misfits separate from the already evaluated data
-    gate.
-    """
+    """Keep missing model scores separate from evaluated gate diagnostics."""
     diagnostics = getattr(simulation, "model_reuse_diagnostics", None)
     row["forward_evaluated"] = diagnostics is None
     row["model_misfit_evaluated"] = diagnostics is None
@@ -910,8 +899,12 @@ def restore_checkpoint_runtime(simulation, state, observed, observed_time):
     return True
 
 
-def apply_checkpoint_runtime(simulation, runtime, *, observed_waveform=None):
+def apply_checkpoint_runtime(
+    simulation, runtime, *, observed_waveform=None, seed_grid=None
+):
     """Copy the saved grid, clock and source into the active model."""
+    grid = simulation.grid_handler if runtime["grid"] else None
+    old_length = getattr(grid, "grid_len", None)
     for name, value in runtime["grid"].items():
         setattr(simulation.grid_handler, name, deepcopy(value))
     for name, value in runtime["simulation_time"].items():
@@ -920,6 +913,14 @@ def apply_checkpoint_runtime(simulation, runtime, *, observed_waveform=None):
     for name, value in runtime["simulation"].items():
         if name != "observed_waveform" or observed_waveform is None:
             setattr(simulation, name, deepcopy(value))
+    if grid is not None and getattr(simulation, "medium", None) is not None:
+        simulation.medium = simulation.medium.with_gouge_thicknesses(
+            *simulation.sample_dimensions[1::2]
+        )
+        grid._bind_runtime_partition(simulation.medium, seed_grid)
+        rx = simulation.receiver_handler
+        rx.position = grid.length_cm - (old_length - rx.position)
+        simulation.receiver_position_relative = rx.position
     if observed_waveform is not None:
         simulation.observed_waveform = np.asarray(observed_waveform).copy()
     simulation.source_handler.time_function = runtime["source_time_function"].copy()

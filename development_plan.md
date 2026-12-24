@@ -49,8 +49,11 @@ the intended destination of each responsibility.
   `ea65de4`. Prepared modeler operations are committed in `da2e3b0`
   after comparison with the reviewed patch. The ordinary suite passed
   (736 tests), as did the architecture gate and Sphinx. The map is published in
-  `5d62706`. The local material rewrite and prescribed gain are under
-  independent review against that revision.
+  `5d62706`. The local material rewrite and prescribed gain
+  are committed as `f0eed32`. Individual structural metrics are checked
+  since `494c3ed`, the review base for DDS adaptation and reuse (4B.2b.4).
+  Independent review approved 4B.2b.4. The intervention is closed.
+  See the state transition card for verification and remaining limits.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -1541,13 +1544,91 @@ to the global script. Modeler output ownership is covered in 4D.
    The ordinary run identified two simulated restarts missing gain identity.
    The corrected fixtures passed the focused restart and record checks.
    No archived validation campaign was rerun.
-4. **4B.2b.4, state transitions.** Retire `prepare_record_geometry` and
-   manual contraction in favor of `UltrasonicModeler.with_medium()`, rebuild inversion masks and bounds and distinguish
-   initialization, adaptive reuse, continuation and exact restart. Reject
-   incompatible optimizer checkpoints including implicit joint settings
-   while keeping scientific results readable. Migrate ignored spatial step
-   arguments with continuation. Follow with 4B.2c persistent reconstruction
-   and geometry cleanup as specified above.
+4. **4B.2b.4, state transitions — closed after independent review against `494c3ed`.**
+   Set `forward.thickness_column` to `lt_ec_mm` (default) or `rgt_lt_mm`.
+   Both observations describe one layer. Require a positive finite reading,
+   record its column and set both physical gaps to the reading divided by
+   ten in cm. Preserve separately fitted global thicknesses at initialization.
+   The selector plot uses the same column.
+
+   From `local_optimization_FWI_velocity_1D.py`, ordinary and adaptive
+   callers use `local_refine_waveform` → `UltrasonicModeler.with_medium`
+   → `Grid1D.adapt` → `MaterialModel1D.transfer_to` before the local
+   solve or skip. This replaces `prepare_record_geometry`, manual deletion
+   and slicing saved bounds. The sequential runner retains the inverted
+   donor and last published grid separately. A skipped record changes
+   only the latter. The grid holds generation tokens, never a parent grid.
+   Each gap retains its phase and independent 0.51 dx deadband. For a
+   change of n1 and n2 intervals, translations of left, central and right
+   blocks are 0, n1 dx and (n1+n2) dx in cm. Each toothed transition and
+   the end operators follow its own block. The forward grid stays uniform.
+
+   Affine initialization samples donor c (cm/µs), ν (cm²/µs) and ρ
+   (g/cm³) at normalized gap coordinates, with endpoint extension.
+   It implies no integral conservation. The optional central boundary
+   restriction is contraction only. Recompute active nodes and bounds,
+   keeping density updates inside pure gouge. Keep the global kinematic
+   reference and prescribed instrument gain. A skip evaluates no forward,
+   objective or kinematic calibration. Its misfit is NaN, its synthetic
+   absent and convergence false. Inherit arrival diagnostics only at the
+   donor partition. Record both layer deltas and the origin acquisition.
+
+   Fresh solves clear optimizer memory. Exact continuation on the prepared
+   mesh requires the explicit active selection and a matching digest of
+   data, window, objective, clock, operators, fields, bounds and optimizer
+   state. Reject incompatible optimizer checkpoints without changing access
+   to scientific results. Existing step rejection and stopping rules apply.
+   Interrupted steps roll back to the last complete update. Only a completed
+   publication advances the sequential grid. Worker handoff rebinds the
+   existing mesh when its phase is compatible. General persistent
+   reconstruction remains in 4B.2c.
+
+   Transfer uses the FD1D conservative bound including face densities,
+   with the solver tolerance of 1e-12. Preserve the clock and spatial
+   resolution. A uniform viscosity above the nominal clock input can
+   pass (S = 0.15), while a 1:16 density jump can fail (S = 1.19).
+   The sequential runner reads the stream. Adaptive checkpoint functions
+   validate its prefix and pending record and locate the last inverted
+   donor. Only a verified pending adaptive search may migrate compatible
+   controls. Preserve the original checkpoint and log the change.
+   File continuation still requires the same canonical policy.
+
+   **Integrated checks.** With the synthetic P-wave sequence from
+   `dds_fixtures.configure_sequence`, disable preselection, use three
+   calibration records and repeat trace 1 at indices 1, 3, 5 and 6.
+   For single-layer readings 0.50, 0.38, 0.62 and 0.50 mm, only record
+   41 was inverted. After skips 47 and 51, replay reproduced record 52
+   exactly in all three profiles, partition, provenance and gate decision.
+   Marking the actual first-step checkpoint as pending in a temporary
+   fixture reproduced the second update with memory 8 and 9, including
+   curvature pairs, accepted count and receiver calls. Profiles matched
+   the continuous two-step solve. This checks software behavior only.
+   The fixture does not simulate a process crash or establish physical
+   accuracy, resolution or experimental validity.
+
+   **Closure checks against `494c3ed`.** Ordinary resume now derives
+   integer offsets from the restored anchor grid. At record 52 the
+   physical 0.062 cm gap occupies 0.06124260355 cm on the saved grid
+   (dx = 0.01124260355 cm). A fresh worker mesh used a different phase.
+   One and two workers reproduce the saved axes, layer starts and Tx/Rx
+   operators without profile interpolation. The existing clock-only
+   `max_alpha` conversion works with empty grid data. No schema change.
+
+   The historical `configs/synthetic_validation/v0_s10938.json` selects
+   `rgt_lt_mm` explicitly (0.7906467018815102 mm, 1918 nominal nodes).
+   The general `lt_ec_mm` default reads 0.8404289423196366 mm for this
+   record. The benchmark records the column in its provenance.
+   Architectural tests check diagnostic AST identities separately from
+   dependency violations and growth of each structural metric.
+
+   Across the 214 Python sources measured by `tools/check.py`, 64 functions
+   exceed 80 lines, 49 exceed C901 complexity 10 and 34 exceed control
+   depth 3. Their union by path and qualified name contains 90 functions.
+   These are repository totals including historical allowances.
+   The final Poetry checks against `494c3ed` found no new or increased
+   violations. All 739 tests passed with two PCA plotting warnings.
+   The standalone map was checked offline. Independent review approved
+   the complete patch. No new physical validation or legacy support was added.
 
 **Synthetic evidence.** Use the P-wave DDS in `test_calibrated_gain.gain_case`,
 unnormalized traces, interpolation radius 4, velocity limits 0.18 and

@@ -227,7 +227,9 @@ def _reset_interval(clicks, start_var, end_var, times, highlight):
     highlight()
 
 
-def choose_interval_graphically(mechanical, paired, *, parse_interval, paired_mask):
+def choose_interval_graphically(
+    mechanical, paired, *, parse_interval, paired_mask, thickness_column="lt_ec_mm"
+):
     """Select an interval on a Tk canvas independently of the Agg backend."""
     try:
         import tkinter as tk
@@ -254,7 +256,7 @@ def choose_interval_graphically(mechanical, paired, *, parse_interval, paired_ma
     if not len(times) or not np.all(np.isfinite(times)):
         root.destroy()
         raise ValueError("The mechanical data has no valid time_s axis.")
-    plot_mechanical_series(axis, times, mechanical)
+    plot_mechanical_series(axis, times, mechanical, thickness_column)
     matched_times = paired["uw_time_s"].to_numpy(dtype=float)
     axis.plot(
         matched_times,

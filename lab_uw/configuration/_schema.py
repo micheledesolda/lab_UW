@@ -80,7 +80,7 @@ SECTIONS = {
     "forward": {
         **_fields(
             boolean="absorbing",
-            text="embedding_mode",
+            text="embedding_mode thickness_column",
             optional_text=(
                 "boundary_condition source_injection "
                 "receiver_quantity"

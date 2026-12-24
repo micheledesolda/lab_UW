@@ -52,11 +52,13 @@ def _fingerprint(path):
     return {"path": str(path), "sha256": digest}
 
 
-def _resolve_record(control, record):
+def _resolve_record(control, record, *, thickness_column=None):
     configuration = load_experiment(control)
     if configuration["wave_type"] != "_s":
         raise ValueError("The operational benchmark expects the S acquisition")
     params = configuration["params"]
+    if thickness_column is not None:
+        params["thickness_column"] = thickness_column
     spec = params["source_receiver_config"]
     if params["gain"] != 1.0:
         raise ValueError("Operational control must use unit observation gain")
@@ -94,6 +96,7 @@ def _resolve_record(control, record):
         )
         provenance = {
             "control": _fingerprint(control),
+            "thickness_column": base["thickness_column"],
             "acquisition": _fingerprint(path),
             "mechanics": _fingerprint(
                 Path(configuration["mechanical_directory"])
@@ -319,8 +322,7 @@ def run_operational(config_path, root):
     cfg = json.loads(config_path.read_text())
     control = (config_path.parent / cfg["control"]).resolve()
     params, source, base, provenance, time, data = _resolve_record(
-        control,
-        cfg["record"],
+        control, cfg["record"], thickness_column=cfg.get("thickness_column")
     )
     contract, assembly, regions, windows, common = _experiment(
         cfg, params, source, base, provenance, time, data

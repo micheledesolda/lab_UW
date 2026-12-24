@@ -16,8 +16,15 @@ BENCHMARK = ROOT / "configs" / "synthetic_validation" / "v0_s10938.json"
 
 
 def test_resolve_record_without_executing_save_only_workflow():
+    from lab_uw.configuration.experiment import load_experiment
+
     before = CONTROL.read_bytes()
-    params, stf, assembly, source, time, data = _resolve_record(CONTROL, 10938)
+    cfg = json.loads(BENCHMARK.read_text())
+    params, stf, assembly, source, time, data = _resolve_record(
+        CONTROL, cfg["record"], thickness_column=cfg["thickness_column"]
+    )
+    assert source["thickness_column"] == assembly["thickness_column"] == "rgt_lt_mm"
+    assert load_experiment(CONTROL)["params"]["thickness_column"] == "lt_ec_mm"
     assert CONTROL.read_bytes() == before
     assert source["record"] == 10938 and source["uw_idx"] == 0
     assert source["preselection_export_only"]

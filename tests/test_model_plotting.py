@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from dds_fixtures import mechanical_pair
 from matplotlib.patches import Rectangle
 
 from lab_uw.visualization.models import ModelPlotter
@@ -198,6 +199,7 @@ def test_saved_pair_uses_native_values_and_graphic_only_peak_scaling(
     import pickle
 
     from matplotlib.figure import Figure
+
     from lab_uw.visualization.inversion import plot_dds_comparisons
     from lab_uw.visualization.profiles import plot_dds_profiles
 
@@ -242,9 +244,9 @@ def test_saved_pair_uses_native_values_and_graphic_only_peak_scaling(
 def test_pickle_graphics_cli_never_imports_forward_or_solver(tmp_path):
     import os
     import pickle
-    from pathlib import Path
     import subprocess
     import sys
+    from pathlib import Path
 
     path = tmp_path / "dds.pkl"
     path.write_bytes(pickle.dumps(_saved_dds_result("elastic")))
@@ -286,8 +288,6 @@ def test_pickle_cli_checks_uw_time_from_selection(
 ):
     import pickle
 
-    import pandas as pd
-
     from lab_uw.data_io.adaptive_results import _record_fields
     from lab_uw.execution.selection import (
         build_time_paired_waveform_mech_table,
@@ -297,11 +297,7 @@ def test_pickle_cli_checks_uw_time_from_selection(
 
     for wave, uw_time in (("_p", 11.), ("_s", s_time)):
         row = _saved_dds_result("elastic", wave)
-        mechanics = pd.DataFrame({
-            "time_s": [11., 12.], "records_na": [row["rec_n"], 99],
-            "rgt_lt_mm": [.5, .5], "ec_disp_mm": [0., 0.],
-            "normal_stress_MPa": [4., 4.], "shear_stress_MPa": [3., 3.],
-        })
+        mechanics = mechanical_pair(row)
         metadata = {} if uw_time is None else {
             "time_ax_acquisition": [uw_time - 11.],
         }

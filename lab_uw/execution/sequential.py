@@ -3,63 +3,76 @@ stop reasons.
 """
 
 from __future__ import annotations
-from copy import deepcopy
+
 import hashlib
-import json
-from pathlib import Path
-import pickle
 import io
+import pickle
+from copy import copy, deepcopy
+from pathlib import Path
 
 import numpy as np
 
+from lab_uw.data_io import adaptive_checkpoint
 from lab_uw.data_io.adaptive_results import (
-    iter_result_rows, build_checkpoint_row, load_pickle_stream,
-    restore_local_continuation_state, record_gate, write_checkpoint,
-    restore_checkpoint_runtime,
+    build_checkpoint_row,
+    iter_result_rows,
+    load_pickle_stream,
     merge_iteration_history,
+    record_gate,
+    restore_checkpoint_runtime,
+    restore_local_continuation_state,
+    write_checkpoint,
 )
-from lab_uw.inversion.objective import relative_waveform_objective
-from .selection import (
-    check_resume_identity,
-    resume_fingerprint,
-    resume_identity,
-    _masks,
-    _reference_threshold,
-    confirm_gate,
-    enabled,
-    gate_decision,
-    settings,
-    trace_index,
-    validate,
-)
-from lab_uw.modeling.geometry import compute_dds_travel_time
-from lab_uw.workflows.continuation import rebuild_saved_model
-from .local import local_refine_waveform
-from .selection import update_assembly_dict_with_mech_data
 from lab_uw.inversion.kinematics import (
     ensure_reference,
     reference_from_state,
 )
+from lab_uw.inversion.objective import relative_waveform_objective
+from lab_uw.inversion.parameters import (
+    policy_changes as optimizer_policy_changes,
+)
+from lab_uw.inversion.parameters import (
+    policy_digest as optimizer_policy_digest,
+)
 from lab_uw.inversion.parameters import (
     settings as optimizer_settings,
-    policy_digest as optimizer_policy_digest,
-    policy_changes as optimizer_policy_changes,
+)
+from lab_uw.modeling.geometry import compute_dds_travel_time
+from lab_uw.workflows.continuation import rebuild_saved_model
+
+from .local import local_refine_waveform
+from .selection import (
+    _masks,
+    _reference_threshold,
+    check_resume_identity,
+    confirm_gate,
+    gate_decision,
+    resume_identity,
+    settings,
+    trace_index,
+    update_assembly_dict_with_mech_data,
+    validate,
 )
 
 
-def _adopt_optimizer_policy(state, params):
+def _adopt_optimizer_policy(state, params, *, position=None, simulation=None):
     policy = optimizer_settings(params)
     expected = optimizer_policy_digest(policy)
     previous = state.get("optimization_policy_fingerprint")
+    if state.get("pending_position") is not None and previous is None:
+        raise ValueError("Missing pending optimizer fingerprint")
     if previous is not None and previous != expected:
         stopping = state.get("pending_stopping") or {}
         continuation = stopping.get("continuation") or {}
         old = continuation.get("policy")
         if (
-            state.get("pending_position") is None
+            position is None
+            or state.get("pending_position") != position
+            or state.get("reference_position") != position
             or stopping.get("converged", False)
             or continuation.get("optimizer_revision") not in (3, 4, 5)
-            or old is None
+            or not isinstance(old, dict)
+            or not continuation.get("problem_identity")
         ):
             raise ValueError(
                 "Material optimizer policy changed after a completed"
@@ -81,11 +94,10 @@ def _adopt_optimizer_policy(state, params):
             "changes": changes,
         }
         state.setdefault("optimization_policy_changes", []).append(change)
-        print(
-            "Adaptive optimizer policy change: continue SAME pending"
-            " waveform and accepted model. "
-            + json.dumps(changes, sort_keys=True),
-            flush=True,
+        simulation._adaptive_policy_change = (
+            continuation["problem_identity"],
+            previous,
+            expected,
         )
     state["optimization_policy_fingerprint"] = expected
     state["optimization_policy"] = deepcopy(policy)
@@ -102,8 +114,6 @@ def _write_row(
     decision,
     grid_before,
 ):
-    from lab_uw.data_io import adaptive_checkpoint
-
     row = build_checkpoint_row(assembly, simulation, result)
     stopping = getattr(simulation, "local_stop_diagnostics", None) or {}
     if stopping and stopping.get("initial_misfit") is not None:
@@ -115,8 +125,7 @@ def _write_row(
             "gain_over_noise": None if not level else gain / float(level),
             "context": getattr(simulation, "adaptive_stop_context", None),
             "interpretation": (
-                "Operational gain scale, not a statistical significance"
-                " test."
+                "Operational gain scale, not a statistical significance test."
             ),
         }
     row["adaptive_state"] = deepcopy(state)
@@ -140,8 +149,8 @@ def _write_row(
         "optimized": action != "reused",
         "selection_source": state.get("selection_source", "sequential_gate"),
         **adaptive_checkpoint.decision_fields(
-            grid_before,
-            simulation.grid_handler.spatial_axis,
+            grid_before.layer_starts,
+            simulation.grid_handler.layer_starts,
             decision,
             getattr(simulation, "local_stop_diagnostics", None),
             copy_decision=False,
@@ -153,26 +162,11 @@ def _write_row(
 
 
 def _pending_path(results_pkl):
-    return Path(results_pkl).with_name(
-        Path(results_pkl).name + ".adaptive_pending.pkl"
-    )
+    return Path(results_pkl).with_name(Path(results_pkl).name + ".adaptive_pending.pkl")
 
 
-def run_sequence(
-    *,
-    paired_rows,
-    start_position,
-    observed_waveform_data,
-    waveform_metadata,
-    outfile_name,
-    params,
-    assembly,
-    simulation,
-    stf_handler,
-    stream,
-    fingerprint,
-    state=None,
-):
+def _sequence_state(simulation, params, stf_handler, fingerprint, state):
+    """Bind the gate to its original signal and noise windows."""
     validate(params)
     s = settings(params)
     preselected = params.get("_adaptive_preselection") is not None
@@ -210,281 +204,389 @@ def run_sequence(
     simulation.adaptive_noise_mask = state["noise_mask"].copy()
     simulation.require_local_model_adjoint_configuration()
     ensure_reference(simulation)
-    optimized = reused = 0
+    return state
+
+
+def _record_gate(
+    state, params, simulation, row, assembly, outfile_name, first, continuing
+):
+    """Apply the existing confirmation rule and report the data comparison."""
+    observed = simulation.observed_waveform
+    s = settings(params)
+    preselected = params.get("_adaptive_preselection") is not None
+    decision = (
+        deepcopy(state.get("pending_decision", {}))
+        if continuing and not preselected
+        else {}
+    )
+    reuse = False
+    gate_reference = (
+        state.get("pending_gate_reference_observed")
+        if continuing
+        else state.get("reference_observed")
+    )
+    if not preselected and not first and not continuing:
+        reuse, decision = gate_decision(
+            state["reference_observed"],
+            observed,
+            state["signal_mask"],
+            state["noise_mask"],
+            float(params["local_objective_taper_fraction"]),
+            state["reference_threshold"],
+            relative_waveform_objective,
+            s,
+        )
+        reuse = confirm_gate(state, decision, reuse, s)
+        decision.update(
+            reference_rec_n=int(state["reference_rec_n"]),
+            current_rec_n=int(assembly["rec_n"]),
+            reference_time_s=float(state["reference_time_s"]),
+            current_time_s=float(row.time_s),
+            window_source="sequential_reference",
+        )
+    if decision and gate_reference is not None:
+        diagnostics = record_gate(
+            time=simulation.observed_time,
+            reference=gate_reference,
+            current=observed,
+            signal_mask=state["signal_mask"],
+            noise_mask=state["noise_mask"],
+            decision=decision,
+            output_directory=Path(params["outdir_path_image"])
+            / "reference_comparisons",
+            prefix=outfile_name,
+            write_plot=(s["plot_gate_updates"] and not reuse)
+            or (s["plot_gate_reused_records"] and reuse),
+            append_csv=not continuing,
+        )
+        for key in ("signal_window_us", "noise_window_us"):
+            decision[key] = diagnostics[key]
+        print(
+            f"Adaptive gate: reference={decision['reference_rec_n']},"
+            f" current={assembly['rec_n']},"
+            f" D={diagnostics['relative_L2_norm']:.5g},"
+            f" J_data={decision['data_reference_misfit']:.6g},"
+            f" J_noise={decision['noise_pair_misfit']:.6g},"
+            f" threshold={decision['effective_threshold']:.6g},"
+            f" {decision.get('gate_status', 'pending')}",
+            flush=True,
+        )
+    return reuse, decision
+
+
+def _update_reference(
+    state, simulation, position, paired_rows, observed_waveform_data, params
+):
+    """Retain the evaluated observation and calibrate the next gate."""
+    observed = simulation.observed_waveform
+    assembly = simulation.assembly_dict
+    row = paired_rows[position]
+    preselected = params.get("_adaptive_preselection") is not None
+    s = settings(params)
+    state["gate_confirmation_count"] = 0
+    threshold = calibration = None
+    if not preselected:
+        threshold, calibration = _reference_threshold(
+            observed,
+            position,
+            paired_rows,
+            observed_waveform_data,
+            state["signal_mask"],
+            state["noise_mask"],
+            float(params["local_objective_taper_fraction"]),
+            s,
+        )
+    state.update(
+        reference_observed=observed.copy(),
+        reference_position=position,
+        reference_rec_n=int(assembly["rec_n"]),
+        reference_idx_wave=int(row.uw_idx),
+        reference_time_s=float(row.time_s),
+        reference_threshold=threshold,
+        reference_calibration=calibration,
+        reference_model_misfit=float(simulation.misfit),
+        reference_stop_reason=(simulation.local_stop_diagnostics or {}).get(
+            "reason", "budget_exhausted"
+        ),
+    )
+    stopping = simulation.local_stop_diagnostics or {}
+    state["reference_ready"] = bool(
+        stopping.get(
+            "converged",
+            state["reference_stop_reason"] != "budget_exhausted",
+        )
+    )
+
+
+def _publish_record(
+    stream, result, state, action, decision, grid_before, pending, gate
+):
+    """Write either a recoverable pending batch or the completed acquisition."""
+    simulation = result["simulation_handler"]
+    assembly = simulation.assembly_dict
+    position = state["reference_position"]
+    first = action == "first_reference"
+    gate_reference, gate_reference_rec, gate_reference_time = gate
+    if pending:
+        state.update(
+            pending_position=position,
+            pending_is_first=first,
+            pending_stopping=deepcopy(simulation.local_stop_diagnostics),
+            pending_decision=deepcopy(decision),
+            pending_gate_reference_observed=deepcopy(gate_reference),
+            pending_gate_reference_rec_n=gate_reference_rec,
+            pending_gate_reference_time_s=gate_reference_time,
+        )
+        buffer = io.BytesIO()
+        payload = _write_row(
+            buffer,
+            simulation,
+            assembly,
+            result,
+            state,
+            action + "_pending",
+            decision,
+            grid_before,
+        )
+        path = _pending_path(stream.name)
+        write_checkpoint(path, payload)
+        print(f"Adaptive paused. Pending checkpoint {path}", flush=True)
+        return
+    for key in (
+        "pending_position",
+        "pending_is_first",
+        "pending_stopping",
+        "pending_decision",
+        "pending_gate_reference_observed",
+        "pending_gate_reference_rec_n",
+        "pending_gate_reference_time_s",
+    ):
+        state.pop(key, None)
+    _write_row(
+        stream, simulation, assembly, result, state, action, decision, grid_before
+    )
+    if hasattr(stream, "name"):
+        pending_file = _pending_path(stream.name)
+        if pending_file.exists():
+            pending_file.unlink()
+
+
+def _record_observation(accepted, assembly, row, observed_waveform_data, state):
+    """Attach the new observation to a shallow view without changing the donor."""
+    simulation = copy(accepted)
+    update_assembly_dict_with_mech_data(assembly_dict=assembly, mech_data=row)
+    observed = np.asarray(observed_waveform_data[trace_index(row)])
+    if not np.all(np.isfinite(observed[state["signal_mask"]])):
+        raise ValueError(f"Nonfinite selected data at rec_n={assembly['rec_n']}")
+    simulation.adaptive_previous_accepted_misfit = state.get(
+        "reference_model_misfit", accepted.misfit
+    )
+    simulation.adaptive_reference_observed = state.get("reference_observed")
+    simulation.observed_waveform = observed
+    return simulation
+
+
+def _record_settings(params, state, first, continuing, reuse):
+    """Select the configured iteration budget or the exact pending state."""
+    s = settings(params)
+    local_params = dict(params, _adaptive_reuse=reuse, _adaptive_first_reference=first)
+    local_params["n_iterations"] = int(
+        s["first_max_iterations" if first else "update_max_iterations"]
+    )
+    if reuse:
+        local_params["_adaptive_model_origin_rec_n"] = int(state["reference_rec_n"])
+        local_params["n_iterations"] = 0
+    if continuing:
+        local_params["_adaptive_resume_monitor"] = state["pending_stopping"][
+            "continuation"
+        ]
+    return local_params
+
+
+def run_sequence(
+    *,
+    paired_rows,
+    start_position,
+    observed_waveform_data,
+    waveform_metadata,
+    outfile_name,
+    params,
+    assembly,
+    simulation,
+    stf_handler,
+    stream,
+    fingerprint,
+    state=None,
+    current_grid=None,
+):
+    """Advance the published partition independently of the last inverted model."""
+    accepted = copy(simulation)
+    current_grid = accepted.grid_handler if current_grid is None else current_grid
+    state = _sequence_state(accepted, params, stf_handler, fingerprint, state)
+    s = settings(params)
     for position in range(start_position, len(paired_rows)):
         row = paired_rows[position]
-        update_assembly_dict_with_mech_data(
-            assembly_dict=assembly, mech_data=row
+        assembly = deepcopy(assembly)
+        simulation = _record_observation(
+            accepted, assembly, row, observed_waveform_data, state
         )
-        observed = np.asarray(observed_waveform_data[trace_index(row)])
-        if not np.all(np.isfinite(observed[state["signal_mask"]])):
-            raise ValueError(
-                f'rec_n={assembly["rec_n"]}: nonfinite selected data; no'
-                " checkpoint written."
-            )
-        simulation.adaptive_previous_accepted_misfit = state.get(
-            "reference_model_misfit",
-            (
-                None
-                if getattr(simulation, "misfit", None) is None
-                else float(simulation.misfit)
-            ),
-        )
-        simulation.adaptive_reference_observed = (
-            None
-            if state.get("reference_observed") is None
-            else np.asarray(state["reference_observed"]).copy()
-        )
-        simulation.observed_waveform = observed
         continuing = state.get("pending_position") == position
         first = state["reference_observed"] is None or (
             continuing and state.get("pending_is_first", False)
         )
-        decision = (
-            deepcopy(state.get("pending_decision", {}))
-            if continuing and not preselected
-            else {}
+        prefix = "pending_gate_reference_" if continuing else "reference_"
+        gate = tuple(state.get(prefix + k) for k in ("observed", "rec_n", "time_s"))
+        reuse, decision = _record_gate(
+            state, params, simulation, row, assembly, outfile_name, first, continuing
         )
-        reuse = False
-        gate_reference = (
-            state.get("pending_gate_reference_observed")
-            if continuing
-            else state.get("reference_observed")
-        )
-        gate_reference_rec = (
-            state.get("pending_gate_reference_rec_n")
-            if continuing
-            else state.get("reference_rec_n")
-        )
-        gate_reference_time = (
-            state.get("pending_gate_reference_time_s")
-            if continuing
-            else state.get("reference_time_s")
-        )
-        if not preselected and not first and not continuing:
-            reuse, decision = gate_decision(
-                state["reference_observed"],
-                observed,
-                state["signal_mask"],
-                state["noise_mask"],
-                float(params["local_objective_taper_fraction"]),
-                state["reference_threshold"],
-                relative_waveform_objective,
-                s,
-            )
-            reuse = confirm_gate(state, decision, reuse, s)
-            decision.update(
-                reference_rec_n=int(state["reference_rec_n"]),
-                current_rec_n=int(assembly["rec_n"]),
-                reference_time_s=float(state["reference_time_s"]),
-                current_time_s=float(row.time_s),
-                window_source="sequential_reference",
-            )
-        if decision and gate_reference is not None:
-            diagnostics = record_gate(
-                time=simulation.observed_time,
-                reference=gate_reference,
-                current=observed,
-                signal_mask=state["signal_mask"],
-                noise_mask=state["noise_mask"],
-                decision=decision,
-                output_directory=Path(params["outdir_path_image"])
-                / "reference_comparisons",
-                prefix=outfile_name,
-                write_plot=(s["plot_gate_updates"] and not reuse)
-                or (s["plot_gate_reused_records"] and reuse),
-                append_csv=not continuing,
-            )
-            for key in ("signal_window_us", "noise_window_us"):
-                decision[key] = diagnostics[key]
-            print(
-                f'Adaptive gate: reference={decision["reference_rec_n"]},'
-                f' current={assembly["rec_n"]},'
-                f' D={diagnostics["relative_L2_norm"]:.5g},'
-                f' J_data={decision["data_reference_misfit"]:.6g},'
-                f' J_noise={decision["noise_pair_misfit"]:.6g},'
-                f' threshold={decision["effective_threshold"]:.6g},'
-                f' {decision.get("gate_status", "pending")}',
-                flush=True,
-            )
-        local_params = dict(params)
-        # ADAPTIVE_REUSE_WITHOUT_FORWARD_V1
-        local_params["_adaptive_reuse"] = reuse
-        if reuse:
-            local_params["_adaptive_model_origin_rec_n"] = int(
-                state["reference_rec_n"]
-            )
-        local_params["_adaptive_first_reference"] = first
-        local_params["n_iterations"] = (
-            0
-            if reuse
-            else int(
-                s["first_max_iterations"]
-                if first
-                else s["update_max_iterations"]
-            )
-        )
-        previous_history = []
-        if continuing:
-            previous_history = deepcopy(simulation.local_inversion_history)
-            local_params["_adaptive_resume_monitor"] = state[
-                "pending_stopping"
-            ]["continuation"]
+        local_params = _record_settings(params, state, first, continuing, reuse)
         assembly["_local_plot_counter"] = (
             int(assembly.get("_local_plot_counter", 0)) + 1
         )
-        grid_before = simulation.grid_handler.spatial_axis.copy()
         result = local_refine_waveform(
-            outfile_name=f'{outfile_name}_rec_n_{int(assembly["rec_n"])}',
-            params=local_params,
-            assembly_dict=assembly,
-            simulation=simulation,
-            stf_handler=stf_handler,
+            f"{outfile_name}_rec_n_{int(assembly['rec_n'])}",
+            local_params,
+            assembly,
+            simulation,
+            stf_handler,
+            current_grid=current_grid,
         )
-        simulation = result.get("simulation_handler")
-        if simulation is None:
-            raise RuntimeError(
-                "Adaptive local pass did not return a simulation."
-            )
+        candidate = result["simulation_handler"]
         if continuing:
-            simulation.local_inversion_history, _ = (
-                merge_iteration_history(
-                    previous_history, simulation.local_inversion_history
-                )
+            candidate.local_inversion_history, _ = merge_iteration_history(
+                accepted.local_inversion_history, candidate.local_inversion_history
             )
         if not reuse:
-            optimized += 1
-            state["gate_confirmation_count"] = 0
-            threshold = calibration = None
-            if not preselected:
-                threshold, calibration = _reference_threshold(
-                    observed,
-                    position,
-                    paired_rows,
-                    observed_waveform_data,
-                    state["signal_mask"],
-                    state["noise_mask"],
-                    float(params["local_objective_taper_fraction"]),
-                    s,
-                )
-            state.update(
-                reference_observed=observed.copy(),
-                reference_position=position,
-                reference_rec_n=int(assembly["rec_n"]),
-                reference_idx_wave=int(row.uw_idx),
-                reference_time_s=float(row.time_s),
-                reference_threshold=threshold,
-                reference_calibration=calibration,
-                reference_model_misfit=float(simulation.misfit),
-                reference_stop_reason=(
-                    simulation.local_stop_diagnostics or {}
-                ).get("reason", "budget_exhausted"),
+            _update_reference(
+                state, candidate, position, paired_rows, observed_waveform_data, params
             )
-            stopping = simulation.local_stop_diagnostics or {}
-            state["reference_ready"] = bool(
-                stopping.get(
-                    "converged",
-                    state["reference_stop_reason"] != "budget_exhausted",
-                )
-            )
-        else:
-            reused += 1
-        action = (
-            "first_reference"
-            if first
-            else ("reused" if reuse else "updated")
-        )
+        action = "first_reference" if first else ("reused" if reuse else "updated")
         pending = (
             not reuse
             and not state["reference_ready"]
             and s["require_verified_reference"]
         )
+        _publish_record(
+            stream, result, state, action, decision, current_grid, pending, gate
+        )
         if pending:
-            state.update(
-                pending_position=position,
-                pending_is_first=first,
-                pending_stopping=deepcopy(
-                    simulation.local_stop_diagnostics
-                ),
-                pending_decision=deepcopy(decision),
-                pending_gate_reference_observed=deepcopy(gate_reference),
-                pending_gate_reference_rec_n=gate_reference_rec,
-                pending_gate_reference_time_s=gate_reference_time,
-            )
-            buffer = io.BytesIO()
-            payload = _write_row(
-                buffer,
-                simulation,
-                assembly,
-                result,
-                state,
-                action + "_pending",
-                decision,
-                grid_before,
-            )
-            path = _pending_path(stream.name)
-            write_checkpoint(path, payload)
-            print(
-                f'Adaptive paused: rec_n={assembly["rec_n"]} exhausted its'
-                " iteration budget while still unconverged. Pending"
-                f" checkpoint: {path}. Relaunch to continue the same"
-                " waveform.",
-                flush=True,
-            )
             return
-        for key in (
-            "pending_position",
-            "pending_is_first",
-            "pending_stopping",
-            "pending_decision",
-            "pending_gate_reference_observed",
-            "pending_gate_reference_rec_n",
-            "pending_gate_reference_time_s",
-        ):
-            state.pop(key, None)
-        _write_row(
-            stream,
-            simulation,
-            assembly,
-            result,
-            state,
-            action,
-            decision,
-            grid_before,
-        )
-        if hasattr(stream, "name"):
-            pending_file = _pending_path(stream.name)
-            if pending_file.exists():
-                pending_file.unlink()
-        reason = (
-            (
-                "waiting for a second moderate change"
-                if decision.get("gate_status") == "awaiting_confirmation"
-                else "noise-compatible model reuse"
+        current_grid = candidate.grid_handler
+        if not reuse:
+            accepted = candidate
+
+
+def _resume_gate(
+    simulation,
+    donor,
+    saved,
+    saved_position,
+    positions,
+    paired_rows,
+    observed_waveform_data,
+    params,
+    assembly,
+):
+    """Replay skipped thicknesses only, never the interpolated profiles."""
+    current_grid = simulation.grid_handler
+    if donor is not saved:
+        for record in paired_rows[
+            positions[donor["idx_wave"]] + 1 : saved_position + 1
+        ]:
+            update_assembly_dict_with_mech_data(assembly, record)
+            h = assembly["measured_thickness_cm"]
+            medium = simulation.medium.with_gouge_thicknesses(h, h)
+            current_grid = simulation.grid_handler.adapt(
+                medium, hysteresis_grid=current_grid
             )
-            if reuse
-            else (simulation.local_stop_diagnostics or {}).get(
-                "reason", "budget_exhausted"
-            )
-        )
-        model_status = (
-            "not_evaluated, forward=skipped"
-            if reuse
-            else format(simulation.misfit, ".6g")
-        )
-        print(
-            f"Adaptive {position+1}/{len(paired_rows)}:"
-            f' rec_n={assembly["rec_n"]},'
-            f' reference={state["reference_rec_n"]},'
-            f' J_model={model_status},'
-            f" {reason}",
-            flush=True,
-        )
-    print(
-        f"Adaptive completed: {optimized} optimized records, {reused}"
-        " reused records in this pass.",
-        flush=True,
+    state = deepcopy(saved.get("adaptive_state"))
+    if state is not None:
+        pair = paired_rows[positions[state["reference_idx_wave"]]]
+        reference = np.asarray(observed_waveform_data[trace_index(pair)])
+        if not np.array_equal(reference, state["reference_observed"], equal_nan=True):
+            raise ValueError("Saved reference observation changed; resume refused.")
+    return current_grid, state
+
+
+def _restore_reference(simulation, stored, paired_row, data, metadata, global_row):
+    """Restore the evaluated donor, including the original kinematic reference."""
+    assembly = restore_local_continuation_state(simulation, stored)
+    restore_checkpoint_runtime(
+        simulation,
+        stored,
+        np.asarray(data[trace_index(paired_row)]),
+        np.asarray(metadata["time_ax_waveform"]),
     )
+    if not hasattr(simulation, "_kinematic_reference"):
+        # Legacy local profiles are NOT a homogeneous reference: use the
+        # global checkpoint.
+        try:
+            reference = reference_from_state(global_row["global_continuation_state"])
+        except ValueError as error:
+            reference = {"schema": 1, "unavailable_reason": str(error)}
+        ensure_reference(simulation, reference)
+    return assembly
+
+
+def _load_donor(
+    donor,
+    global_row,
+    anchor_row,
+    donor_row,
+    data,
+    metadata,
+    stf_handler,
+    params,
+    assembly_dict,
+):
+    """Apply the saved material to the verified global instrument chain."""
+    stored = donor.get(
+        "local_continuation_state", donor.get("global_continuation_state")
+    )
+    if stored is None or "restart_runtime" not in stored:
+        raise ValueError("Adaptive resume requires a complete runtime checkpoint.")
+    if donor is not global_row and params.get("local_material_mode"):
+        from lab_uw.inversion.parameters import require_checkpoint_policy
+
+        require_checkpoint_policy(stored, params)
+    _, simulation = rebuild_saved_model(
+        saved_row=global_row,
+        global_row=global_row,
+        paired_row=anchor_row,
+        observed_waveform_data=data,
+        waveform_metadata=metadata,
+        stf_handler=stf_handler,
+        params=params,
+        base_assembly=assembly_dict,
+    )
+    assembly = _restore_reference(
+        simulation, stored, donor_row, data, metadata, global_row
+    )
+    return simulation, assembly
+
+
+def _resume_policy(state, params, simulation, results_pkl, start, saved_position):
+    """Preserve the pending acquisition before changing its search controls."""
+    previous = state.get("optimization_policy_fingerprint")
+    _adopt_optimizer_policy(
+        state,
+        params,
+        position=start if saved_position == start else None,
+        simulation=simulation,
+    )
+    if previous is not None and previous != state["optimization_policy_fingerprint"]:
+        pending_file = _pending_path(results_pkl)
+        contents = pending_file.read_bytes()
+        backup = pending_file.with_name(
+            pending_file.name
+            + ".before_policy_"
+            + hashlib.sha256(contents).hexdigest()[:12]
+            + ".bak"
+        )
+        if not backup.exists():
+            backup.write_bytes(contents)
+        elif backup.read_bytes() != contents:
+            raise ValueError("Conflicting pending checkpoint backup.")
 
 
 def resume_sequence(
@@ -502,9 +604,7 @@ def resume_sequence(
     validate(params)
     globals_ = [r for r in existing_rows if "global_best_misfit" in r]
     if len(globals_) != 1:
-        raise ValueError(
-            "Adaptive resume needs one global-search checkpoint."
-        )
+        raise ValueError("Adaptive resume needs one global-search checkpoint.")
     global_row = globals_[0]
     identity = resume_identity(
         paired_rows,
@@ -515,145 +615,43 @@ def resume_sequence(
     )
     fingerprint = check_resume_identity(global_row, identity)
     positions = {int(r.uw_idx): i for i, r in enumerate(paired_rows)}
-    anchor = positions[int(global_row["idx_wave"])]
     preselected = params.get("_adaptive_preselection") is not None
-    if preselected and anchor != 0:
-        raise ValueError("The global seed must use the first preselected wave.")
-    local = [r for r in existing_rows if "global_best_misfit" not in r]
-    completed = []
-    for r in local:
-        if preselected and r.get("forward_evaluated") is False:
-            raise ValueError(
-                "This stream contains preselected waves previously reused "
-                "without inversion. Use a new output directory to invert "
-                "the complete preselection."
-            )
-        if "adaptive_state" not in r:
-            raise ValueError(
-                "Legacy and adaptive local records cannot be mixed."
-            )
-        completed.append(positions[int(r["idx_wave"])])
-    if completed != list(range(anchor, anchor + len(completed))):
-        raise ValueError(
-            "Adaptive pickle must contain one chronological prefix without"
-            " duplicates or gaps."
-        )
-    saved = local[-1] if local else global_row
-    saved_position = completed[-1] if completed else anchor
-    start = anchor + len(completed)
-    pending_file = _pending_path(results_pkl)
-    if pending_file.exists():
-        pending_rows = load_pickle_stream(pending_file)
-        if len(pending_rows) != 1:
-            raise ValueError("Expected one pending adaptive checkpoint.")
-        pending, = pending_rows
-        pending_position = positions[int(pending["idx_wave"])]
-        if pending["adaptive_state"]["fingerprint"] != fingerprint:
-            raise ValueError(
-                "Pending adaptive criteria changed; resume refused."
-            )
-        if pending_position == start:
-            saved = pending
-            saved_position = pending_position
-        elif pending_position > start:
-            raise ValueError(
-                "Pending adaptive checkpoint is not the next selected"
-                " waveform."
-            )
-    saved_state = saved.get("adaptive_state") or {}
-    if saved_state and saved_state["fingerprint"] != fingerprint:
-        raise ValueError("Saved adaptive state fingerprint differs.")
-    if local and saved_state.get("optimization_revision") != 3:
-        raise ValueError(
-            "Saved reference predates the material optimizer."
-        )
-    stored = saved.get(
-        "local_continuation_state", saved.get("global_continuation_state")
+    anchor, start, saved = adaptive_checkpoint.validate_history_prefix(
+        existing_rows, global_row, positions, preselected=preselected
     )
-    if stored is None or "restart_runtime" not in stored:
-        raise ValueError(
-            "Adaptive resume requires a complete runtime checkpoint."
-        )
-    if saved is not global_row and params.get("local_material_mode"):
-        from lab_uw.inversion.parameters import require_checkpoint_policy
-
-        require_checkpoint_policy(stored, params)
-    _, simulation = rebuild_saved_model(
-        saved_row=global_row,
-        global_row=global_row,
-        paired_row=paired_rows[anchor],
-        observed_waveform_data=observed_waveform_data,
-        waveform_metadata=waveform_metadata,
-        stf_handler=stf_handler,
-        params=params,
-        base_assembly=assembly_dict,
+    pending = _pending_path(results_pkl)
+    pending_rows = load_pickle_stream(pending) if pending.exists() else None
+    saved, saved_position = adaptive_checkpoint.select_resume_checkpoint(
+        pending_rows, saved, positions, anchor, start, fingerprint
     )
-    assembly = restore_local_continuation_state(
-        simulation, stored
+    del pending_rows
+    donor = adaptive_checkpoint.find_profile_donor(existing_rows, saved)
+    simulation, assembly = _load_donor(
+        donor,
+        global_row,
+        paired_rows[anchor],
+        paired_rows[positions[donor["idx_wave"]]],
+        observed_waveform_data,
+        waveform_metadata,
+        stf_handler,
+        params,
+        assembly_dict,
     )
-    observed = np.asarray(
-        observed_waveform_data[trace_index(paired_rows[saved_position])]
-    )
-    restore_checkpoint_runtime(
+    current_grid, state = _resume_gate(
         simulation,
-        stored,
-        observed,
-        np.asarray(waveform_metadata["time_ax_waveform"]),
+        donor,
+        saved,
+        saved_position,
+        positions,
+        paired_rows,
+        observed_waveform_data,
+        params,
+        assembly,
     )
-    if not hasattr(simulation, "_kinematic_reference"):
-        # Legacy local profiles are NOT a homogeneous reference: use the
-        # global checkpoint.
-        try:
-            reference = reference_from_state(
-                global_row["global_continuation_state"]
-            )
-        except ValueError as error:
-            reference = {"schema": 1, "unavailable_reason": str(error)}
-        ensure_reference(simulation, reference)
-    state = deepcopy(saved.get("adaptive_state"))
     if state is not None:
-        previous_optimizer = state.get("optimization_policy_fingerprint")
-        _adopt_optimizer_policy(state, params)
-        reference = np.asarray(
-            observed_waveform_data[trace_index(
-                paired_rows[positions[state["reference_idx_wave"]]]
-            )]
-        )
-        if not np.array_equal(
-            reference, state["reference_observed"], equal_nan=True,
-        ):
-            raise ValueError(
-                "Saved reference observation changed; resume refused."
-            )
-        if (
-            previous_optimizer is not None
-            and previous_optimizer != state[
-                "optimization_policy_fingerprint"
-            ]
-        ):
-            # Keep the unmodified continuation before the next pass
-            # overwrites it.
-            contents = pending_file.read_bytes()
-            backup = pending_file.with_name(
-                pending_file.name
-                + ".before_policy_"
-                + hashlib.sha256(contents).hexdigest()[:12]
-                + ".bak"
-            )
-            if not backup.exists():
-                backup.write_bytes(contents)
-            elif backup.read_bytes() != contents:
-                raise ValueError("Conflicting pending checkpoint backup.")
-            print(
-                "Adaptive previous pending checkpoint retained at"
-                f" {backup}.",
-                flush=True,
-            )
+        _resume_policy(state, params, simulation, results_pkl, start, saved_position)
     if start >= len(paired_rows):
-        print(
-            "Adaptive resume: all selected records already saved.",
-            flush=True,
-        )
+        print("Adaptive resume: all selected records already saved.", flush=True)
         return
     with Path(results_pkl).open("ab") as stream:
         run_sequence(
@@ -669,43 +667,30 @@ def resume_sequence(
             stream=stream,
             fingerprint=fingerprint,
             state=state,
+            current_grid=current_grid,
         )
 
 
 def resume_file(**kwargs):
-    """Keep only small progress metadata and the last full checkpoint in
-    memory.
-    """
-    path = Path(kwargs["results_pkl"])
+    """Retain the global seed, last inversion and latest geometry."""
     rows = []
-    last = None
-    for row in iter_result_rows(path):
+    donor = last = None
+    for row in iter_result_rows(Path(kwargs["results_pkl"])):
         if "global_best_misfit" in row:
             if last is not None:
-                raise ValueError(
-                    "A global row appears after local rows; adaptive"
-                    " stream is invalid."
-                )
+                raise ValueError("A global row appears after local rows")
             rows.append(row)
-        else:
-            if last is not None:
-                rows[-1] = {
-                    "idx_wave": last["idx_wave"],
-                    "forward_evaluated": last.get("forward_evaluated"),
-                    "adaptive_state": (
-                        {} if "adaptive_state" in last else None
-                    ),
-                }
-            rows.append(row)
-            last = row
-    # A None marker denotes a legacy local checkpoint and must not be
-    # upgraded silently.
-    if any(r.get("adaptive_state", 1) is None for r in rows):
-        raise ValueError(
-            "Legacy local records found. Use a new output folder for"
-            " adaptive inversion."
-        )
-    resume_sequence(
-        existing_rows=rows,
-        **kwargs
-    )
+            continue
+        if row.get("adaptive_state") is None:
+            raise ValueError(
+                "Legacy local records found. Start a new adaptive sequence."
+            )
+        if last is not None and last != donor:
+            rows[last] = adaptive_checkpoint.progress_fields(rows[last])
+        if row.get("forward_evaluated") is True:
+            if donor is not None:
+                rows[donor] = adaptive_checkpoint.progress_fields(rows[donor])
+            donor = len(rows)
+        last = len(rows)
+        rows.append(row)
+    resume_sequence(existing_rows=rows, **kwargs)

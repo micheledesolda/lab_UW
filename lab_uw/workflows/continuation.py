@@ -149,6 +149,10 @@ def assemble_saved_dds(
 ) -> dict:
     """Prepare the saved DDS geometry and layer means without propagation."""
     assembly = deepcopy(base_assembly)
+    column = params.get("thickness_column", "lt_ec_mm")
+    if saved_row.get("thickness_column", column) != column:
+        raise ValueError("Saved mechanical thickness column differs")
+    assembly["thickness_column"] = column
     update_assembly_dict_with_mech_data(assembly, paired_row)
 
     if is_global_result_row(saved_row):
@@ -172,29 +176,15 @@ def assemble_saved_dds(
             )
         )
 
-    fallback_c1 = float(global_row["best_gouge_velocity_1"])
-    fallback_c2 = float(global_row["best_gouge_velocity_2"])
-    fallback_damping = float(global_row["best_gouge_damping"])
-    assembly["gouge_velocity_1"] = _saved_layer_mean(
-        saved_row,
-        "gouge_1_velocity",
-        saved_row.get("avg_gouge_velocity", fallback_c1),
-    )
-    assembly["gouge_velocity_2"] = _saved_layer_mean(
-        saved_row,
-        "gouge_2_velocity",
-        saved_row.get("avg_gouge_velocity", fallback_c2),
-    )
-    assembly["gouge_damping_1"] = _saved_layer_mean(
-        saved_row,
-        "gouge_1_damping",
-        saved_row.get("avg_gouge_damping", fallback_damping),
-    )
-    assembly["gouge_damping_2"] = _saved_layer_mean(
-        saved_row,
-        "gouge_2_damping",
-        saved_row.get("avg_gouge_damping", fallback_damping),
-    )
+    for i in (1, 2):
+        speed = float(global_row[f"best_gouge_velocity_{i}"])
+        damping = float(global_row["best_gouge_damping"])
+        assembly[f"gouge_velocity_{i}"] = _saved_layer_mean(
+            saved_row, f"gouge_{i}_velocity", saved_row.get("avg_gouge_velocity", speed)
+        )
+        assembly[f"gouge_damping_{i}"] = _saved_layer_mean(
+            saved_row, f"gouge_{i}_damping", saved_row.get("avg_gouge_damping", damping)
+        )
 
     gouge_density = global_row.get("impedance_best_gouge_density_g_cm3")
     if gouge_density is None:
@@ -465,6 +455,8 @@ def _restore_optimizer(simulation, state, params, saved):
         raise ValueError("Material restart requires the saved optimizer policy")
     bounds = getattr(simulation, "material_velocity_bounds_cm_us", None)
     stop = saved.get("local_stopping") or {}
+    if saved.get("forward_evaluated") is False:
+        raise ValueError("A skipped observation has no optimizer to resume")
     if bounds is None or not stop.get("continuation"):
         raise ValueError("Material restart requires saved bounds and optimizer state")
     simulation._restart_material_velocity_bounds = bounds

@@ -1,30 +1,34 @@
 """A DDS checkpoint round trip without importing the driver."""
 
-from copy import deepcopy
 import os
-from pathlib import Path
 import pickle
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 import pytest
+from dds_fixtures import mechanical_record
+from test_effective_surface_modeler import _STF, _assembly
 
 from lab_uw.data_io.adaptive_results import (
-    build_global_result_row, load_pickle_stream, restore_checkpoint_runtime,
+    build_global_result_row,
+    load_pickle_stream,
+    restore_checkpoint_runtime,
     restore_local_continuation_state,
 )
 from lab_uw.execution.selection import update_assembly_dict_with_mech_data
 from lab_uw.modeling.geometry import (
-    compute_dds_travel_time, extended_dds_velocity_limits,
+    compute_dds_travel_time,
+    extended_dds_velocity_limits,
     with_common_gouge_density,
 )
 from lab_uw.processing.windows import direct_misfit_interval
 from lab_uw.workflows.continuation import _model_trace, rebuild_saved_model
 from lab_uw.workflows.dds import run_dds_forward
-from test_effective_surface_modeler import _assembly, _STF
 
 
 def _global_result(model, velocity):
@@ -95,10 +99,7 @@ def global_winner():
         receiver_handler=SimpleNamespace(spatial_function=np.array([0., 1.])),
     )
     assembly = _assembly(velocity)
-    update_assembly_dict_with_mech_data(assembly, SimpleNamespace(
-        records_na=42, uw_idx=0, time_s=11., rgt_lt_mm=.5, ec_disp_mm=.1,
-        normal_stress_MPa=4., shear_stress_MPa=3.,
-    ))
+    update_assembly_dict_with_mech_data(assembly, mechanical_record())
     result = _global_result(model, velocity)
     result.update(
         selected_material_model="elastic",
@@ -217,20 +218,9 @@ def test_elastic_global_row_published_before_local(
         global_material_search={"mode": "elastic"},
         best_gouge_density_g_cm3=2.4,
     )
-    drawings = []
-
-    def draw(row, path, **options):
-        assert path.name == "global_objective.png"
-        assert path.parent.name == "elastic_material_search"
-        saved, = load_pickle_stream(tmp_path / "synthetic.pkl")
-        assert row["rec_n"] == saved["rec_n"]
-        drawings.append(path)
-
+    draw = Mock()
     monkeypatch.setattr(material_maps, "plot_saved_objective", draw)
-    paired = pd.DataFrame([dict(
-        Index=0, records_na=42, uw_idx=0, time_s=11., rgt_lt_mm=.5,
-        ec_disp_mm=.1, normal_stress_MPa=4., shear_stress_MPa=3.,
-    )])
+    paired = pd.DataFrame([vars(mechanical_record())])
     handler = SimpleNamespace(
         waveform_data=stf.waveform_data[None, :], metadata=stf.metadata,
     )
@@ -248,29 +238,31 @@ def test_elastic_global_row_published_before_local(
         "source_gain_scan", "wave_difference_diagnostic",
     ):
         params[key]["enabled"] = False
-    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
+    monkeypatch.setattr(dds, "pair_with_mechanics", Mock(return_value=paired))
     monkeypatch.setattr(
-        driver, "global_search_homogeneus", lambda **_: result,
+        driver,
+        "global_search_homogeneus",
+        Mock(return_value=result),
     )
 
-    class LocalStarted(Exception):
-        pass
-
-    def check_publication(**kwargs):
-        row, = load_pickle_stream(tmp_path / "synthetic.pkl")
-        assert kwargs["simulation"] is result["simulation_handler"]
-        assert row["selected_material_model"] == "elastic"
-        assert len(drawings) == int(draw_map)
-        coarse = result["elastic_material_result"]["coarse"]
-        for target, source in _ELASTIC_ARRAY_FIELDS.items():
-            np.testing.assert_array_equal(row[target], coarse[source])
-        raise LocalStarted
-
-    monkeypatch.setattr(driver, "local_refine_waveform", check_publication)
-    with pytest.raises(LocalStarted):
+    local = Mock(side_effect=InterruptedError)
+    monkeypatch.setattr(driver, "local_refine_waveform", local)
+    with pytest.raises(InterruptedError):
         driver.process_uw_file(
-            tmp_path / "synthetic.tsv", handler, paired, stf, params, assembly,
+            tmp_path / "synthetic.tsv", handler, paired, stf, params, assembly
         )
+    (row,) = load_pickle_stream(tmp_path / "synthetic.pkl")
+    assert local.call_args.kwargs["simulation"] is result["simulation_handler"]
+    assert row["selected_material_model"] == "elastic"
+    assert draw.call_count == int(draw_map)
+    if draw_map:
+        plotted, path = draw.call_args.args
+        assert path.name == "global_objective.png"
+        assert path.parent.name == "elastic_material_search"
+        assert plotted["rec_n"] == row["rec_n"]
+    coarse = result["elastic_material_result"]["coarse"]
+    for target, source in _ELASTIC_ARRAY_FIELDS.items():
+        np.testing.assert_array_equal(row[target], coarse[source])
 
 
 def _check_independent_snapshot(row, result, accepted):
@@ -295,10 +287,7 @@ def _test_assembly(velocity, wave_type):
 
 def _round_trip(output, wave_type):
     base = _test_assembly(0.24, wave_type)
-    pair = SimpleNamespace(
-        records_na=42, uw_idx=0, time_s=11., rgt_lt_mm=.5, ec_disp_mm=.1,
-        normal_stress_MPa=4., shear_stress_MPa=3.,
-    )
+    pair = mechanical_record()
     params = dict(
         absorbing=False, frequency_cutoff=2.,
         embedding_mode="effective_surface", boundary_condition="free",

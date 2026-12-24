@@ -99,6 +99,7 @@ def _resume_checkpoint_state(
     stf_handler: UltrasonicDataHandler,
     params: dict[str, Any],
     prepared_assembly: dict[str, Any],
+    seed_grid=None,
 ) -> tuple[dict[str, Any], UltrasonicModeler, dict[str, Any]]:
     assembly, simulation = rebuild_saved_model(
         saved_row=saved_row,
@@ -116,7 +117,9 @@ def _resume_checkpoint_state(
         assembly = restore_local_continuation_state(
             simulation, stored_state, source_checked=True
         )
-        apply_checkpoint_runtime(simulation, stored_state["restart_runtime"])
+        apply_checkpoint_runtime(
+            simulation, stored_state["restart_runtime"], seed_grid=seed_grid
+        )
     continuation_state = (
         deepcopy(stored_state)
         if stored_state is not None
@@ -169,11 +172,12 @@ def _restore_lane_seeds(
     params,
     stf_handler,
 ):
-    def restore_at(position):
+    def restore_at(position, seed_grid=None):
         return restore(
             saved_row=completed.get(position, global_row),
             paired_row=paired_rows[position],
             prepared_assembly=seed_assemblies[position],
+            seed_grid=seed_grid,
         )
 
     assembly, simulation, anchor_state = restore_at(anchor)
@@ -187,7 +191,7 @@ def _restore_lane_seeds(
     for spec in specs:
         predecessor = spec.pop("predecessor")
         if predecessor not in states:
-            _, _, states[predecessor] = restore_at(predecessor)
+            _, _, states[predecessor] = restore_at(predecessor, simulation.grid_handler)
         spec["continuation_state"] = states[predecessor]
     return assembly, simulation
 

@@ -209,6 +209,26 @@ def test_valid_resume_only_appends_missing_records(
     missing = {41, 47, 52, 57, 64} - original_records
     appended = [row["rec_n"] for row in rows[1 + len(original_records) :]]
     assert sorted(appended) == sorted(missing)
+    # Different lanes can have different estimates, but this thickness ramp
+    # must preserve the seed phase and the mounted operators in both layouts.
+    reference = {
+        row["rec_n"]: row["local_continuation_state"]
+        for row in load_pickle_stream(source)[1:]
+    }
+    for row in rows[1:]:
+        actual = row["local_continuation_state"]
+        expected = reference[row["rec_n"]]
+        for key in (
+            "grid_spatial_axis",
+            "source_spatial_function",
+            "receiver_spatial_function",
+        ):
+            np.testing.assert_array_equal(actual[key], expected[key])
+        for key in ("dx", "layer_starts"):
+            np.testing.assert_equal(
+                actual["restart_runtime"]["grid"][key],
+                expected["restart_runtime"]["grid"][key],
+            )
     run(path, workers)
     assert path.read_bytes() == completed
     assert source.read_bytes() == source_bytes
@@ -260,6 +280,8 @@ def test_record_10938_mechanical_columns_and_restart():
     assert float(row["rgt_lt_mm"]) == pytest.approx(0.790646702)
     assert float(row["lt_ec_mm"]) == pytest.approx(0.840428942)
     assert compute_dds_travel_time(assembly) == pytest.approx(19.227504071661237)
+    assert assembly["thickness_column"] == "lt_ec_mm"
+    assembly["thickness_column"] = "rgt_lt_mm"
     record = SimpleNamespace(uw_idx=0, **{k: float(v) for k, v in row.items()})
     selection.update_assembly_dict_with_mech_data(assembly, record)
     medium = physical_dds(json.loads(json.dumps(assembly)))
@@ -275,6 +297,9 @@ def test_record_10938_mechanical_columns_and_restart():
     assert physical_dds(trial).total_gouge_thickness_cm == pytest.approx(0.15)
     assert assembly["sample_dimensions"] == list(medium.layer_thicknesses_cm)
     del record.rgt_lt_mm
+    with pytest.raises(ValueError, match="rgt_lt_mm"):
+        selection.update_assembly_dict_with_mech_data(assembly, record)
+    assembly["thickness_column"] = "lt_ec_mm"
     selection.update_assembly_dict_with_mech_data(assembly, record)
     assert assembly["thickness_column"] == "lt_ec_mm"
     assert physical_dds(assembly).length_cm == pytest.approx(6.39808578846)

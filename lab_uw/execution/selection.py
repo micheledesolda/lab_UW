@@ -295,6 +295,7 @@ def resume_identity(
     }
     if "block_identity" in params:
         configuration["block_identity"] = params["block_identity"]
+        configuration["thickness_column"] = params.get("thickness_column", "lt_ec_mm")
     preselection = params.get("_adaptive_preselection")
     if preselection is not None:
         inputs_digest = preselection.get("inputs_digest")
@@ -714,14 +715,19 @@ def annotate_global(row, paired_rows, waveform_metadata, stf, params, data):
 
 def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
     """Update the DDS assembly from one synchronized record."""
-    # Both measurements refer to one layer. Keep the historical preference.
-    column = "rgt_lt_mm" if hasattr(mech_data, "rgt_lt_mm") else "lt_ec_mm"
-    thickness = getattr(mech_data, column) / 10.0
-    if "physical_blocks" in assembly_dict:
-        if not np.isfinite(thickness) or thickness <= 0:
-            raise ValueError(f"{column} must be finite and positive")
-        assembly_dict["thickness_column"] = column
-        assembly_dict["measured_thickness_cm"] = thickness
+    column = assembly_dict.get("thickness_column", "lt_ec_mm")
+    if column not in ("lt_ec_mm", "rgt_lt_mm"):
+        raise ValueError("Invalid thickness_column")
+    value = getattr(mech_data, column, None)
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.number)
+    ):
+        raise ValueError(f"Missing or invalid single-layer measurement {column}")
+    thickness = float(value) / 10.0
+    if not np.isfinite(thickness) or thickness <= 0:
+        raise ValueError(f"{column} must be finite and positive")
+    assembly_dict["thickness_column"] = column
+    assembly_dict["measured_thickness_cm"] = thickness
     displacement = getattr(
         mech_data, "ec_disp_mm", getattr(mech_data, "lp_disp_mm", None)
     )
@@ -905,6 +911,7 @@ def resolve_mechanical_interval(
                 paired,
                 parse_interval=_interval,
                 paired_mask=_paired_interval_mask,
+                thickness_column=settings.get("thickness_column", "lt_ec_mm"),
             )
         else:
             selected = chooser(mechanical, paired)
@@ -932,6 +939,7 @@ def select_mechanical_records(
     settings = params.get("mechanical_selection", {})
     if not settings.get("enabled", False):
         return paired
+    settings["thickness_column"] = params.get("thickness_column", "lt_ec_mm")
     start, end = resolve_mechanical_interval(
         mechanical, paired, settings, chooser=chooser, write=write
     )

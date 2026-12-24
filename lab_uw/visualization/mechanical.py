@@ -36,10 +36,13 @@ def plot_shear_stress(stress: Axes, time: np.ndarray, paired: DataFrame) -> None
 
 
 def plot_mechanical_series(
-    axis: Axes, times: np.ndarray, mechanical: DataFrame
+    axis: Axes,
+    times: np.ndarray,
+    mechanical: DataFrame,
+    thickness_column: str = "lt_ec_mm",
 ) -> None:
     """Overlay the measurements with independent, padded physical scales."""
-    thickness = "rgt_lt_mm" if "rgt_lt_mm" in mechanical else "lt_ec_mm"
+    thickness = thickness_column
     series = [
         ("shear_stress_MPa", "Shear stress [MPa]", "tab:blue", "right", True),
         ("normal_stress_MPa", "Normal stress [MPa]", "tab:orange", "right", False),

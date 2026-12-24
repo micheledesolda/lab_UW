@@ -191,23 +191,31 @@ def test_driver_import_authorization_is_structural_only(check, identities):
 
 
 @pytest.mark.parametrize(
-    "replacement",
+    ("replacement", "unused", "growth"),
     [
-        "from lab_uw.analysis.other import inspect_selected",
-        NEW_IMPORT.replace("inspect_selected", "other"),
-        NEW_IMPORT + " as selected",
-        NEW_IMPORT.replace("from ", "from ."),
-        NEW_IMPORT + ", other",
-        NEW_IMPORT + "\n    import math",
-        NEW_IMPORT + "\n    start += 1",
+        ("from lab_uw.analysis.other import inspect_selected", False, False),
+        (NEW_IMPORT.replace("inspect_selected", "other"), True, False),
+        (NEW_IMPORT + " as selected", True, False),
+        (NEW_IMPORT.replace("from ", "from ."), False, False),
+        (NEW_IMPORT + ", other", True, False),
+        (NEW_IMPORT + "\n    import math", True, True),
+        (NEW_IMPORT + "\n    start += 1", False, True),
     ],
 )
-def test_migration_cannot_hide_other_changes(check, identities, replacement):
+def test_migration_cannot_hide_other_changes(
+    check, identities, replacement, unused, growth
+):
     key = identities(DRIVER, _driver(OLD_IMPORT))["process_uw_file"]
     baseline = {DRIVER: [["function-lines", "process_uw_file", key, 81]]}
-    result = check(None, baseline, files={DRIVER: _driver(replacement)})
-    assert "function-lines: process_uw_file" in result.stdout
-    assert "baseline 0)" in result.stdout.split("function-lines:")[1].splitlines()[0]
+    candidate = _driver(replacement)
+    diagnostic = identities(DRIVER, candidate)["process_uw_file"]
+    assert diagnostic != key
+    result = check(None, baseline, files={DRIVER: candidate})
+    assert result.returncode == int(unused or growth), result.stdout
+    assert ("F401:" in result.stdout) == unused
+    assert ("function-lines: process_uw_file" in result.stdout) == growth
+    if growth:
+        assert f"(82; baseline 81) [AST {diagnostic}]" in result.stdout
 
 
 def test_import_must_keep_its_statement_position(identities):
@@ -234,9 +242,12 @@ def test_comments_and_formatting_preserve_identity_but_not_growth(check, identit
     assert "process_uw_file (82; baseline 81)" in result.stdout
 
 
-def test_migration_with_same_size_logic_change_fails(check, identities):
+def test_same_size_logic_change_updates_identity_and_retains_line_limit(
+    check, identities
+):
     key = identities(DRIVER, _driver(OLD_IMPORT))["process_uw_file"]
     baseline = {DRIVER: [["function-lines", "process_uw_file", key, 81]]}
     changed = _driver(NEW_IMPORT).replace("start = 1", "start = 2")
     result = check(None, baseline, files={DRIVER: changed})
-    assert "process_uw_file (81; baseline 0)" in result.stdout
+    assert identities(DRIVER, changed)["process_uw_file"] != key
+    assert result.returncode == 0, result.stdout

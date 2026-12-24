@@ -1,6 +1,7 @@
 {
   "control": "../experiments/dds.json",
   "record": 10938,
+  "thickness_column": "rgt_lt_mm",
   "gouge": {
     "velocity_cm_us": 0.135,
     "density_g_cm3": 2.5,

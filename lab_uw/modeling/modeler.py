@@ -15,6 +15,7 @@ from lab_uw.inversion.objective import (
 from lab_uw.modeling import geometry, operators
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.fd1d import (
+    _stable_material_coefficients,
     discrete_model_gradient_1d_kelvin_voigt,
     interpolation_adjoint,
     receiver_adjoint,
@@ -555,10 +556,14 @@ class UltrasonicModeler:
         )
 
     def with_medium(
-        self, next_medium: DDS, transfer: str = "affine"
+        self,
+        next_medium: DDS,
+        transfer: str = "affine",
+        *,
+        hysteresis_grid: Grid1D | None = None,
     ) -> "UltrasonicModeler":
         """Prepare an independent DDS chain before fitting the next observation."""
-        grid = self.grid_handler.adapt(next_medium)
+        grid = self.grid_handler.adapt(next_medium, hysteresis_grid=hysteresis_grid)
         fields = self.velocity_model_handler.transfer_to(grid, method=transfer)
         source = self.source_handler.transfer_to(grid)
         receiver = self.receiver_handler.transfer_to(grid)
@@ -567,16 +572,17 @@ class UltrasonicModeler:
             raise ValueError("Inconsistent FD sampling or embedding")
         if grid.cmin is not None and fields.velocity_array.min() < grid.cmin:
             raise ValueError("Spatial resolution requires a finer grid")
-        if (
-            fields.velocity_array.max() > clock.max_velocity
-            or fields.damping_array.max() > clock.maximum_nu
-            or clock.dt > clock.maximum_dt
-        ):
+        if not 0 < clock.dt <= clock.maximum_dt:
             raise ValueError("Transferred fields exceed the stability bounds")
-        if (
-            source.time_function.shape != clock.simulation_time.shape
-            or not np.isfinite(source.time_function).all()
-        ):
+        _stable_material_coefficients(
+            np.asarray(fields.velocity_array, dtype=float),
+            np.asarray(fields.damping_array, dtype=float),
+            np.asarray(fields.density_array, dtype=float),
+            float(grid.dx),
+            float(clock.dt),
+        )
+        stf = source.time_function
+        if stf.shape != clock.simulation_time.shape or not np.isfinite(stf).all():
             raise ValueError("Source samples do not match simulation time")
         result = UltrasonicModeler()
         result.medium = next_medium
@@ -605,6 +611,25 @@ class UltrasonicModeler:
             "store_wavefield",
         ):
             setattr(result, key, deepcopy(getattr(self, key)))
+        for key in (
+            "observation_gain",
+            "trace_scale",
+            "reference_trace_scale",
+            "amplitude_scale_mode",
+            "normalize_waveform",
+            "_kinematic_reference",
+            "source_receiver_config",
+            "source_amplitude",
+            "global_material_search",
+            "independent_velocity_lower_bound_cm_us",
+            "adaptive_signal_mask",
+            "adaptive_noise_mask",
+            "adaptive_previous_accepted_misfit",
+            "adaptive_reference_observed",
+        ):
+            if hasattr(self, key):
+                setattr(result, key, deepcopy(getattr(self, key)))
+        result.sample_dimensions = list(next_medium.layer_thicknesses_cm)
         result.wavefield_forward = None
         result.synthetic_waveform = result.raw_synthetic_waveform = None
         result.misfit = None

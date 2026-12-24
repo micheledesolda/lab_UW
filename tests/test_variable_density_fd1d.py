@@ -132,5 +132,37 @@ class VariableDensityFiniteDifferenceTests(unittest.TestCase):
         self.assertAlmostEqual(reflected_peak_time - incident_peak_time, 8.0, delta=0.04)
 
 
+def test_transfer_uses_density_dependent_stability_without_forward():
+    from unittest.mock import patch
+
+    import pytest
+    from test_grid_adaptation import prepared
+
+    model = prepared(frequency=2.5, max_velocity=0.6)
+    clock = model.sim_time_handler
+    assert (clock.dx, clock.dt, clock.maximum_nu) == (0.01, 0.005, 0.0005)
+    fields = model.velocity_model_handler
+    fields.velocity_array.fill(0.6)
+    fields.damping_array.fill(0.0006)
+    fields.density_array.fill(1.0)
+    target = model.medium.with_gouge_thicknesses(0.2, 0.2)
+    with patch("lab_uw.modeling.modeler.propagate_receiver_trace") as forward:
+        candidate = model.with_medium(target)  # S = 0.15
+        np.testing.assert_allclose(
+            candidate.velocity_model_handler.damping_array, 0.0006
+        )
+        fields.damping_array.fill(clock.maximum_nu)
+        fields.density_array[0] = 16.0
+        before = fields.density_array.copy()
+        with pytest.raises(ValueError, match=r"stability number 1\.19 > 1"):
+            model.with_medium(target)
+        forward.assert_not_called()
+    assert model.velocity_model_handler is fields
+    assert model.medium.gouge1.length_cm == 0.125
+    np.testing.assert_array_equal(fields.density_array, before)
+    np.testing.assert_array_equal(fields.damping_array, clock.maximum_nu)
+    np.testing.assert_array_equal(fields.velocity_array, 0.6)
+
+
 if __name__ == "__main__":
     unittest.main()

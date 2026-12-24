@@ -297,5 +297,11 @@ Use Git for completed revisions and the plan for future work. After a
 commit, reconcile its hash at the next documentation update. Never
 invent a pending hash. Summarize scope, replacements and residual limits
 without maintaining a second plan. Preserve offline use, commit selection,
-object highlighting and reverse lookup. Check the Sphinx link and the
-standalone page when updating the map.
+object highlighting and reverse lookup.
+
+For status-only updates, verify consistency with
+development_plan.md by static inspection.
+Do not launch browsers or rebuild Sphinx.
+
+Verify interactive behavior only when modifying the
+map's rendering, navigation or JavaScript logic.

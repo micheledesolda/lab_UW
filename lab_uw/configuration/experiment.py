@@ -511,6 +511,9 @@ def _runtime_parameters(resolved, polarization, analysis, machine, name):
     from lab_uw.inversion.local_setup import observation_gain
 
     observation_gain(params)
+    column = params.setdefault("thickness_column", "lt_ec_mm")
+    if column not in ("lt_ec_mm", "rgt_lt_mm"):
+        raise ValueError("Expected lt_ec_mm or rgt_lt_mm for thickness_column")
     experiment = resolved["experiment"]
     hardware = ("wave_type", "side1", "side2", "tx_sensor", "rx_sensor")
     pulse = """source_amplitude stf_machine stf_experiment stf_name

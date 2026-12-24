@@ -1,6 +1,6 @@
-"""Build the checkpoint fields shared by the adaptive runners."""
+"""Validate adaptive history and build checkpoint fields."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 
@@ -78,3 +78,89 @@ def require_profile_domain(saved_axis, saved_profile, endpoints, quantity: str) 
             f"cannot resume {quantity}: rebuilt and saved domains differ by "
             f"{endpoint_error:.6g} cm"
         )
+
+
+def validate_history_prefix(
+    existing_rows: Sequence[dict[str, Any]],
+    global_row: dict[str, Any],
+    positions: Mapping[int, int],
+    *,
+    preselected: bool,
+) -> tuple[int, int, dict[str, Any]]:
+    """Return seed position, next position and last completed record."""
+    anchor = positions[int(global_row["idx_wave"])]
+    if preselected and anchor != 0:
+        raise ValueError("The global seed must use the first preselected wave.")
+    local = [r for r in existing_rows if "global_best_misfit" not in r]
+    completed = []
+    for r in local:
+        if preselected and r.get("forward_evaluated") is False:
+            raise ValueError(
+                "This stream contains preselected waves previously reused "
+                "without inversion. Use a new output directory to invert "
+                "the complete preselection."
+            )
+        if "adaptive_state" not in r:
+            raise ValueError("Legacy and adaptive local records cannot be mixed.")
+        completed.append(positions[int(r["idx_wave"])])
+    if completed != list(range(anchor, anchor + len(completed))):
+        raise ValueError(
+            "Adaptive pickle must contain one chronological prefix without"
+            " duplicates or gaps."
+        )
+    saved = local[-1] if local else global_row
+    return anchor, anchor + len(completed), saved
+
+
+def select_resume_checkpoint(
+    pending_rows: Sequence[dict[str, Any]] | None,
+    saved: dict[str, Any],
+    positions: Mapping[int, int],
+    anchor: int,
+    start: int,
+    fingerprint: str,
+) -> tuple[dict[str, Any], int]:
+    """Validate the selected checkpoint, preferring a batch at the next position."""
+    saved_position = positions[int(saved["idx_wave"])]
+    if pending_rows is not None:
+        if len(pending_rows) != 1:
+            raise ValueError("Expected one pending adaptive checkpoint.")
+        (pending,) = pending_rows
+        pending_position = positions[int(pending["idx_wave"])]
+        if pending["adaptive_state"]["fingerprint"] != fingerprint:
+            raise ValueError("Pending adaptive criteria changed; resume refused.")
+        if pending_position == start:
+            saved = pending
+            saved_position = pending_position
+        elif pending_position > start:
+            raise ValueError(
+                "Pending adaptive checkpoint is not the next selected waveform."
+            )
+    saved_state = saved.get("adaptive_state") or {}
+    if saved_state and saved_state["fingerprint"] != fingerprint:
+        raise ValueError("Saved adaptive state fingerprint differs.")
+    if start > anchor and saved_state.get("optimization_revision") != 3:
+        raise ValueError("Saved reference predates the material optimizer.")
+    return saved, saved_position
+
+
+def find_profile_donor(
+    rows: Sequence[dict[str, Any]], saved: dict[str, Any]
+) -> dict[str, Any]:
+    """Find the last actually inverted acquisition across a run of skips."""
+    if saved.get("forward_evaluated") is not False:
+        return saved
+    origin = saved["adaptive_state"]["reference_idx_wave"]
+    for row in reversed(rows):
+        if row["idx_wave"] == origin and row.get("forward_evaluated") is True:
+            return row
+    raise ValueError("Missing inverted profile donor for skipped record")
+
+
+def progress_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep only the fields needed to verify the chronological prefix."""
+    return dict(
+        idx_wave=row["idx_wave"],
+        forward_evaluated=row.get("forward_evaluated"),
+        adaptive_state={},
+    )

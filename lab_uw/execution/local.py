@@ -2,8 +2,9 @@
 
 from collections import Counter
 from collections.abc import Callable, Sequence
+from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, Union
+from typing import Any, Dict
 
 import numpy as np
 
@@ -33,36 +34,35 @@ def build_local_inversion_lanes(
     ]
 
 
-def local_refine_waveform(
-    outfile_name: str,
-    params: Dict[str, Any],
-    assembly_dict: Dict[str, Any],
-    simulation: UltrasonicModeler,
-    stf_handler: UltrasonicDataHandler,
-) -> Dict[str, Union[float, np.ndarray, None]]:
-    """Refine the accepted model on the current waveform."""
+def _record_candidate(accepted, assembly, current_grid, resume):
+    """Keep exact restarts on their saved mesh and adapt fresh DDS problems once."""
+    if resume is not None or accepted.medium is None:
+        if list(accepted.sample_dimensions) != list(assembly["sample_dimensions"]):
+            raise ValueError("Geometry change requires a prepared physical DDS")
+        candidate = deepcopy(accepted)
+    else:
+        medium = accepted.medium.with_gouge_thicknesses(
+            assembly["gouge_thickness_1"], assembly["gouge_thickness_2"]
+        )
+        candidate = accepted.with_medium(medium, hysteresis_grid=current_grid)
+    candidate.assembly_dict = deepcopy(assembly)
+    candidate.observed_waveform = accepted.observed_waveform.copy()
+    candidate.model_reuse_diagnostics = None
+    if resume is None:
+        vars(candidate).pop("_restart_material_velocity_bounds", None)
+        candidate.optimization_resume_state = None
+        candidate.local_inversion_history = []
+        candidate.local_stop_diagnostics = None
+    else:
+        candidate._restart_material_velocity_bounds = (
+            candidate.material_velocity_bounds_cm_us
+        )
+    return candidate
 
-    # ADAPTIVE_REUSE_WITHOUT_FORWARD_V1
-    if params.get("_adaptive_reuse", False):
-        from lab_uw.execution.reuse import reuse_without_forward
 
-        return reuse_without_forward(simulation, assembly_dict, params)
-    simulation.model_reuse_diagnostics = None
-
-    from lab_uw.inversion.local_setup import (
-        MaterialInversionConfig,
-        configure_local_optimizer,
-    )
-    from lab_uw.inversion.medium_properties import (
-        MaterialInversion,
-        prepare_record_geometry,
-    )
-
-    objective, misfit_interval = _local_window(
-        simulation, stf_handler, assembly_dict, params
-    )
-    settings = MaterialInversionConfig.from_experiment(params, objective=objective)
-    observation = UltrasonicDataHandler(
+def _record_observation(simulation, assembly_dict, params):
+    """Select the observed trace and retain the acquisition clock and identity."""
+    return UltrasonicDataHandler(
         simulation.observed_waveform,
         dict(
             time_ax_waveform=simulation.observed_time,
@@ -75,17 +75,63 @@ def local_refine_waveform(
             frequency_cutoff_mhz=params["frequency_cutoff"],
         ),
     )
-    inversion = MaterialInversion(simulation, observation, misfit_interval, settings)
-    simulation.misfit_interval = misfit_interval
-    prepare_record_geometry(simulation, assembly_dict)
-    configure_local_optimizer(simulation, params)
-    inversion.run_local()
-    local_spectral_result = _local_products(
-        simulation, params, assembly_dict, outfile_name
+
+
+def local_refine_waveform(
+    outfile_name: str,
+    params: Dict[str, Any],
+    assembly_dict: Dict[str, Any],
+    simulation: UltrasonicModeler,
+    stf_handler: UltrasonicDataHandler,
+    *,
+    current_grid=None,
+) -> dict[str, Any]:
+    """Prepare an independent record before either reuse or local inversion."""
+    from lab_uw.inversion.local_setup import (
+        MaterialInversionConfig,
+        configure_local_optimizer,
+    )
+    from lab_uw.inversion.medium_properties import (
+        MaterialInversion,
+        material_constraints,
     )
 
-    # Layer means predict arrival times. The next solve starts from the
-    # full nodal profiles.
+    accepted = simulation
+    if (
+        params.get("_adaptive_reuse")
+        and params.get("_adaptive_resume_monitor") is not None
+    ):
+        raise ValueError("A skipped record cannot resume an optimizer")
+    simulation = _record_candidate(
+        accepted, assembly_dict, current_grid, params.get("_adaptive_resume_monitor")
+    )
+    if params.get("_adaptive_reuse", False):
+        from lab_uw.execution.reuse import reuse_without_forward
+
+        settings = MaterialInversionConfig.from_experiment(params, iterations=0)
+        _, _, bounds = material_constraints(simulation, settings)
+        simulation.material_velocity_bounds_cm_us = bounds
+        reuse_without_forward(simulation, assembly_dict, params, accepted, settings)
+        local_spectral_result = None
+    else:
+        objective, misfit_interval = _local_window(
+            simulation, stf_handler, assembly_dict, params
+        )
+        settings = MaterialInversionConfig.from_experiment(params, objective=objective)
+        observation = _record_observation(simulation, assembly_dict, params)
+        inversion = MaterialInversion(
+            simulation, observation, misfit_interval, settings
+        )
+        simulation.misfit_interval = misfit_interval
+        configure_local_optimizer(simulation, params)
+        inversion.run_local()
+        if inversion.diagnostics["reason"] == "numerical_failure":
+            raise FloatingPointError("Local material optimizer failed")
+        local_spectral_result = _local_products(
+            simulation, params, assembly_dict, outfile_name
+        )
+
+    # Only arrival-time prediction uses means. The donor retains all nodes.
     model = simulation.velocity_model_handler
     idx_dict = model.idx_dict
     for layer_number in (1, 2):
@@ -97,6 +143,7 @@ def local_refine_waveform(
             np.mean(model.damping_array[layer_indices])
         )
 
+    simulation.assembly_dict = deepcopy(assembly_dict)
     return {
         "best_gouge_velocity": assembly_dict["gouge_velocity_1"],
         "best_gouge_damping": assembly_dict["gouge_damping_1"],

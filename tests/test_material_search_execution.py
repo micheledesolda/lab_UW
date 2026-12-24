@@ -184,7 +184,7 @@ def _observations(mode, params, calibrated, request, dds):
                 uw_idx=1,
                 time_s=11.0,
                 uw_time_s=11.1,
-                rgt_lt_mm=0.5,
+                lt_ec_mm=0.5,
                 ec_disp_mm=0.1,
                 normal_stress_MPa=4.0,
                 shear_stress_MPa=3.0,
@@ -551,6 +551,7 @@ def test_physical_modes_with_dds_forward_and_restart(
         )
     result = local_refine_waveform("synthetic", params, assembly, model, stf)
 
+    model = result["simulation_handler"]
     _verify_local(mode, calibrated, model, seed_density, pure, fixed)
     local_row = build_local_result_row(42, assembly, model, result)
     assert local_row["uw_acquisition_time_s"] == 11.1

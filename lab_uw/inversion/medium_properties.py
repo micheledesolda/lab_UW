@@ -5,52 +5,66 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from copy import deepcopy
+from hashlib import sha256
 from typing import Any
 
 import numpy as np
 
-from lab_uw.modeling import geometry
 from lab_uw.modeling.fd1d import sample_receiver
 
 from .kinematics import ensure_reference, update_model_kinematics
 from .local_setup import MaterialInversionConfig
 from .objective import _waveform_interval_indices, relative_waveform_objective
 from .optimizer import make_optimizer
-from .parameters import parameterization, pure_gouge_indices
+from .parameters import (
+    material_selection,
+    parameterization,
+    policy_changes,
+    policy_digest,
+    pure_gouge_indices,
+)
 
 
-def prepare_record_geometry(model: Any, assembly: dict) -> np.ndarray:
-    """Apply the historical DDS contraction before binding a local problem."""
-    ensure_reference(model)
+def material_constraints(model: Any, settings: MaterialInversionConfig) -> tuple:
+    """Resolve active nodes and physical bounds on this partition without a solve."""
     material = model.velocity_model_handler
-    grid = model.grid_handler
-    source, receiver = model.source_handler, model.receiver_handler
-    assembly, indices, x, v, nu, tx, rx, removed = (
-        geometry.shrink_grid_if_gouge_shrinks(
-            assembly_dict=assembly,
-            idx_dict=material.idx_dict,
-            spatial_axis=grid.spatial_axis,
-            dx=grid.dx,
-            velocity_model=material.velocity_array,
-            damping_model=material.damping_array,
-            source_spatial_function=source.spatial_function,
-            receiver_spatial_function=receiver.spatial_function,
-        )
-    )
-    model.assembly_dict = assembly
-    if removed.size:
-        density = np.delete(material.density_array, removed)
-        grid.spatial_axis = material.x = x
-        grid.total_grid_points = x.size
-        material.idx_dict = indices
-        material.velocity_array, material.damping_array, material.density_array = (
-            v,
-            nu,
-            density,
-        )
-        source.spatial_function, receiver.spatial_function = tx, rx
-        model.wavefield_forward = None
-    return removed
+    policy = settings.numerical_policy()
+    if policy.get("material_mode") == "elastic" and np.any(material.damping_array):
+        raise ValueError("Elastic inversion requires zero damping")
+    if settings.invert_density and model.geometry_type != "dds":
+        raise ValueError("Density inversion requires DDS")
+    indices = material.idx_dict
+    regions = _material_update_indices(model.geometry_type, indices)
+    v = material.velocity_array
+    bounds = _material_velocity_bounds(model, v, regions, indices, len(v), policy)
+    if not np.all((bounds[0] <= v) & (v <= bounds[1])):
+        raise ValueError("Material velocity outside physical bounds")
+    pure = None
+    if settings.invert_density:
+        pure = pure_gouge_indices(indices)
+        rho = material.density_array[pure]
+        lo, hi = policy["density_bounds_g_cm3"]
+        if not pure.size or not np.all((rho >= lo) & (rho <= hi)):
+            raise ValueError("Gouge density outside density_bounds_g_cm3")
+    return regions, pure, bounds
+
+
+def _digest_value(digest, value):
+    """Hash nested numerical checkpoint data independently of array ownership."""
+    digest.update(type(value).__name__.encode())
+    if isinstance(value, dict):
+        for key in sorted(value):
+            _digest_value(digest, key)
+            _digest_value(digest, value[key])
+    elif isinstance(value, (tuple, list)):
+        for item in value:
+            _digest_value(digest, item)
+    elif isinstance(value, np.ndarray):
+        digest.update(repr((value.dtype.str, value.shape)).encode())
+        digest.update(value.tobytes())
+    else:
+        digest.update(repr(value).encode())
+    digest.update(b"\x00")
 
 
 class MaterialInversion:
@@ -129,17 +143,12 @@ class MaterialInversion:
                 "Projected material search requires effective_surface"
             )
         policy = self.settings.numerical_policy()
-        if policy.get("material_mode") == "elastic" and np.any(
-            self.material.damping_array
-        ):
-            raise ValueError("Elastic inversion requires zero damping")
-        if self.settings.invert_density and m.geometry_type != "dds":
-            raise ValueError("Density inversion requires DDS")
+        regions, pure, self.bounds = material_constraints(m, self.settings)
         ensure_reference(m)
-        indices = self.material.idx_dict
-        regions = _material_update_indices(m.geometry_type, indices)
         v = self.material.velocity_array
-        self.bounds = _material_velocity_bounds(m, v, regions, indices, len(v), policy)
+        resume = getattr(m, "optimization_resume_state", None)
+        if resume is not None:
+            self._verify_resume(resume)
         if self.settings.n_iterations:
             self.optimizer = make_optimizer(
                 policy,
@@ -149,13 +158,89 @@ class MaterialInversion:
                 *self.bounds,
                 True,
                 True,
-                resume=getattr(m, "optimization_resume_state", None),
+                resume=resume,
                 density_model=self.material.density_array,
-                density_regions=pure_gouge_indices(indices)
-                if self.settings.invert_density
-                else None,
+                density_regions=pure,
             )
         self.policy = policy
+
+    def _checkpoint_identity(self, continuation, *, policy=None):
+        """Bind optimizer memory to the accepted fields, instrument and observation."""
+        m = self.modeler
+        grid = m.grid_handler
+        clock = m.sim_time_handler
+        digest = sha256()
+        _digest_value(
+            digest,
+            (
+                self.data,
+                self.interval,
+                self.settings.gain_identity,
+                self.settings.spectral_gamma,
+                self.settings.taper_fraction,
+                self.settings.numerical_policy() if policy is None else policy,
+                getattr(m, "sample_dimensions", None),
+                getattr(m, "assembly_dict", {}).get("thickness_column"),
+                getattr(m, "assembly_dict", {}).get("measured_thickness_cm"),
+                getattr(m, "assembly_dict", {}).get("rec_n"),
+                getattr(m, "source_receiver_config", None),
+                self.bounds,
+                self.material.velocity_array,
+                self.material.damping_array,
+                self.material.density_array,
+                self.material.idx_dict,
+                grid.spatial_axis,
+                grid.dx,
+                getattr(grid, "layer_starts", None),
+                m.observed_time,
+                clock.simulation_time,
+                clock.dt,
+                m.source_handler.spatial_function,
+                m.source_handler.time_function,
+                m.receiver_handler.spatial_function,
+                tuple(
+                    getattr(m, name, None)
+                    for name in (
+                        "wave_type",
+                        "geometry_type",
+                        "embedding_mode",
+                        "boundary_condition",
+                        "boundary_impedance",
+                        "source_injection",
+                        "receiver_quantity",
+                        "absorbing",
+                        "source_calibration",
+                    )
+                ),
+                {k: v for k, v in continuation.items() if k != "problem_identity"},
+            ),
+        )
+        return digest.hexdigest()
+
+    def _verify_resume(self, resume):
+        """Reject a different problem before restoring any optimizer memory."""
+        if not self.settings.n_iterations or not isinstance(resume, dict):
+            raise ValueError("Expected an optimizer checkpoint and positive budget")
+        if resume.get("active_parameters") != self.settings.active_parameters:
+            raise ValueError("Missing or incompatible material checkpoint selection")
+        authorization = vars(self.modeler).pop("_adaptive_policy_change", None)
+        current = self.settings.numerical_policy()
+        saved = resume.get("policy")
+        identity = resume.get("problem_identity")
+        if authorization is None:
+            expected = self._checkpoint_identity(resume)
+        else:
+            expected = self._checkpoint_identity(resume, policy=saved)
+        if identity != expected:
+            raise ValueError("Incompatible or incomplete material optimizer checkpoint")
+
+        if authorization is not None:
+            requested = (identity, policy_digest(saved), policy_digest(current))
+            if authorization != requested or material_selection(
+                saved
+            ) != material_selection(current):
+                raise ValueError("Incompatible adaptive optimizer checkpoint")
+            policy_changes(saved, current)
 
     def _objective(self, prediction, *, gradient=False):
         result = relative_waveform_objective(
@@ -382,6 +467,9 @@ class MaterialInversion:
             self.diagnostics = self.optimizer.finish(
                 reason, getattr(self.modeler, "optimization_noise_level", None)
             )
+            state = self.diagnostics["continuation"]
+            state["active_parameters"] = self.settings.active_parameters
+            state["problem_identity"] = self._checkpoint_identity(state)
         self.modeler.local_stop_diagnostics = self.diagnostics
 
     def _finish(self, reason):

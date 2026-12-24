@@ -219,6 +219,7 @@
   "forward": {
     "absorbing": false,
     "embedding_mode": "effective_surface",
+    "thickness_column": "lt_ec_mm",
     "boundary_condition": "free",
     "source_injection": "body_force",
     "receiver_quantity": "velocity",

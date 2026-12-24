@@ -386,12 +386,9 @@ control-depth = 3
     "physical_dds",
     "_dds_densities",
     "build_material_model",
-    "_contraction_indices",
-    "shrink_grid_if_gouge_shrinks",
     "compute_dds_travel_time",
     "_dds_assembly_velocities",
     "with_dds_gouge_thicknesses",
-    "_retained_indices",
     "stiffness_ramp_travel_time",
 ]
 "lab_uw/modeling/operators.py" = [
@@ -406,6 +403,7 @@ control-depth = 3
     "EffectiveSurfaceModelerTests.test_local_inversion_keeps_first_record_amplitude_calibration",
 ]
 "tests/test_grid_adaptation.py" = [
+    "test_direct_transfer_uses_published_hysteresis_without_smoothing",
     "catalog",
     "specimen",
     "fields",
@@ -448,6 +446,7 @@ control-depth = 3
     "Grid1D._signature",
     "Grid1D._require_origin",
     "Grid1D.adapt",
+    "Grid1D._bind_runtime_partition",
     "Grid1D.medium",
     "Grid1D._for_medium",
     "Grid1D._check_prescriptions",
@@ -574,13 +573,17 @@ control-depth = 3
     "continue_saved_waveform",
 ]
 "lab_uw/inversion/medium_properties.py" = [
+    "MaterialInversion._diagnostics",
+    "material_constraints",
+    "_digest_value",
+    "MaterialInversion._verify_resume",
+    "MaterialInversion._checkpoint_identity",
     "MaterialInversion.run_local",
     "MaterialInversion._complete_step",
     "MaterialInversion._iteration",
     "MaterialInversion._prepare_local",
     "MaterialInversion._finish",
     "MaterialInversion._initialize",
-    "prepare_record_geometry",
     "MaterialInversion.__init__",
     "MaterialInversion.material",
     "MaterialInversion.misfit",
@@ -622,6 +625,7 @@ control-depth = 3
     "_run_local_inversion",
 ]
 "lab_uw/data_io/adaptive_results.py" = [
+    "_gouge_profiles",
     "apply_checkpoint_runtime",
     "enrich_local_checkpoint",
     "_annotate_reuse",
@@ -664,9 +668,21 @@ control-depth = 3
     "FiniteDifferenceCoreTests.test_kelvin_voigt_clock_satisfies_combined_stability_bound",
 ]
 "lab_uw/execution/local.py" = [
+    "_record_observation",
+    "_record_candidate",
     "local_refine_waveform",
     "_local_products",
     "_local_window",
+]
+"lab_uw/data_io/adaptive_checkpoint.py" = [
+    "validate_history_prefix", "select_resume_checkpoint",
+    "find_profile_donor", "progress_fields",
+]
+"lab_uw/execution/sequential.py" = [
+    "_load_donor", "_resume_gate", "resume_sequence", "_restore_reference",
+    "resume_file", "_adopt_optimizer_policy", "run_sequence", "_sequence_state",
+    "_record_gate", "_update_reference", "_publish_record", "_record_settings",
+    "_record_observation", "_write_row",
 ]
 "lab_uw/execution/reuse.py" = [
     "reuse_without_forward",
@@ -730,7 +746,11 @@ control-depth = 3
     "global_search_homogeneus",
     "global_search_run",
 ]
+"tests/test_calibrated_gain.py" = [
+    "gain_case", "_calibrated_source", "_scan", "_steel_reference", "_scan_assembly",
+]
 "tests/test_adaptive_provenance.py" = [
+    "test_preselection_uses_local_window_at_first_snr_anchor",
     "_save_completed_run",
 ]
 "tests/test_dds_numerical_preparation.py" = [
@@ -738,9 +758,11 @@ control-depth = 3
     "test_block_densities_require_metadata",
 ]
 "tests/test_dds_preselection_continuation.py" = [
+    "test_skip_publishes_geometry_without_evaluating_or_replacing_donor",
     "prepared_case",
 ]
 "tests/test_dds_saved_model.py" = [
+    "test_elastic_global_row_published_before_local",
     "_check_independent_snapshot",
     "_test_assembly",
     "_round_trip",
@@ -794,6 +816,7 @@ control-depth = 3
     "test_nonzero_truth_keeps_relative_acceptance",
 ]
 "tests/test_material_inversion.py" = [
+    "test_exact_continuation_reproduces_next_step_and_rejects_changed_problem",
     "initial_model",
     "problem",
     "test_zero_iterations_finalizes_trace_and_releases_wavefield",

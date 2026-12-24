@@ -73,6 +73,8 @@ def prepare_dds_assembly(configuration):
     ]
     assembly = solid_assembly(entries, sensors, wave_type, embedding)
     assembly["catalog_sha256"] = catalog.sha256
+    params = configuration["params"]
+    assembly["thickness_column"] = params.get("thickness_column", "lt_ec_mm")
     configuration["params"]["block_identity"] = _block_identity(assembly)
     return assembly
 
@@ -92,12 +94,7 @@ def iter_dds_files(
     configuration, mechanical, sync_peaks, *,
     steel_only_time, source_calibration,
 ):
-    """Yield (sync index, path, UW handler, mechanical slice) per file.
-
-    The index comes from the complete sorted UW directory. The handler
-    owns the preprocessed data and axes. No record selection or output
-    publication takes place here.
-    """
+    """Yield sync index in the sorted directory, path, UW data and mechanical slice."""
     params = configuration["params"]
     paths = ProjectPaths.from_base(configuration["base_directory"])
     files = paths.list_files(configuration["uw_directory"])
@@ -147,6 +144,9 @@ def load_dds_preselection(
         configuration=configuration,
     )
     base = saved["assembly"]
+    column = params.get("thickness_column", "lt_ec_mm")
+    if base.get("thickness_column", "lt_ec_mm") != column:
+        raise ValueError("Mechanical thickness column differs from preselection")
     if configuration and configuration.get("blocks_file"):
         if "catalog_sha256" not in base:
             raise ValueError("Missing catalog and mounting identity in preselection")

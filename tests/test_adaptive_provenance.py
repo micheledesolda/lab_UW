@@ -11,15 +11,19 @@ from unittest.mock import Mock
 import numpy as np
 import pandas as pd
 import pytest
+from dds_fixtures import anchor_experiment, anchor_records
 
 from lab_uw.configuration.experiment import load_experiment
+from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
 from lab_uw.execution import independent, selection, sequential
 from lab_uw.inversion.parameters import (
-    material_selection, settings as optimizer_settings,
+    material_selection,
 )
-from lab_uw.workflows.dds import material_search_contract
-from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
+from lab_uw.inversion.parameters import (
+    settings as optimizer_settings,
+)
 from lab_uw.workflows.adaptive_preselection import select_and_export
+from lab_uw.workflows.dds import material_search_contract
 
 
 def _update_assembly(assembly_dict, mech_data, *, thickness):
@@ -314,42 +318,11 @@ def test_preselection_uses_local_window_at_first_snr_anchor(
         update_assembly_dict_with_mech_data,
     )
 
-    from lab_uw.configuration.experiment import (
-        DEFAULT_CONTROL_FILE, read_control_file, resolve_experiment,
-    )
-
     time = np.arange(0., 9., .125)
     data = np.stack((np.ones_like(time), np.full_like(time, 2.),
                      np.full_like(time, 2.1)))
-    paired = pd.DataFrame({
-        "uw_idx": [0, 1, 2], "uw_time_s": [10., 11., 13.],
-        "time_s": [20., 21., 23.], "Index": [40, 43, 49],
-        "records_na": [40, 43, 49], "rgt_lt_mm": [1.5, 2.5, 3.],
-        "ec_disp_mm": [0., .1, .2], "normal_stress_MPa": [4.] * 3,
-        "shear_stress_MPa": [1., 2., 3.],
-    })
-    document = read_control_file(DEFAULT_CONTROL_FILE)
-    document["experiment"]["wave_type"] = wave_type
-    params = resolve_experiment(
-        document, control_path=DEFAULT_CONTROL_FILE,
-    )["params"]
-    params.update(
-        outdir_path_l2norm=tmp_path, minimum_SNR=1.,
-        adaptive_noise_preselection={"enabled": True},
-        misfit_duration_us=3., local_misfit_duration_us=1.5,
-        direct_window_padding_us=0.,
-    )
-    params["adaptive_inversion"].update(
-        enabled=True, mode="independent", gate_enabled=False,
-        signal_window_source="local", signal_window_us=explicit,
-        noise_window_us=[0., 1.],
-    )
-    side = dict(z_pzt2grove=1., h_grooves=0., velocity_p=1., velocity_s=1.)
-    assembly = dict(
-        wave_type=wave_type, steel_only_time_wave=3., side1_params=side,
-        side2_params=side,
-        central_params=dict(z=1., h_grooves=0., velocity_p=1., velocity_s=1.),
-    )
+    paired = anchor_records()
+    params, assembly = anchor_experiment(tmp_path, wave_type, explicit)
     anchor_geometry = dict(assembly)
     update_assembly_dict_with_mech_data(
         anchor_geometry, next(paired.iloc[1:].itertuples(index=False)),
@@ -475,3 +448,30 @@ def test_preselection_provenance_scope(prepare, acquisition):
     assert (
         changed_metadata["_adaptive_preselection"]["inputs_digest"] != digest
     )
+
+
+def test_pending_memory_change_requires_verified_adaptive_resume(tmp_path):
+    """Only the same pending acquisition can migrate its intact search state."""
+    from test_material_inversion import pending_memory_case
+
+    from lab_uw.inversion.medium_properties import MaterialInversion
+
+    split, changed, params, state = pending_memory_case()
+    model = split.modeler
+    saved = model.optimization_resume_state
+    path = tmp_path / "results.pkl"
+    sequential._pending_path(path).write_bytes(b"original")
+    with pytest.raises(ValueError, match="checkpoint"):
+        MaterialInversion(model, split.observed, split.interval, changed).run_local()
+    sequential._resume_policy(state.copy(), params, model, path, 1, 1)
+    model.optimization_resume_state = dict(saved, accepted=saved["accepted"] + 1)
+    with pytest.raises(ValueError, match="checkpoint"):
+        MaterialInversion(model, split.observed, split.interval, changed).run_local()
+    model.optimization_resume_state = saved
+    sequential._resume_policy(state, params, model, path, 1, 1)
+    assert next(tmp_path.glob("*.bak")).read_bytes() == b"original"
+    assert set(state["optimization_policy_changes"][0]["changes"]) == {"memory"}
+    trial = MaterialInversion(model, split.observed, split.interval, changed)
+    trial.run_local()
+    assert trial.optimizer.migration["curvature_retained"]
+    assert trial.optimizer.last_iteration == saved["last_iteration"] + 1

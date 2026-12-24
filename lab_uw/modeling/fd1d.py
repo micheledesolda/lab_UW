@@ -1,20 +1,14 @@
 """Finite-difference operators for the one-dimensional ultrasonic model.
 
 This module contains only the numerical propagation kernel and receiver
-sampling operators.  It deliberately has no dependency on the laboratory
-data
-format, the PZT geometry builders, or the inversion code.  Keeping this
-layer
-small makes it possible to verify the finite-difference scheme
-independently
-from the effective source/receiver embedding used in the reference block
-and
+sampling operators.  It deliberately has no dependency on the laboratory data
+format, the PZT geometry builders, or the inversion code.  Keeping this layer
+small makes it possible to verify the finite-difference scheme independently
+from the effective source/receiver embedding used in the reference block and
 in the DDS experiments.
 
-Units follow the rest of :mod:`lab_uw`: distance in centimetres and time
-in
-microseconds.  Consequently velocities are expressed in cm/us, density
-may
+Units follow the rest of :mod:`lab_uw`: distance in centimetres and time in
+microseconds.  Consequently velocities are expressed in cm/us, density may
 be supplied in any consistent unit, and the Kelvin--Voigt coefficient
 ``nu`` has units of ``length**2 / time``.  The physical constitutive
 coefficients are assembled internally as ``M = rho*c**2`` and
@@ -86,6 +80,38 @@ def _material_face_coefficients(velocity, damping, density):
         0.5 * (modulus[1:] + modulus[:-1]),
         0.5 * (viscosity[1:] + viscosity[:-1]),
     )
+
+
+def _stable_material_coefficients(velocity, damping, density, dx, dt):
+    """Check the explicit step on physical nodes and return node and face data."""
+    modulus, viscosity, modulus_half, viscosity_half = _material_face_coefficients(
+        velocity, damping, density
+    )
+    minimum_face_density = np.minimum(density[1:], density[:-1])
+    # Conservative at density jumps; exactly the historical bound when
+    # rho is uniform.
+    effective_c2 = max(
+        float(np.max(velocity**2)),
+        float(np.max(modulus_half / minimum_face_density)),
+    )
+    effective_nu = max(
+        float(np.max(damping)),
+        float(np.max(viscosity_half / minimum_face_density)),
+    )
+    stability_number = (effective_c2 * dt * dt + 2.0 * effective_nu * dt) / (dx * dx)
+    if stability_number > 1.0 + 1e-12:
+        raise ValueError(
+            "unstable explicit time step for the variable-density "
+            "Kelvin--Voigt operator: conservative stability number "
+            f"{stability_number:.6g} > 1"
+        )
+    return modulus, viscosity, modulus_half, viscosity_half
+
+
+def _extend_faces(faces, nodes, n_pad):
+    """Extend face averages through constant padding using boundary nodes."""
+    ends = nodes[[0, -1]]
+    return np.pad(faces, n_pad, constant_values=0.5 * (ends + ends))
 
 
 def _finite_difference_1d_kelvin_voigt_core(
@@ -184,30 +210,9 @@ def _finite_difference_1d_kelvin_voigt_core(
     if np.any(~np.isfinite(density)) or np.any(density <= 0):
         raise ValueError("density_model must be finite and strictly positive")
 
-    modulus, viscosity, modulus_half, viscosity_half = (
-        _material_face_coefficients(velocity, damping, density)
+    modulus, viscosity, modulus_half, viscosity_half = _stable_material_coefficients(
+        velocity, damping, density, dx, dt
     )
-    minimum_face_density = np.minimum(density[1:], density[:-1])
-    # Conservative at density jumps; exactly the historical bound when
-    # rho
-    # is uniform.
-    effective_c2 = max(
-        float(np.max(velocity**2)),
-        float(np.max(modulus_half / minimum_face_density)),
-    )
-    effective_nu = max(
-        float(np.max(damping)),
-        float(np.max(viscosity_half / minimum_face_density)),
-    )
-    stability_number = (effective_c2 * dt * dt + 2.0 * effective_nu * dt) / (
-        dx * dx
-    )
-    if stability_number > 1.0 + 1e-12:
-        raise ValueError(
-            "unstable explicit time step for the variable-density "
-            "Kelvin--Voigt operator: conservative stability number "
-            f"{stability_number:.6g} > 1"
-        )
 
     valid_boundaries = {
         "legacy_fixed",
@@ -250,8 +255,8 @@ def _finite_difference_1d_kelvin_voigt_core(
     if boundary_condition == "absorbing":
         if n_pad < 1:
             raise ValueError("n_pad must be positive for absorbing boundaries")
-        velocity_ext = _extend_constant(velocity, n_pad)
-        damping_ext = _extend_constant(damping, n_pad)
+        modulus_half = _extend_faces(modulus_half, modulus, n_pad)
+        viscosity_half = _extend_faces(viscosity_half, viscosity, n_pad)
         density_ext = _extend_constant(density, n_pad)
         n_ext = nx + 2 * n_pad
 
@@ -262,14 +267,8 @@ def _finite_difference_1d_kelvin_voigt_core(
     else:
         n_pad = 0
         n_ext = nx
-        velocity_ext = velocity
-        damping_ext = damping
         density_ext = density
         taper = None
-
-    _, _, modulus_half, viscosity_half = _material_face_coefficients(
-        velocity_ext, damping_ext, density_ext
-    )
 
     source_ext = np.zeros(n_ext, dtype=float)
     source_ext[n_pad: n_pad + nx] = source_x
