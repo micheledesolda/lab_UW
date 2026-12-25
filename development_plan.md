@@ -52,8 +52,9 @@ the intended destination of each responsibility.
   `5d62706`. The local material rewrite and prescribed gain
   are committed as `f0eed32`. Individual structural metrics are checked
   since `494c3ed`, the review base for DDS adaptation and reuse (4B.2b.4).
-  Independent review approved 4B.2b.4. The intervention is closed.
-  See the state transition card for verification and remaining limits.
+  Independent review closed 4B.2b.4 in `2270e66`. Next, 4B.2c unifies
+  physical geometry in DDS. Product consumers in 7–8 own reconstruction.
+  The autonomous products below are planned, not current interfaces.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
   The earlier inspection entry has the user's desktop picking confirmation.
@@ -74,17 +75,34 @@ separately. Keep thicknesses physical. Add no partition control in 4B.2.
 
 ### External suite and configuration
 
-Root scripts expose the procedure directly. Working names and products:
+Each root script exposes its scientific procedure and has its own complete
+configuration, defaults and examples. A consumer reads published inputs
+without rerunning its producer or importing its script. Working names:
 
-| Script | User operation and product |
-|---|---|
-| `inspect_waveforms.py` | Read channels and records, prepare traces, display waveforms and spectra, save figures and optional picks. DDS can supply its already prepared data. |
-| `calibrate_instrument.py` | Extract measured packets (also usable alone), assign or estimate block speed, predict the coupled analytical and numerical responses, compare with measured packets, optionally estimate the residual instrument correction, check reserved packets, and export Tx, Rx and the emitted source with applicability metadata. |
-| `select_waveforms.py` | Synchronize acquisitions and mechanics, assign thicknesses and select variability above noise or retain all records. Preserve identifiers. |
-| `global_inversion.py` | Evaluate gouge properties and thickness hypotheses on selected records and save starting models, fits and objective maps. |
-| `local_inversion.py` | Initialize from global or previously accepted models, check restart state and save profiles, traces, figures and resumable results. |
-| `analyze_results.py` | Combine saved results and mechanics for profile evolution, cycles, PCA and mechanical analyses. |
-| `validate_numerics.py` | Run operational solvers on controlled problems and report accuracy, convergence, recovery and resolution. |
+| Intervention and script | Inputs | Product and owner |
+|---|---|---|
+| 5 · `calibrate_instrument.py` | Block measurements, physical chain, packet selection and independent checks | Calibration owns the HDF5 instrument response, Tx/Rx pair, emitted source, validity and uncertainties. Keep standalone packet extraction. |
+| 6 · `select_waveforms.py` | Raw UW and mechanical data, synchronization, block metadata and processing criteria | Acquisition handlers own the prepared dataset and selection evidence. Reference 5 only for calibration actually applied during preparation. |
+| 7 · `global_inversion.py` | Dataset 6, ordered acquisition choice, applicable instrument from 5 and search settings | Global search owns scored candidates and reconstructible physical seeds. |
+| 8 · `local_inversion.py` | Same dataset and instrument, seed from 7, campaign settings and accepted predecessor or checkpoint | Local inversion owns accepted profiles, fits, lineage and resumable state. |
+| 9 · `analyze_results.py` | Dataset 6 and results 7–8, linked calibration 5 for uncertainty | Analysis owns derived observables, uncertainty estimates, figures and their source references. |
+
+Keep `inspect_waveforms.py` for raw or prepared inspection, spectra, figures
+and picks. Use `validate_numerics.py` for controlled numerical studies.
+
+**Exchange convention (target).** Use
+`<root>/<experiment_id>/<kind>/<product_id>/` with kinds
+`instrument`, `dataset`, `global`, `local` and `analysis`. Name the primary
+payload after its kind and group record outputs by stable acquisition ID
+(experiment, channel, record and UW index). Assign a unique immutable ID
+per published revision. Reference parents by kind, ID and checksum across
+directories. Paths, worker numbers and table positions are not identities.
+Record schema version, producing revision, effective settings, source
+checksums, axes, units, processing history and applicability in each
+product. Separate scientific identity from file checksums and presentation
+options. Preserve old revisions and link resumed publications to their
+predecessors. Readers validate compatibility before use. Verify each
+handoff by reopening the product in a separate process.
 
 Configuration order: input (data directory first, then filenames), output
 (directory and products), selection, processing, procedure-specific settings,
@@ -99,7 +117,7 @@ plots. Use a complete default and complete examples with matching structure.
 | `visualization` | Render explicit data and collect picks. Extend the existing PlotStyle with shared semantic colours, publication dimensions, typography and export settings applied explicitly at startup. |
 | `modeling` | Physical chain, constitutive PZT equations and compatible solvers as defined in intervention 4 below. |
 | Calibration | The root script orchestrates. Shared identification functions may warrant one calibration module. Construct the medium and predict signals through modeling. Estimate parameters and residual correction against measured calibration data. |
-| `inversion` | Global and local search, objective, derivative, optimizer, record sequences, reuse and restart policy. Redistribute execution by these responsibilities. |
+| `inversion` | Search methods, objective, derivative, optimizer and scientific checks for reuse and restart. External scripts order the acquisitions and operations. |
 | `analysis` | Saved results, mechanical observations and scientific interpretation. |
 | `configuration` | Read controls, resolve paths and record effective settings. |
 | Root `validation/` and `data/` | External validation applications and shared data for examples, installation and scientific checks. Library code cannot depend on the external suite. |
@@ -148,23 +166,25 @@ Future quality extensions, pending separate implementation and review:
    spectra, selective processing, prepared DDS input, picks and images are
    covered by the inspection checks below.
 4. **Physical measurement chain.** Review 4A–4D below separately.
-5. **Calibration.** Identify the instrument response and exchange it via
-   HDF5 as specified in Calibration. Preserve standalone packet extraction
-   and retire replaced entries after equivalence.
-6. **DDS selection.** Separate synchronization, thickness assignment and noise
-   selection. Check saved vs in-memory inputs, including absent stress.
-7. **Global inversion.** Expose candidate generation, prediction, scoring and
-   starting-model export. Check both initialization strategies on one selection.
-8. **Local inversion and restart.** Verify accepted and rejected steps, gradient,
-   sequence, interruption and resumption. If needed for review, split single-record
-   inversion from sequence/restart. Retire the combined driver and obsolete
-   workflows/execution paths when their last users migrate.
-9. **Result analysis.** Connect saved profiles and traces to mechanics and
-   publication figures. Preserve the observables and timestamp conventions.
+5. **Calibration.** Publish the instrument product after checking reserved
+   packets and applicability. Preserve standalone extraction.
+6. **Experimental dataset.** Reuse preselection and verify the autonomous
+   dataset against in-memory inputs, including absent stress.
+7. **Global search.** Score one band on the first chosen acquisition.
+   Reconstruct and publish the absolute minimum over evaluated candidates.
+8. **Local inversion and restart.** Rebuild the physical seed on the local
+   discretization, then advance sequentially from accepted solutions.
+   Verify gradients, rejection, interruption and restart.
+9. **Analysis and uncertainty.** Link saved results to mechanics, quantify
+   uncertainty and resolution, and preserve timestamp conventions.
 10. **Validation and distribution.** Put controlled studies outside the library,
     relocate shared example data, verify installed use, retire superseded paths.
 
-Each commit migrates callers, removes replaced code and updates the relevant
+Retire `execution` and `workflows` incrementally. Move calculations and
+invariants to their domain owners, serialization to data I/O and the
+scientific sequence to root scripts. Remove each obsolete path and its
+allowances at the last caller, including the combined DDS driver in 7–8.
+Each implementation commit migrates callers and updates the relevant
 English guide. The coupled numerical block forward, measured residual
 correction, full transfer to DDS and its consistent derivative are open
 scientific work. They are separate from equivalence of the migration.
@@ -211,7 +231,7 @@ The record adapter still supplies measured gaps and the five dimensions
 used by existing consumers. Calling modeling from execution.selection
 would add a responsibility cycle. The modeler constructs the physical
 DDS from these inputs before grid creation and checks solid lengths.
-Retire the duplicated physical calculation in 4B.2. Move record selection
+Retire the duplicated physical calculation in 4B.2c. Move record selection
 to the external driver in intervention 6. Grid1D now partitions the
 ordered physical regions supplied by DDS.
 
@@ -485,7 +505,7 @@ The five callers below span 1,887 lines at d561f52. Rewritten functions
 must meet the gate even when only their geometry handling changes.
 Keep optimizer arithmetic, order, stopping and rollback unchanged.
 
-1. **4B.2a implemented for independent review.** Grid1D checks the
+1. **4B.2a implemented.** Grid1D checks the
    originating generation and partition digest. The material and spatial
    operators use that grid directly. The replacement carries no previous
    model, wavefield or optimization state. Exclude private grid data from
@@ -495,15 +515,17 @@ Keep optimizer arithmetic, order, stopping and rollback unchanged.
    and calibration grid contraction. The latter suppressed failures and
    omitted density. No calibration replacement is part of 4B. Retain the
    operational forward, adjoints, spatial operators and wavelet extraction.
-   Material inversion and reuse still use the historical contraction.
-   Before migrating them, source bounds from DDS, rebuild eligible regions
-   and preserve skipped evaluation, provenance and invalidation semantics.
-   Remove the old shrink implementation at its last caller.
-3. **4B.2c pending.** Migrate `rebuild_saved_model`, its prepared and ordinary callers and
-   persistence. Separate saved profile projection from exact runtime
-   restoration. Verify provenance and domain checks in both branches.
-   Retire competing geometry sources below. Move durable operations into
-   their existing owners. No new dependencies on the retiring packages.
+   Material transfer and reuse are closed in the 4B.2b.4 card below.
+3. **4B.2c pending.** Make DDS the sole source of physical dimensions,
+   regions, interfaces and derived lengths. Verify consistent travel
+   times, grids and operator placement for the same specimen. Grid1D
+   owns numerical realization. Apply the individual structural metrics
+   established at `494c3ed` to existing callers. Rewrite a caller only
+   when a deliberate change requires it and record its contract,
+   equivalence evidence and affected metrics. Do not rewrite an existing
+   out-of-limit caller automatically. Defer replacement of
+   `rebuild_saved_model` and permanent restart formats to the consumers
+   in 7–8.
 
 **Reconstruction and transfer.** Check the exact physical region sequence
 and lengths against the DDS used for this generation. Verify the prepared
@@ -578,9 +600,11 @@ scientific equivalence of the two inversion initializations.
   traces, objective histories and recovered profiles. Verify masks, bounds,
   rollback, density and independent optimizer state before rollout.
 
+**4B.2c geometry cleanup.**
+
 - Retire the numerical assembly decoder, model_grid_length, duplicate
   binding logic and the writable x/idx_dict accessors after migrating
-  continuation, ordinary resume, checkpoint I/O, synthetic inputs and
+  geometry reads in continuation, ordinary resume, synthetic inputs and
   the diagnostic partition. Rebuild derived memberships after grid
   evolution. Preserve prior archived data. Resolve the historical
   block/steel_block key mismatch in inversion. Rewrite any affected
@@ -592,7 +616,7 @@ scientific equivalence of the two inversion initializations.
   dictionary fallback in `compute_dds_travel_time` and repeated core
   lengths outside `DDS.region_thicknesses_cm`. Project from DDS once. Remove mutable
   `physical_blocks`, `side1_params`, `central_params`, `side2_params`
-  and `sample_dimensions` as competing sources of geometry in 4B.2.
+  and `sample_dimensions` as competing sources of geometry in 4B.2c.
   Keep serialization at the persistence boundary during 7–8 migration.
 - Validate interface convergence before changing legacy inclusive
   overlaps or disjoint effective intervals. Check grid phase, exact
@@ -607,7 +631,7 @@ scientific equivalence of the two inversion initializations.
   Effective-surface intervals are disjoint, with the final endpoint
   included. Legacy closed intervals can share boundary nodes with grooves.
   Verify both conventions when comparing extracted interiors.
-- Compare initialization from an accepted seed, reuse without a new
+- In 7–8 compare initialization from an accepted seed, reuse without a new
   solve (`execution.reuse`), exact checkpoint restoration of state and
   operators, and transfer onto a different grid separately. Check physical
   coordinate interpolation and domain rejection in `workflows.continuation`
@@ -1293,25 +1317,28 @@ by ten. Never halve the input. Preserve the selected column, correction
 convention, measured value and units in prepared data, results and
 restart identity. Select displacement and record identifiers independently.
 
-At `22abfbe`, `execution.selection.update_assembly_dict_with_mech_data`
-tries `rgt_lt_mm`, `ec_disp_mm` and `records_na` together. An attribute
-failure switches all three to `lt_ec_mm`, `lp_disp_mm` and the row index.
-4A decouples these inputs and retains rgt_lt_mm when present.
-Freeze historical inputs for equivalence. In a separate scientific change
-in intervention 6, make `lt_ec_mm` the configurable default (elastic
-deformation of apparatus and blocks). Retain `rgt_lt_mm` explicitly
-(additional geometrical thinning). Reject missing selected data clearly.
+Since `2270e66`, `lt_ec_mm` is the configurable default (elastic
+deformation of apparatus and blocks). Preserve explicit `rgt_lt_mm`
+(additional geometrical thinning) for the historical v0 study.
 For record 10938 in `lab_uw/examples/dds_s/mechanical/window.tsv`,
 `lt_ec_mm` gives 0.840429 mm per layer and `rgt_lt_mm` gives 0.790647 mm
 per layer.
 
-Trace the change through `local_optimization_FWI_velocity_1D.py`,
-`workflows.dds`, preselection and its archive checks, inspection windows,
-acquisition differences, gain scans, sequential and independent execution,
-`workflows.continuation` and `validation/elastic/operational.py`. Align
-the separate column preference in `visualization/mechanical.py`. Check
-paired identities, geometry, windows, selection and saved/rebuilt results
-for each setting.
+**Dataset ownership (6).** Distribute experimental fields from
+`assembly_dict` by meaning. UW channels retain processed waveforms,
+time axes and processing metadata. Mechanical observations retain every
+available channel, native timestamps, units, missing values and the
+measured thicknesses. Preserve synchronization, pairing offsets and
+identifiers. The block catalog owns mounting metadata and DDS owns
+physical geometry per acquisition. Preserve the raw inputs by reference.
+Reuse existing preselection criteria, masks, thresholds, decisions and
+diagnostics for every acquisition considered. Preserve provenance of the
+original inputs, processed waveforms, time axes and all available
+mechanical and temporal data. Do not duplicate processed waveforms for
+discarded acquisitions. Choose the invertible subset from the selected
+acquisitions and record that choice separately. Changing inversion settings, discretization or
+worker count cannot invalidate selection. Changing preparation inputs
+or selection criteria requires a new dataset revision.
 
 **Inspection dependencies.** Move the three `workflows.dds` reader dependencies into the preparation
 path and the `acquisition_differences` figure request into the selection
@@ -1337,9 +1364,8 @@ Keep the same PNG/JSON pairing, skip rules and CSV append behavior.
   During migration, accept datasets without them and preserve the absence
   of observations through preparation and inversion.
 - **Migration.** Extract the user entry from the current DDS driver while
-  retaining `workflows.dds`, `workflows.adaptive_preselection` and
-  `execution.selection`. Reuse prepared data in memory and via the checked
-  export. Retire duplicate preparation after caller migration. Preserve
+  migrating the corresponding readers and preselection operations.
+  Reuse prepared data in memory and via the checked export. Retire duplicate preparation after caller migration. Preserve
   the identity of considered inputs including paired samples later
   rejected, association metadata for unmatched records, and the separate
   artifact checksum. Older schema 1 exports require regeneration.
@@ -1375,29 +1401,63 @@ to the global script. Modeler output ownership is covered in 4D.
   partitioning to a future uncertainty study without adding a split control.
   Then vary total thickness and its split at fixed total separately and
   propagate score and seed spread into local inversion and analysis.
-- **Initialization strategies.** Use the same prepared and selected
-  acquisitions in both strategies. In the sequential strategy, run the
-  global search on the first selected acquisition and use its seed for
-  the first local inversion. Initialize each following local inversion
-  from the previous accepted model. Alternatively, run the global search
-  on every selected acquisition and initialize each local inversion
-  from its corresponding global result. Record the chosen strategy and
-  seed provenance per acquisition.
-- **Migration.** Keep generation, forward and scoring with their current
-  owners in `inversion`, `modeling` and `workflows.dds`. Move the global
-  entry and orchestration from the combined DDS script when the consumers
-  can use the published initial-model contract. Keep gain scanning and
-  multimodal interface searches as explicitly configured capabilities.
+- **First operational path (7–8).** Use one frequency band. Search only
+  the first acquisition in the chosen order. Save the parameter space,
+  units, bounds, basis, candidate IDs and values, score components,
+  failures, ranking and selected absolute minimum. Preserve geometry,
+  physical properties, instrument references, objective and grid settings
+  sufficient to reproduce predictions and reconstruct initial models.
+  Verify the winning physical model independently of its sampled arrays.
+- **Migration.** Keep generation and scoring in inversion and prediction
+  in modeling. Move the scientific sequence from the combined driver
+  and `workflows.dds` into the global script. Preserve existing gain scans
+  and multimodal interface searches as separate capabilities.
 - **Demonstration and acceptance.** Use a small DDS synthetic and a recorded
   run-in search. Verify candidate ordering, reproducibility of scores,
-  minimum, axes and reconstructed seed. Compare both initialization
-  strategies on identical selected records at fixed geometry. Preserve P/S
+  minimum, axes and reconstructed seed. Check the handoff on a different
+  local grid at fixed physical geometry. Preserve P/S
   and three material families including KV fixed density, elastic with zero damping, KV active density.
   The S10938 gain scan exposes joint sensitivity to gain, density,
   thickness and damping. Interior minima and the P2 optimum at the
   density bound do not establish unique properties.
 
 ## 5. Local inversion
+
+**Campaign contract (8).** Read the physical winner from 7 and rebuild
+the first local model from its parameters, units and DDS geometry. Allow
+different spatial and temporal steps between global and local stages.
+Recompute the local grid, clock, active regions, bounds, Tx/Rx operators
+and sampled source from the physical inputs. Check stability, resolution,
+observation alignment and calibration validity. Evaluate and save the
+initial prediction and misfit on the local discretization before taking
+a step. Do not import global optimizer memory or reuse its score.
+
+Within a campaign freeze the band, processing, calibration, gain, source,
+window rule, objective, parameterization, constraints, numerical sampling
+and solver policy. Allow only prescribed geometry adaptation and extra
+iterations under the same policy. Changing these contracts creates a
+distinct campaign. The earlier adaptive policy migration described in
+4B.2b.4 remains evidence for existing checkpoints, not permission to
+change controls during a new homogeneous campaign.
+
+For each selected acquisition persist the actual initial model, its
+parent product and candidate or accepted record ID, transfer operation,
+realized grid and objective before optimization. Advance only from the
+previous accepted solution. A skipped acquisition may update geometry
+and hysteresis but cannot become an inverted predecessor. Record the
+donor and last published partition separately. Exact restart requires
+the same problem, accepted fields, grid phase, operators, optimizer state
+and history. Test uninterrupted versus resumed runs and verify that
+changing CPU availability leaves the scientific dependencies unchanged.
+Workers execute only independent work. CPU count never chooses a seed.
+
+**Later strategies (7–9).** Let experimental evidence motivate configurable
+perturbations around the winner, sampling broad valleys or distinct minima,
+parallel campaigns with different seeds, comparisons with per-record
+global starts and sensitivity to predecessor choice. Defer advance planning
+of dependencies over the selected acquisitions to that work. Introduce
+neither speculative implementations nor inactive settings now.
+
 
 **4B.2b migration after instrumental cleanup.**
 
@@ -1581,7 +1641,7 @@ to the global script. Modeler output ownership is covered in 4D.
    Interrupted steps roll back to the last complete update. Only a completed
    publication advances the sequential grid. Worker handoff rebinds the
    existing mesh when its phase is compatible. General persistent
-   reconstruction remains in 4B.2c.
+   reconstruction belongs to 7–8.
 
    Transfer uses the FD1D conservative bound including face densities,
    with the solver tolerance of 1e-12. Preserve the clock and spatial
@@ -1701,8 +1761,8 @@ callers, preserving restart and parent-only publication behavior.
   resumable checkpoints. Preserve evaluated/unevaluated and estimated/reused
   distinctions. Keep the standard `save_only` behavior explicit.
 - **Migration.** Reuse `inversion/medium_properties.py`, the optimizer,
-  runner, checkpoint and continuation modules. Migrate remaining driver
-  composition only when the standalone workflow requires it. Keep
+  and existing checkpoint readers. Move the remaining runner decisions
+  and continuation sequence into the local script. Keep
   one implementation for the objective, evaluation, restart and plotting.
   Save only the required fields, preserving runtime, provenance and
   optimizer state where prescribed by the mode.
@@ -1716,6 +1776,12 @@ callers, preserving restart and parent-only publication behavior.
   until their adjoint is available.
 
 ## 6. Final analysis
+
+Intervention 9 joins results by dataset, acquisition and campaign IDs.
+Keep measured, inverted and reused values distinguishable. Use the
+cross-cutting uncertainty contract above to separate calibration and
+measurement uncertainty, grid error, resolution and sensitivity to
+initialization. Report assumptions and limits with the derived products.
 
 Propagate profile and mechanical uncertainties into derived diagnostics
 and PCA, including sensitivity of scores and modes to deformation maps.
