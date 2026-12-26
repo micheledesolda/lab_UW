@@ -1,0 +1,25 @@
+{
+  "format_version": 1,
+  "source": "Experimental apparatus description. Terminal voltage unmeasured.",
+  "devices": {
+    "pcb": {},
+    "spring_pin": {},
+    "connector": {},
+    "cables": {},
+    "Mistras": {
+      "settings_owner": "experiment"
+    },
+    "acquisition_electronics": {}
+  },
+  "contact_systems": {
+    "spring_contact": {
+      "removable": true,
+      "components": [
+        "pcb",
+        "spring_pin",
+        "connector"
+      ],
+      "maintenance": "May remain on reference or be detached from DDS blocks."
+    }
+  }
+}

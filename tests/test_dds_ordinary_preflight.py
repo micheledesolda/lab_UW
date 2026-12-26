@@ -336,6 +336,10 @@ def test_preselection_requires_known_and_unchanged_mounts(tmp_path, missing_dige
     doc = json.loads(config["blocks_file"].read_text())
     tx = doc["blocks"][config["side1"]]["transducers"]["MDS_side1_S"]
     tx["bonding"]["mounting_id"] = "replacement"
+    for filename in ("materials.json", "instruments.json"):
+        (tmp_path / filename).write_bytes(
+            config["blocks_file"].with_name(filename).read_bytes()
+        )
     path = tmp_path / "blocks.json"
     path.write_text(json.dumps(doc))
     config["blocks_file"] = path

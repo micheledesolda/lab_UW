@@ -53,7 +53,7 @@ the intended destination of each responsibility.
   are committed as `f0eed32`. Individual structural metrics are checked
   since `494c3ed`, the review base for DDS adaptation and reuse (4B.2b.4).
   Independent review closed 4B.2b.4 in `2270e66`. Strategy `57e9802` is the
-  base for 4B.2c (DDS geometry under review). Product consumers in 7–8 own reconstruction.
+  base for 4B.2c (closed in `212a1c7`). Product consumers in 7–8 own reconstruction.
   The autonomous products below are planned, not current interfaces.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
@@ -513,7 +513,7 @@ Keep optimizer arithmetic, order, stopping and rollback unchanged.
    omitted density. No calibration replacement is part of 4B. Retain the
    operational forward, adjoints, spatial operators and wavelet extraction.
    Material transfer and reuse are closed in the 4B.2b.4 card below.
-3. **4B.2c under review.** Make DDS the sole source of physical dimensions,
+3. **4B.2c completed in `212a1c7`.** Make DDS the sole source of physical dimensions,
    regions, interfaces and derived lengths. Verify consistent travel
    times, grids and operator placement for the same specimen. Grid1D
    owns numerical realization. Apply the individual structural metrics
@@ -639,8 +639,29 @@ scientific equivalence of the two inversion initializations.
 
 #### 4C. Source, receiver and instrumental responses
 
-Reserve `configs/modeling/instruments.json` for the spring-loaded pin,
-PCB, cables, electrical terminations, generator and acquisition electronics.
+**4C catalog candidate based on `212a1c7`.** Keep the three sibling files
+in `configs/modeling/` together. `BlockMetadataHandler.open` resolves block
+and transducer materials from `materials.json`, plate models and individual
+mounts from `blocks.json` v2 and removable contacts from `instruments.json`.
+The digest covers all three files. Roles are assigned per experiment.
+Use explicit sensor IDs for the opposing P or S pair on the reference block.
+The scalar reference projection requires a common model for each pair.
+
+Keep DDS and reference steel velocities distinct. The DDS example remains
+a hashed historical source. PIC255 shear constants follow the SI reference
+relations. The signed coupling requires orientation. Electrode thickness,
+bond measurements, terminal voltage and individual axes remain unknown.
+The historical Q80 magnitude fit at 100 ns has no validated phase.
+Its fitted circuit, bond and gain parameters stay in the model profile.
+All 742 ordinary tests passed, including frozen analytical responses
+(two PCA warnings). Original block geometry, material values and DDS
+sensor fields match `212a1c7`. This checks numerical reproduction only.
+The quality gate still reports the two long comments in calibrated_source.py
+and the 401-line workflows/dds.py already present at that revision.
+The next 4C change concerns Source and Receiver. Solver composition and
+experimental calibration remain in 4D and 5 respectively.
+Keep pin, PCB, cables, terminations, generator and electronics in the
+instrument catalog.
 The experiment owns excitation. Construct Source and Receiver from mounted
 sensor records plus physical instrumentation or calibrated responses.
 Electrical calculations stay outside the homogeneous solid.

@@ -1,0 +1,76 @@
+{
+  "format_version": 1,
+  "units": {
+    "length": "cm",
+    "rho": "g/cm3",
+    "c_s": "cm/us",
+    "c_p": "cm/us",
+    "nu": "cm2/us"
+  },
+  "additional_units": "SI by suffix. Relative permittivity, k15 and Poisson ratio dimensionless.",
+  "materials": {
+    "steel_reference": {
+      "kind": "solid",
+      "properties": {
+        "rho": 7.85,
+        "c_s": 0.3143,
+        "c_p": 0.59,
+        "nu": null
+      },
+      "source": "lab_uw/instrumentation/profiles/reference_Q80.json",
+      "nature": "reference model"
+    },
+    "steel_dds": {
+      "kind": "solid",
+      "properties": {
+        "rho": 7.85,
+        "c_s": 0.32,
+        "c_p": 0.5751,
+        "nu": null
+      },
+      "source": "lab_uw/examples/dds_s/blocks.json",
+      "nature": "legacy input, measurement status unknown"
+    },
+    "titanium": {
+      "kind": "solid",
+      "properties": {
+        "rho": 4.5,
+        "c_s": 0.307,
+        "c_p": 0.61,
+        "nu": null
+      },
+      "source": "lab_uw/examples/dds_s/blocks.json",
+      "nature": "legacy input, measurement status unknown"
+    },
+    "PIC255": {
+      "kind": "ceramic",
+      "properties": {
+        "rho": 7.8,
+        "relative_permittivity": 1750,
+        "d15_C_per_N": 5.5e-10,
+        "k15": 0.66
+      },
+      "nature": "nominal model inputs, not measurements",
+      "source": "lab_uw/instrumentation/reference_si.py parameters"
+    },
+    "gold": {
+      "kind": "electrode",
+      "properties": {
+        "rho": 19.3,
+        "shear_Pa": 27000000000.0
+      },
+      "nature": "nominal model inputs, not measurements",
+      "source": "lab_uw/instrumentation/profiles/nominal_50.json properties"
+    },
+    "RS_9185002": {
+      "kind": "adhesive",
+      "properties": {
+        "rho": 2.44,
+        "poisson": 0.35
+      },
+      "nature": "nominal model inputs, not measurements",
+      "source": "lab_uw/instrumentation/profiles/nominal_50.json properties",
+      "description": "Silver epoxy RS 9185002. Generic glue model assumptions only."
+    }
+  }
+}

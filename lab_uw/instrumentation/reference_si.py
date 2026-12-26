@@ -1,21 +1,18 @@
 """Historical SI reference, preserved independently of the exact dimensionless kernel."""
 
 import time
+
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 from scipy import signal
 from scipy.optimize import brentq
 
-EPS0 = 8.8541878128e-12
+from .materials import shear_constants
 
 
 def parameters():
-    eps_t = 1750 * EPS0
     d15, k15 = 550e-12, 0.66
-    eps_s = eps_t * (1 - k15 * k15)
-    ce = k15 * k15 * eps_t / d15**2
-    cd = ce / (1 - k15 * k15)
-    e15 = np.sqrt((cd - ce) * eps_s)
+    eps_s, ce, cd, e15 = shear_constants(1750, d15, k15)
     root = brentq(lambda x: np.tan(x) / x - 1 / k15**2, 0.01, 1.56)
     series = np.sqrt(cd / 7800.0) * root / (np.pi * 0.00025)
     return dict(

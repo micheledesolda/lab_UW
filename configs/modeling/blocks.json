@@ -1,5 +1,5 @@
 {
-  "format_version": 1,
+  "format_version": 2,
   "units": {
     "length": "cm",
     "rho": "g/cm3",
@@ -25,13 +25,81 @@
         "tooth_height_cm": null,
         "bonding_to_tips_cm": null
       },
-      "material": {
-        "rho": 7.85,
-        "c_s": 0.3143,
-        "c_p": 0.59,
-        "nu": null
+      "material": "steel_reference",
+      "transducers": {
+        "reference_P_z-": {
+          "identifier": "reference_P_z-",
+          "polarization": null,
+          "orientation": null,
+          "position_cm": null,
+          "bonding": {
+            "mounting_id": "reference_P_z-_bond",
+            "adhesive_material": "RS_9185002",
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          },
+          "face": "z-",
+          "model": "P_plate",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
+        },
+        "reference_S_z-": {
+          "identifier": "reference_S_z-",
+          "polarization": null,
+          "orientation": null,
+          "position_cm": null,
+          "bonding": {
+            "mounting_id": "reference_S_z-_bond",
+            "adhesive_material": "RS_9185002",
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          },
+          "face": "z-",
+          "model": "S_plate",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
+        },
+        "reference_P_z+": {
+          "identifier": "reference_P_z+",
+          "polarization": null,
+          "orientation": null,
+          "position_cm": null,
+          "bonding": {
+            "mounting_id": "reference_P_z+_bond",
+            "adhesive_material": "RS_9185002",
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          },
+          "face": "z+",
+          "model": "P_plate",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
+        },
+        "reference_S_z+": {
+          "identifier": "reference_S_z+",
+          "polarization": null,
+          "orientation": null,
+          "position_cm": null,
+          "bonding": {
+            "mounting_id": "reference_S_z+_bond",
+            "adhesive_material": "RS_9185002",
+            "product_identifier": null,
+            "mounting_protocol": null,
+            "measured_thickness_cm": null,
+            "physical_properties": {}
+          },
+          "face": "z+",
+          "model": "S_plate",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
+        }
       },
-      "transducers": {},
       "provenance": {
         "source": "lab_uw/instrumentation/profiles/reference_Q80.json",
         "revision": "f8d95c3",
@@ -51,60 +119,43 @@
         "tooth_height_cm": 0.05,
         "bonding_to_tips_cm": 1.615
       },
-      "material": {
-        "rho": 7.85,
-        "c_s": 0.32,
-        "c_p": 0.5751,
-        "nu": null
-      },
+      "material": "steel_dds",
       "transducers": {
         "MDS_side1_P": {
           "identifier": "MDS_side1_P",
-          "pzt_type": null,
-          "material": null,
-          "wave_type": "P",
           "polarization": null,
           "orientation": null,
-          "width_cm": 0.5,
-          "length_cm": 0.7,
-          "thickness_cm": 0.05,
           "position_cm": null,
-          "physical_constants": {
-            "c_s": 0.208,
-            "c_p": 0.425
-          },
           "bonding": {
             "mounting_id": "MDS_side1_P_original",
-            "adhesive_material": null,
+            "adhesive_material": "RS_9185002",
             "product_identifier": null,
             "mounting_protocol": null,
             "measured_thickness_cm": null,
             "physical_properties": {}
-          }
+          },
+          "model": "P_plate",
+          "face": "z-",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
         },
         "MDS_side1_S": {
           "identifier": "MDS_side1_S",
-          "pzt_type": null,
-          "material": "PIC255",
-          "wave_type": "S",
           "polarization": null,
           "orientation": null,
-          "width_cm": 0.5,
-          "length_cm": 0.5,
-          "thickness_cm": 0.025,
           "position_cm": null,
-          "physical_constants": {
-            "c_s": null,
-            "c_p": null
-          },
           "bonding": {
             "mounting_id": "MDS_side1_S_original",
-            "adhesive_material": null,
+            "adhesive_material": "RS_9185002",
             "product_identifier": null,
             "mounting_protocol": null,
             "measured_thickness_cm": null,
             "physical_properties": {}
-          }
+          },
+          "model": "S_plate",
+          "face": "z-",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
         }
       },
       "provenance": {
@@ -127,60 +178,43 @@
         "tooth_height_cm": 0.05,
         "bonding_to_tips_cm": 1.615
       },
-      "material": {
-        "rho": 7.85,
-        "c_s": 0.32,
-        "c_p": 0.5751,
-        "nu": null
-      },
+      "material": "steel_dds",
       "transducers": {
         "MDS_side2_P": {
           "identifier": "MDS_side2_P",
-          "pzt_type": null,
-          "material": null,
-          "wave_type": "P",
           "polarization": null,
           "orientation": null,
-          "width_cm": 0.5,
-          "length_cm": 0.7,
-          "thickness_cm": 0.05,
           "position_cm": null,
-          "physical_constants": {
-            "c_s": 0.208,
-            "c_p": 0.425
-          },
           "bonding": {
             "mounting_id": "MDS_side2_P_original",
-            "adhesive_material": null,
+            "adhesive_material": "RS_9185002",
             "product_identifier": null,
             "mounting_protocol": null,
             "measured_thickness_cm": null,
             "physical_properties": {}
-          }
+          },
+          "model": "P_plate",
+          "face": "z-",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
         },
         "MDS_side2_S": {
           "identifier": "MDS_side2_S",
-          "pzt_type": null,
-          "material": "PIC255",
-          "wave_type": "S",
           "polarization": null,
           "orientation": null,
-          "width_cm": 0.5,
-          "length_cm": 0.5,
-          "thickness_cm": 0.025,
           "position_cm": null,
-          "physical_constants": {
-            "c_s": null,
-            "c_p": null
-          },
           "bonding": {
             "mounting_id": "MDS_side2_S_original",
-            "adhesive_material": null,
+            "adhesive_material": "RS_9185002",
             "product_identifier": null,
             "mounting_protocol": null,
             "measured_thickness_cm": null,
             "physical_properties": {}
-          }
+          },
+          "model": "S_plate",
+          "face": "z-",
+          "contact_system": "spring_contact",
+          "installation_conditions": {}
         }
       },
       "provenance": {
@@ -204,12 +238,7 @@
         "tooth_height_cm": 0.05,
         "bonding_to_tips_cm": null
       },
-      "material": {
-        "rho": 4.5,
-        "c_s": 0.307,
-        "c_p": 0.61,
-        "nu": null
-      },
+      "material": "titanium",
       "transducers": {},
       "provenance": {
         "source": "lab_uw/examples/dds_s/blocks.json",
@@ -218,5 +247,46 @@
         "entry": "central_block_titanium"
       }
     }
-  }
+  },
+  "transducer_models": {
+    "P_plate": {
+      "wave_type": "P",
+      "pzt_type": null,
+      "material": null,
+      "width_cm": 0.5,
+      "length_cm": 0.7,
+      "thickness_cm": 0.05,
+      "physical_constants": {
+        "c_s": 0.208,
+        "c_p": 0.425
+      },
+      "electrodes": {
+        "material": null,
+        "thickness_cm": null,
+        "placement": "both major faces",
+        "wrapped": false
+      },
+      "source": "Experimental dimensions and legacy DDS catalog. Commercial part number unknown."
+    },
+    "S_plate": {
+      "wave_type": "S",
+      "pzt_type": null,
+      "material": "PIC255",
+      "width_cm": 0.5,
+      "length_cm": 0.5,
+      "thickness_cm": 0.025,
+      "physical_constants": {
+        "c_s": null,
+        "c_p": null
+      },
+      "electrodes": {
+        "material": null,
+        "thickness_cm": null,
+        "placement": "both major faces",
+        "wrapped": false
+      },
+      "source": "Experimental dimensions and legacy DDS catalog. Commercial part number unknown."
+    }
+  },
+  "installation_notes": "Reference and model IDs are conventional. Reference pairs oppose across major faces along z. Both DDS mounts are on the exterior local z- face, with teeth at z+. For local distance z from the bond toward the tips and physical bond separation L, global x = z on side1 and x = L - z on side2. This does not specify electrical polarity. The experimenter confirmed RS 9185002 for all bonds. Thickness is unmeasured. Roles belong to the experiment. Contact association describes design, not maintenance state."
 }

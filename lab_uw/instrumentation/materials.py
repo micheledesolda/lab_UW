@@ -27,3 +27,17 @@ def modulus(s, p):
             1 + st
         )
     raise ValueError(f"Unknown law {p['law']}")
+
+
+def shear_constants(
+    relative_permittivity: float, d15: float, k15: float
+) -> tuple[float, ...]:
+    """Return clamped permittivity, elastic moduli and unsigned e15 in SI."""
+    eps_t = relative_permittivity * 8.8541878128e-12
+    if not (0 < k15 < 1 and eps_t > 0 and d15 > 0):
+        raise ValueError("Invalid shear ceramic parameters")
+    eps_s = eps_t * (1 - k15 * k15)
+    ce = k15 * k15 * eps_t / d15**2
+    cd = ce / (1 - k15 * k15)
+    e15 = np.sqrt((cd - ce) * eps_s)
+    return eps_s, ce, cd, e15

@@ -156,6 +156,8 @@ def test_catalog_rejects_repeated_mounts_and_ambiguous_units(tmp_path):
     doc = json.loads(CATALOG.read_text())
     sensors = doc["blocks"]["MDS_side1"]["transducers"]
     p, s = sensors.values()
+    for filename in ("materials.json", "instruments.json"):
+        (tmp_path / filename).write_bytes(CATALOG.with_name(filename).read_bytes())
     path = tmp_path / "blocks.json"
     s["bonding"]["mounting_id"] = p["bonding"]["mounting_id"]
     path.write_text(json.dumps(doc))
@@ -180,9 +182,15 @@ def test_elastic_projection_preserves_unknown_and_rejects_nonzero_nu(blocks):
 
 def test_reference_rejects_nonzero_solid_viscosity(tmp_path):
     doc = json.loads(CATALOG.read_text())
-    doc["blocks"]["steel_reference_Q80"]["material"]["nu"] = 0.0002
+
+    for filename in ("materials.json", "instruments.json"):
+        (tmp_path / filename).write_bytes(CATALOG.with_name(filename).read_bytes())
     path = tmp_path / "blocks.json"
     path.write_text(json.dumps(doc))
+    materials = tmp_path / "materials.json"
+    values = json.loads(materials.read_text())
+    values["materials"]["steel_reference"]["properties"]["nu"] = 0.0002
+    materials.write_text(json.dumps(values))
     with pytest.raises(ValueError, match="solid nu"):
         load_reference_geometry(path, block_id="steel_reference_Q80", wave_type="s")
 

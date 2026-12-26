@@ -43,6 +43,19 @@ def _sensor(key, record):
         "bonding",
         "identifier",
     }
+    required.update(
+        {
+            "face",
+            "model",
+            "electrodes",
+            "contact_system",
+            "contact",
+            "installation_conditions",
+            "source",
+        }
+    )
+    if record.get("material") is not None:
+        required.add("ceramic")
     if set(record) != required:
         raise ValueError(f"Incomplete or unknown sensor fields: {key}")
     _validate_bond(record["bonding"])
@@ -85,6 +98,65 @@ def _validate_bond(bond):
         raise ValueError("Invalid measured bond thickness")
 
 
+def _lookup(table, key, kind):
+    if key not in table or table[key].get("kind", kind) != kind:
+        raise ValueError(f"Unknown or incompatible {kind}: {key}")
+    return deepcopy(table[key])
+
+
+def _resolve_sensor(sensor, models, materials, instruments):
+    model = _lookup(models, sensor["model"], "transducer model")
+    if model.keys() & sensor.keys() or sensor["face"] not in ("z-", "z+"):
+        raise ValueError("Invalid mount face or model override")
+    sensor.update(model)
+    if sensor["material"] is not None:
+        ceramic = _lookup(materials, sensor["material"], "ceramic")
+        sensor["ceramic"] = ceramic
+    for part, field, kind in (
+        (sensor["electrodes"], "material", "electrode"),
+        (sensor["bonding"], "adhesive_material", "adhesive"),
+    ):
+        if part[field] is not None:
+            part["physical_properties"] = _lookup(materials, part[field], kind)
+    contact = _lookup(
+        instruments["contact_systems"], sensor["contact_system"], "contact"
+    )
+    contact["components"] = {
+        name: _lookup(instruments["devices"], name, "device")
+        for name in contact["components"]
+    }
+    sensor["contact"] = contact
+
+
+def _resolve_catalog(path, doc):
+    raw = [
+        (path.parent / name).read_bytes()
+        for name in ("materials.json", "instruments.json")
+    ]
+    materials, instruments = [
+        json.loads(data, object_pairs_hook=_unique_pairs) for data in raw
+    ]
+    if materials["units"] != _UNITS or any(
+        d["format_version"] != 1 for d in (materials, instruments)
+    ):
+        raise ValueError("Invalid component catalog version or units")
+    entries = materials["materials"]
+    for block in doc["blocks"].values():
+        solid = _lookup(entries, block["material"], "solid")
+        block["provenance"]["material"] = {
+            "identifier": block["material"],
+            "source": solid["source"],
+            "nature": solid["nature"],
+        }
+        block["material"] = solid["properties"]
+        if set(block["material"]) != {"rho", "c_s", "c_p", "nu"}:
+            raise ValueError("Invalid solid properties or units")
+        _check_constants(block["material"])
+        for sensor in block["transducers"].values():
+            _resolve_sensor(sensor, doc["transducer_models"], entries, instruments)
+    return b"".join(raw)
+
+
 class BlockMetadataHandler:
     """Read a versioned catalog. Return independent copies of selected records."""
 
@@ -97,16 +169,17 @@ class BlockMetadataHandler:
         """Validate native units and identities before selecting a block."""
         data = Path(path).read_bytes()
         doc = json.loads(data, object_pairs_hook=_unique_pairs)
-        return cls._decode(doc, data)
+        return cls._decode(doc, data, Path(path))
 
     @classmethod
-    def _decode(cls, doc, data):
+    def _decode(cls, doc, data, path):
         if (
-            doc.get("format_version") != 1
+            doc.get("format_version") != 2
             or doc["units"] != _UNITS
             or doc["coordinates"] != _AXES
         ):
             raise ValueError("Unsupported block catalog version, units or coordinates")
+        data += _resolve_catalog(path, doc)
         ids = set()
         mounts = set()
         for block in doc["blocks"].values():
@@ -151,7 +224,7 @@ class BlockMetadataHandler:
                 thickness_cm=block.get("pzt_layer_width"),
                 pzt_c=block.get("pzt_velocity_" + wave),
             )
-        catalog = cls._decode(doc, data)
+        catalog = cls._decode(doc, data, Path(path))
         block = catalog[key]
         props = dict(
             z_cm=block["geometry"]["z_cm"],
@@ -159,8 +232,14 @@ class BlockMetadataHandler:
             thickness_cm=None,
             pzt_c=None,
         )
-        if any(s["wave_type"] == wave.upper() for s in block["transducers"].values()):
-            sensor = catalog.mounted_sensor(key, wave.upper())
+        # A symmetric pair specifies one numerical layer type, never a Tx role.
+        sensors = [
+            s for s in block["transducers"].values() if s["wave_type"] == wave.upper()
+        ]
+        if sensors:
+            if len({s["model"] for s in sensors}) != 1:
+                raise ValueError("Incompatible reference transducer models")
+            sensor = sensors[0]
             props.update(
                 thickness_cm=sensor["thickness_cm"],
                 pzt_c=sensor["physical_constants"].get("c_" + wave),
