@@ -1008,9 +1008,8 @@ def restore_local_continuation_state(
     simulation.grid_handler.spatial_axis = continuation_state[
         "grid_spatial_axis"
     ].copy()
-    simulation.grid_handler.total_grid_points = int(
-        continuation_state["grid_total_grid_points"]
-    )
+    grid = simulation.grid_handler
+    grid.total_grid_points = int(continuation_state["grid_total_grid_points"])
 
     velocity_handler = simulation.velocity_model_handler
     velocity_handler.velocity_array = continuation_state[
@@ -1018,8 +1017,9 @@ def restore_local_continuation_state(
     ].copy()
     velocity_handler.damping_array = continuation_state["damping_array"].copy()
     velocity_handler.density_array = continuation_state["density_array"].copy()
-    velocity_handler.x = continuation_state["velocity_x"].copy()
-    velocity_handler.idx_dict = deepcopy(continuation_state["idx_dict"])
+    if not np.array_equal(velocity_handler.x, continuation_state["velocity_x"]):
+        raise ValueError("Saved material and grid coordinates differ")
+    simulation.grid_handler.idx_dict = deepcopy(continuation_state["idx_dict"])
 
     simulation.source_handler.spatial_function = continuation_state[
         "source_spatial_function"

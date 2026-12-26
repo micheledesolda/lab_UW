@@ -14,7 +14,7 @@ from lab_uw.data_io.block_metadata import BlockMetadataHandler
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.geometry import (
     _numerical_block,
-    build_material_model,
+    sample_dds_fields,
     solid_assembly,
 )
 from lab_uw.modeling.grid import Grid1D
@@ -233,9 +233,8 @@ def _single(x, width, speed):
 def _dds_fields(assembly, x, width):
     grid = Grid1D(grid_len=x[-1], intervals=len(x) - 1)
     grid.spatial_axis = x
-    return build_material_model(
+    return sample_dds_fields(
         grid,
-        geometry_type="dds",
         embedding_mode=assembly["embedding_mode"],
         assembly_dict=dict(assembly, sample_dimensions=[1.615, 0.08, 3.0, 0.08, 1.615]),
         wave_type=assembly["wave_type"],

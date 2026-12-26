@@ -1,15 +1,20 @@
 """Independent reference refinement for the continuous DDS ramps."""
 
+import json
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-import json
 from time import perf_counter
 
 import numpy as np
 
+from lab_uw.modeling.geometry import physical_dds
 from lab_uw.validation.elastic.benchmark import _acquisition
 from lab_uw.validation.elastic.convergence import (
-    _group, _point_reference, _spatial, _write_json, _write_table,
+    _group,
+    _point_reference,
+    _spatial,
+    _write_json,
+    _write_table,
 )
 from lab_uw.validation.elastic.reference import Layer
 
@@ -196,38 +201,32 @@ def run_ramps(path, root):
 
 
 def _profile(assembly, model):
-    blocks = [
-        assembly[f"{side}_params"]
-        for side in (
-            "side1",
-            "central",
-            "side2",
-        )
-    ]
-    width = blocks[0]["h_grooves"]
-    if any(block["h_grooves"] != width for block in blocks):
+    specimen = physical_dds(assembly)
+    blocks = (specimen.side1, specimen.central, specimen.side2)
+    width = specimen.side1.tooth_height_cm
+    if any(block.tooth_height_cm != width for block in blocks):
         raise ValueError("This reference expects four equal ramp widths")
     c = model["velocity_cm_us"]
     rho = model["density_g_cm3"]
     profile = {
         "interfaces": "ramps",
         "ramp_width_cm": width,
-        "thicknesses_cm": assembly["sample_dimensions"],
+        "thicknesses_cm": list(specimen.layer_thicknesses_cm),
         "densities_g_cm3": [
-            blocks[0]["density_g_cm3"],
+            blocks[0].rho,
             rho,
-            blocks[1]["density_g_cm3"],
+            blocks[1].rho,
             rho,
-            blocks[2]["density_g_cm3"],
+            blocks[2].rho,
         ],
         "cases": {
             "s": {
                 "velocities_cm_us": [
-                    blocks[0]["velocity_s"],
+                    blocks[0].c_s,
                     c,
-                    blocks[1]["velocity_s"],
+                    blocks[1].c_s,
                     c,
-                    blocks[2]["velocity_s"],
+                    blocks[2].c_s,
                 ],
                 "damping_cm2_us": [model["damping_cm2_us"]] * 2,
             }

@@ -30,7 +30,7 @@ from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.execution.local import local_refine_waveform, plan_saved_lanes
 from lab_uw.execution.selection import enabled
 from lab_uw.inversion.parameters import require_checkpoint_policy
-from lab_uw.modeling.grid import model_grid_length
+from lab_uw.modeling.geometry import physical_dds
 from lab_uw.modeling.modeler import UltrasonicModeler
 
 from .continuation import (
@@ -211,7 +211,11 @@ class OrdinaryResumePlan(NamedTuple):
 def _validate_saved_profiles(assembly, row, embedding_mode):
     side = assembly["side1_params"]
     width = 0.0 if embedding_mode == "effective_surface" else side["pzt_layer_width"]
-    length = model_grid_length(assembly["sample_dimensions"], embedding_mode, width)
+    length = (
+        physical_dds(assembly).length_cm
+        if "physical_blocks" in assembly
+        else float(np.sum(assembly["sample_dimensions"]))
+    ) + 2 * width
     profiles = {
         "velocity": row["velocity_profile"],
         "damping": row["damping_profile"],

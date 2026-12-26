@@ -21,7 +21,7 @@ from lab_uw.modeling.fd1d import (
     receiver_adjoint,
 )
 from lab_uw.modeling.forward import propagate_receiver_trace
-from lab_uw.modeling.grid import Grid1D, SimulationTime, model_grid_length
+from lab_uw.modeling.grid import Grid1D, SimulationTime
 from lab_uw.modeling.legacy_adjoint import (
     build_adjoint_data_gradient,
     compute_discrete_gradients_velocity_damping,
@@ -514,11 +514,12 @@ class UltrasonicModeler:
                 density_model_enabled=assembly_dict.get("density_model_enabled", False),
                 transducers=assembly_dict["mounted_sensors"],
             )
+        elif self.geometry_type.lower() == "block":
+            velocity_model_handler = self._block_fields(grid_handler, pzt_layer_width)
         else:
-            velocity_model_handler = geometry.build_material_model(
+            velocity_model_handler = geometry.sample_dds_fields(
                 grid_handler,
                 assembly_dict,
-                geometry_type=self.geometry_type,
                 embedding_mode=self.embedding_mode,
                 wave_type=self.wave_type,
                 pzt_layer_width=pzt_layer_width,
@@ -636,6 +637,19 @@ class UltrasonicModeler:
         result.objective_components = {}
         return result
 
+    def _block_fields(self, grid, width):
+        """Sample the single homogeneous block and any explicit PZT layers."""
+        width = width if self.embedding_mode == "legacy_stack" else 0.0
+        data = self.assembly_dict
+        require_elastic_solid(data.get("nu"))
+        key = "velocity" + self.wave_type
+        grid._partition(("block",), self.sample_dimensions, self.embedding_mode, width)
+        solid = (data[key], float(data.get("density", 1.0)))
+        pzt = (
+            (data["pzt_" + key], float(data.get("pzt_density", 1.0))) if width else None
+        )
+        return MaterialModel1D._block(grid, solid, pzt)
+
     def _spatial_grid(self, medium, width):
         if medium is not None:
             return Grid1D.from_medium(
@@ -646,7 +660,9 @@ class UltrasonicModeler:
                 embedding=self.embedding_mode,
                 pzt_thickness_cm=width,
             )
-        length = model_grid_length(self.sample_dimensions, self.embedding_mode, width)
+        length = float(np.sum(self.sample_dimensions))
+        if self.embedding_mode == "legacy_stack":
+            length += 2 * width
         return Grid1D(
             self.minimum_velocity,
             self.frequency_cutoff,

@@ -21,6 +21,8 @@ from lab_uw.execution.selection import (
 from lab_uw.modeling.geometry import solid_assembly
 
 
+#### QUESTO E' CHIARAMENTE UN METODO DI SORGENTE, NON DEVE STARE QUA,
+#### NON DEVE ESSERE SPECIFICO PER DDS, INFATTI NON HA NIENTE DI SPECIFICO PER DDS #####
 def load_dds_source(configuration):
     """Read the STF with its original amplitude and time axis in µs."""
     polarization = configuration["polarization"]

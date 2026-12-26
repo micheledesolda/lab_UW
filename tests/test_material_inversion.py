@@ -12,7 +12,10 @@ from test_optimizer_controls import FIXED, policy
 
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
 from lab_uw.inversion.local_setup import MaterialInversionConfig
-from lab_uw.inversion.medium_properties import MaterialInversion
+from lab_uw.inversion.medium_properties import (
+    MaterialInversion,
+    _material_update_indices,
+)
 from lab_uw.inversion.optimizer import MaterialOptimizer
 from lab_uw.modeling.modeler import UltrasonicModeler
 
@@ -97,9 +100,9 @@ def _linear_problem():
     """An algebraic F(c) = c[0] replaces time stepping, including the field."""
     model = _experiment()
     model.geometry_type = "block"
-    model.velocity_model_handler.idx_dict = {
+    model.grid_handler.idx_dict = {
         "pzt_1": np.array([0]),
-        "steel_block": np.arange(1, 8),
+        "block": np.arange(1, 8),
         "pzt_2": np.array([8]),
     }
     model.forward = Mock(side_effect=_linear_response)
@@ -293,3 +296,14 @@ def pending_memory_case():
         optimization_policy_fingerprint=policy_digest(old),
     )
     return split, changed, params, state
+
+
+def test_block_update_requires_both_pzts_and_uses_each_width():
+    indices = {"block": np.arange(2, 8), "pzt_1": np.arange(2), "pzt_2": np.array([8])}
+    np.testing.assert_array_equal(
+        _material_update_indices("block", indices), [0, 1, 2, 3, 7, 8]
+    )
+    for missing in (("pzt_1", "pzt_2"), ("pzt_1",), ("pzt_2",)):
+        empty = dict.fromkeys(missing, np.arange(0))
+        with pytest.raises(ValueError, match="two discretized PZTs"):
+            _material_update_indices("block", indices | empty)

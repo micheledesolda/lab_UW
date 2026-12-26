@@ -529,14 +529,11 @@ def _material_update_indices(geometry_type: str, idx_dict) -> np.ndarray:
             ]
         )
     if geometry_type == "block":
-        return np.concatenate(
-            [
-                idx_dict["pzt_1"],
-                idx_dict["steel_block"][: len(idx_dict["pzt_1"])],
-                idx_dict["steel_block"][-len(idx_dict["pzt_1"]) :],
-                idx_dict["pzt_2"],
-            ]
-        )
+        left, right = idx_dict["pzt_1"], idx_dict["pzt_2"]
+        if not len(left) or not len(right):
+            raise ValueError("Block material inversion requires two discretized PZTs")
+        block = idx_dict["block"]
+        return np.concatenate([left, block[: len(left)], block[-len(right) :], right])
     raise ValueError(f"Unknown geometry_type: {geometry_type}")
 
 

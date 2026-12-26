@@ -366,6 +366,7 @@ control-depth = 3
 ]
 "lab_uw/modeling/dds.py" = [
     "region_lengths",
+    "solid_core_time_us",
     "_resized",
     "DDS.__post_init__",
     "DDS.layer_thicknesses_cm",
@@ -385,7 +386,10 @@ control-depth = 3
     "_physical_layer",
     "physical_dds",
     "_dds_densities",
-    "build_material_model",
+    "sample_dds_fields",
+    "layer_dimensions",
+    "_solids",
+    "_ramp_inputs",
     "compute_dds_travel_time",
     "_dds_assembly_velocities",
     "with_dds_gouge_thicknesses",
@@ -423,7 +427,6 @@ control-depth = 3
     "test_modeler_rejects_replacement_but_keeps_independent_estimates",
 ]
 "lab_uw/modeling/grid.py" = [
-    "model_grid_length",
     "_count",
     "_resolution",
     "_physical_regions",

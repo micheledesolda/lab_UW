@@ -52,8 +52,8 @@ the intended destination of each responsibility.
   `5d62706`. The local material rewrite and prescribed gain
   are committed as `f0eed32`. Individual structural metrics are checked
   since `494c3ed`, the review base for DDS adaptation and reuse (4B.2b.4).
-  Independent review closed 4B.2b.4 in `2270e66`. Next, 4B.2c unifies
-  physical geometry in DDS. Product consumers in 7–8 own reconstruction.
+  Independent review closed 4B.2b.4 in `2270e66`. Strategy `57e9802` is the
+  base for 4B.2c (DDS geometry under review). Product consumers in 7–8 own reconstruction.
   The autonomous products below are planned, not current interfaces.
   Domain section numbers
   below are independent of the rewrite intervention numbers.
@@ -227,13 +227,10 @@ profile-bearing layers. All replacements preserve the previous model.
 Use `core_travel_time_us` for solid core contributions excluding transitions.
 
 Resolve physical lengths and boundaries independently of `Grid1D`.
-The record adapter still supplies measured gaps and the five dimensions
-used by existing consumers. Calling modeling from execution.selection
-would add a responsibility cycle. The modeler constructs the physical
-DDS from these inputs before grid creation and checks solid lengths.
-Retire the duplicated physical calculation in 4B.2c. Move record selection
-to the external driver in intervention 6. Grid1D now partitions the
-ordered physical regions supplied by DDS.
+The selection adapter supplies measured gaps to `geometry.layer_dimensions`.
+For catalog assemblies this projects DDS dimensions without a new dependency
+cycle. Grid1D partitions ordered regions and MaterialModel1D samples fields.
+Move record selection to the external driver in intervention 6.
 
 - Order from Tx to Rx is `side1, gouge1, central, gouge2, side2`. Each
   solid is a homogeneous medium with its own geometry, material and toothed
@@ -516,7 +513,7 @@ Keep optimizer arithmetic, order, stopping and rollback unchanged.
    omitted density. No calibration replacement is part of 4B. Retain the
    operational forward, adjoints, spatial operators and wavelet extraction.
    Material transfer and reuse are closed in the 4B.2b.4 card below.
-3. **4B.2c pending.** Make DDS the sole source of physical dimensions,
+3. **4B.2c under review.** Make DDS the sole source of physical dimensions,
    regions, interfaces and derived lengths. Verify consistent travel
    times, grids and operator placement for the same specimen. Grid1D
    owns numerical realization. Apply the individual structural metrics
@@ -602,22 +599,24 @@ scientific equivalence of the two inversion initializations.
 
 **4B.2c geometry cleanup.**
 
-- Retire the numerical assembly decoder, model_grid_length, duplicate
-  binding logic and the writable x/idx_dict accessors after migrating
-  geometry reads in continuation, ordinary resume, synthetic inputs and
-  the diagnostic partition. Rebuild derived memberships after grid
-  evolution. Preserve prior archived data. Resolve the historical
-  block/steel_block key mismatch in inversion. Rewrite any affected
-  oversized callers under the existing gate. Add no dependencies on
-  workflows or execution and remove replaced code at its last caller.
-
-- Retire the duplicate derivation of the five dimensions in
-  `execution.selection`, the solid time sum in `solid_assembly`, the
-  dictionary fallback in `compute_dds_travel_time` and repeated core
-  lengths outside `DDS.region_thicknesses_cm`. Project from DDS once. Remove mutable
-  `physical_blocks`, `side1_params`, `central_params`, `side2_params`
-  and `sample_dimensions` as competing sources of geometry in 4B.2c.
-  Keep serialization at the persistence boundary during 7–8 migration.
+- Replaced `build_material_model`, `model_grid_length` and the modeler's
+  coordinate and membership setters. DDS composes catalog solids with
+  measured gaps. The five saved dimensions describe a projection or a
+  prescribed numerical state for snapped grids and nodal profiles.
+  Compact inputs without catalog metadata retain their numerical lengths.
+  The homogeneous block path uses the block key consistently.
+- Solid timing shares the historical summation order before and after
+  gap assignment. Acoustic timing retains four separate ramp contributions
+  and the constant-time kernel. Against `57e9802`, asymmetric P/S cases
+  with unequal gaps in both embeddings preserved times, operator positions,
+  grid, sampled fields and wavefields. The selection regression checks
+  stale projections. Adaptation tests cover hysteresis and rejection.
+- The ordinary suite exposed a compact restart without catalog metadata.
+  Rechecked material search and ordinary preflight after restoring numerical
+  domain validation for this input. No individual metric allowance grew.
+  Review the 845-line UltrasonicModeler, including the block sampling path.
+  This checks software equivalence only. Persistent reconstruction remains
+  in 7–8.
 - Validate interface convergence before changing legacy inclusive
   overlaps or disjoint effective intervals. Check grid phase, exact
   coordinates, adjacent floating-point values, both endpoints, zero

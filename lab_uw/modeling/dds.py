@@ -26,6 +26,11 @@ def region_lengths(dimensions, left, central, right):
     return (a - left, left, h1, central, b - 2 * central, central, h2, right, c - right)
 
 
+def solid_core_time_us(lengths, speeds) -> float:
+    """Sum direct core times before or after gap assignment."""
+    return sum(lengths[i] / speeds[i] for i in (0, 2, 1))
+
+
 def _resized(layer, thickness):
     if layer.thickness_cm == thickness:
         return layer
@@ -99,9 +104,10 @@ class DDS(Medium):
 
     def core_travel_time_us(self, wave_type: str) -> float:
         """Exclude all teeth and both gaps, preserving the historical sum order."""
-        return sum(
-            s.core_travel_time_us(wave_type)
-            for s in (self.side1, self.side2, self.central)
+        blocks = (self.side1, self.central, self.side2)
+        return solid_core_time_us(
+            self.region_thicknesses_cm[::4],
+            tuple(b.velocity(wave_type) for b in blocks),
         )
 
     def with_gouges(self, gouge1: GougeLayer, gouge2: GougeLayer) -> DDS:

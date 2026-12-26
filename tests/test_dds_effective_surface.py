@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from lab_uw.modeling.fd1d import finite_difference_1d_receiver_trace
-from lab_uw.modeling.geometry import build_material_model
+from lab_uw.modeling.geometry import sample_dds_fields
 from lab_uw.modeling.grid import Grid1D
 from lab_uw.modeling.operators import Receiver1D, Source1D
 
@@ -23,10 +23,9 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
             gouge_damping_1=0.001,
             gouge_damping_2=0.002,
         )
-        model = build_material_model(
+        model = sample_dds_fields(
             grid,
             assembly,
-            geometry_type="dds",
             embedding_mode="effective_surface",
             wave_type="_s",
             pzt_layer_width=pzt_width,
@@ -97,10 +96,9 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
         }
         grid = Grid1D(grid_len=sum(dimensions), intervals=420)
         assembly["sample_dimensions"] = dimensions
-        model = build_material_model(
+        model = sample_dds_fields(
             grid,
             assembly,
-            geometry_type="dds",
             embedding_mode="effective_surface",
             wave_type="_s",
             pzt_layer_width=0.0,

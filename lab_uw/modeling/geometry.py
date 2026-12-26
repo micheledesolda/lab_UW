@@ -9,7 +9,7 @@ from typing import (
 
 import numpy as np
 
-from .dds import DDS, REGIONS, region_lengths
+from .dds import DDS, REGIONS, region_lengths, solid_core_time_us
 from .grid import Grid1D
 from .materials import MaterialModel1D, require_elastic_solid
 from .medium import GougeLayer, HomogeneousMedium
@@ -85,8 +85,9 @@ def solid_assembly(
         "embedding_mode": embedding,
         velocity_key: side1[velocity_key],
     }
-    assembly["steel_only_time_wave"] = sum(
-        solids[i].core_travel_time_us(wave_type[-1].upper()) for i in (0, 2, 1)
+    assembly["steel_only_time_wave"] = solid_core_time_us(
+        tuple(b.core_length_cm for b in solids),
+        tuple(b.velocity(wave_type[-1].upper()) for b in solids),
     )
     return assembly
 
@@ -102,11 +103,30 @@ def _physical_layer(assembly, index):
     return GougeLayer(assembly[f"gouge_thickness_{index}"], **values)
 
 
-def physical_dds(assembly: dict) -> DDS:
-    """Recover measured geometry independently of snapped numerical lengths."""
-    left, central, right = (
+def layer_dimensions(assembly, h1: float, h2: float) -> list[float]:
+    """Project physical gap measurements onto the five saved lengths in cm."""
+    if "physical_blocks" in assembly:
+        left, middle, right = _solids(assembly)
+        specimen = DDS(left, GougeLayer(h1), middle, GougeLayer(h2), right)
+        return list(specimen.layer_thicknesses_cm)
+    if "sample_dimensions" in assembly:
+        a, _, b, _, c = assembly["sample_dimensions"]
+    else:
+        a = assembly["side1_params"]["z_pzt2grove"]
+        b = assembly["central_params"]["z"]
+        c = assembly["side2_params"]["z_pzt2grove"]
+    return [a, h1, b, h2, c]
+
+
+def _solids(assembly):
+    return tuple(
         HomogeneousMedium.from_metadata(entry) for entry in assembly["physical_blocks"]
     )
+
+
+def physical_dds(assembly: dict) -> DDS:
+    """Recover measured geometry independently of snapped numerical lengths."""
+    left, central, right = _solids(assembly)
     return DDS(
         left,
         _physical_layer(assembly, 1),
@@ -161,41 +181,29 @@ def _pzt_density(assembly, embedding):
     return float(rho)
 
 
-def build_material_model(
+def sample_dds_fields(
     grid: Grid1D,
     assembly_dict: dict,
     *,
-    geometry_type: str,
     embedding_mode: str,
     wave_type: str,
     pzt_layer_width: float,
 ) -> MaterialModel1D:
-    """Decode existing numerical assemblies, including saved nodal profiles.
-
-    Retire this input format with the grid evolution consumers in 4B.2.
-    Partitioning and field assignment use the same kernels as physical media.
-    """
-    dims = assembly_dict["sample_dimensions"]
+    """Sample nodal or diagnostic inputs on their prescribed numerical domain."""
     width = pzt_layer_width if embedding_mode == "legacy_stack" else 0.0
     key = "velocity" + wave_type
-    if geometry_type.lower() == "block":
-        require_elastic_solid(assembly_dict.get("nu"))
-        grid._partition(("block",), dims, embedding_mode, width)
-        solid = (assembly_dict[key], float(assembly_dict.get("density", 1.0)))
-        pzt = (
-            (assembly_dict["pzt_" + key], float(assembly_dict.get("pzt_density", 1.0)))
-            if width
-            else None
-        )
-        return MaterialModel1D._block(grid, solid, pzt)
-    if geometry_type.lower() != "dds":
-        raise ValueError(f"Unknown geometry_type: {geometry_type}.")
     names = ("side1", "central", "side2")
     blocks = [assembly_dict[name + "_params"] for name in names]
     for block in blocks:
         require_elastic_solid(block.get("nu"))
-    heights = [block["h_grooves"] for block in blocks]
-    grid._partition(REGIONS, region_lengths(dims, *heights), embedding_mode, width)
+    dims = assembly_dict["sample_dimensions"]
+    if "physical_blocks" in assembly_dict:
+        left, middle, right = _solids(assembly_dict)
+        specimen = DDS(left, GougeLayer(dims[1]), middle, GougeLayer(dims[3]), right)
+        lengths = specimen.region_thicknesses_cm
+    else:
+        lengths = region_lengths(dims, *(b["h_grooves"] for b in blocks))
+    grid._partition(REGIONS, lengths, embedding_mode, width)
     densities, rho = _dds_densities(assembly_dict, *blocks)
     solids = tuple(
         (block[key], densities[name]) for name, block in zip(names, blocks, strict=True)
@@ -245,15 +253,27 @@ def stiffness_ramp_travel_time(
     return _stiffness_ramp_time(thickness, block_velocity, gouge_velocity)
 
 
-def _dds_groove_times(side1, central, side2, steel, gouge, ramp_time):
+def _ramp_inputs(assembly, wave, solids):
+    if solids:
+        return tuple(b.tooth_height_cm for b in solids), tuple(
+            b.velocity(wave[-1].upper()) for b in solids
+        )
+    blocks = tuple(assembly[k + "_params"] for k in ("side1", "central", "side2"))
+    return tuple(b["h_grooves"] for b in blocks), tuple(
+        b["velocity" + wave] for b in blocks
+    )
+
+
+def _dds_groove_times(heights, steel, gouge, ramp_time):
     """Return the four interface contributions in traversal order."""
+    left, central, right = heights
     vs1, vc, vs2 = steel
     c1, c2 = gouge
     return (
-        ramp_time(side1["h_grooves"], vs1, c1),
-        ramp_time(central["h_grooves"], vc, c1),
-        ramp_time(central["h_grooves"], vc, c2),
-        ramp_time(side2["h_grooves"], vs2, c2),
+        ramp_time(left, vs1, c1),
+        ramp_time(central, vc, c1),
+        ramp_time(central, vc, c2),
+        ramp_time(right, vs2, c2),
     )
 
 
@@ -282,16 +302,12 @@ def dds_gouge_groove_travel_time(
     )
 
     wt = wave_type or assembly_dict["wave_type"]
-    side1 = assembly_dict["side1_params"]
-    side2 = assembly_dict["side2_params"]
-    central = assembly_dict["central_params"]
-
-    vs1 = positive_geometry_value(side1["velocity" + wt], "side1 velocity")
-    vs2 = positive_geometry_value(side2["velocity" + wt], "side2 velocity")
-    vc = positive_geometry_value(central["velocity" + wt], "central velocity")
-
+    solids = _solids(assembly_dict) if "physical_blocks" in assembly_dict else ()
+    heights, speeds = _ramp_inputs(assembly_dict, wt, solids)
     left, inner_left, inner_right, right = _dds_groove_times(
-        side1, central, side2, (vs1, vc, vs2), (c1, c2),
+        heights,
+        speeds,
+        (c1, c2),
         stiffness_ramp_travel_time,
     )
     return h1 / c1 + h2 / c2 + left + inner_left + inner_right + right
@@ -303,23 +319,16 @@ def compute_dds_travel_time(
     v_gouge_2=None,
     wave_type=None,
 ):
-    side1 = assembly_dict["side1_params"]
-    side2 = assembly_dict["side2_params"]
-    cent = assembly_dict["central_params"]
     wave_type = wave_type or assembly_dict["wave_type"]
-
-    v_s1 = side1["velocity" + wave_type]
-    v_s2 = side2["velocity" + wave_type]
-    v_sc = cent["velocity" + wave_type]
-
-    if "physical_blocks" in assembly_dict and wave_type == assembly_dict["wave_type"]:
-        t_steel = assembly_dict["steel_only_time_wave"]
+    solids = _solids(assembly_dict) if "physical_blocks" in assembly_dict else ()
+    heights, speeds = _ramp_inputs(assembly_dict, wave_type, solids)
+    if solids:
+        lengths = tuple(b.core_length_cm for b in solids)
     else:
-        t_steel = (
-            (side1["z_pzt2grove"] - side1["h_grooves"]) / v_s1
-            + (side2["z_pzt2grove"] - side2["h_grooves"]) / v_s2
-            + (cent["z"] - 2 * cent["h_grooves"]) / v_sc
-        )
+        # Historical timing inputs can omit the two gap measurements.
+        dims = layer_dimensions(assembly_dict, 0.0, 0.0)
+        lengths = region_lengths(dims, *heights)[::4]
+    t_steel = solid_core_time_us(lengths, speeds)
 
     if v_gouge_1 is None or v_gouge_2 is None:
         return t_steel
@@ -329,10 +338,8 @@ def compute_dds_travel_time(
 
     t_gouge = h1 / v_gouge_1 + h2 / v_gouge_2
     left, inner_left, inner_right, right = _dds_groove_times(
-        side1,
-        cent,
-        side2,
-        (v_s1, v_sc, v_s2),
+        heights,
+        speeds,
         (v_gouge_1, v_gouge_2),
         _stiffness_ramp_time,
     )
@@ -427,9 +434,13 @@ def predict_event_windows(assembly_dict, v_gouge_list, wave_type="_p"):
 
     # side-block round trip scale (additive relative to direct):
     # Round trip to the first groove interface on one side.
-    side1 = assembly_dict["side1_params"]
-    z = float(side1["z_pzt2grove"])
-    v_side = float(side1["velocity" + wave_type])
+    if "physical_blocks" in assembly_dict:
+        side = _solids(assembly_dict)[0]
+        z, v_side = side.length_cm, side.velocity(wave_type[-1].upper())
+    else:
+        side1 = assembly_dict["side1_params"]
+        z = float(side1["z_pzt2grove"])
+        v_side = float(side1["velocity" + wave_type])
     t_side_rt = t_direct_min + 2.0 * z / v_side
 
     windows = {
@@ -459,13 +470,7 @@ def with_dds_gouge_thicknesses(
 
     assembly_dict_guessed["gouge_thickness_1"] = h1
     assembly_dict_guessed["gouge_thickness_2"] = h2
-    if "physical_blocks" in assembly_dict:
-        updated = physical_dds(assembly_dict).with_gouge_thicknesses(h1, h2)
-        sample_dimensions = list(updated.layer_thicknesses_cm)
-    else:
-        sample_dimensions[1] = h1
-        sample_dimensions[3] = h2
-    assembly_dict_guessed["sample_dimensions"] = sample_dimensions
+    assembly_dict_guessed["sample_dimensions"] = layer_dimensions(assembly_dict, h1, h2)
     return assembly_dict_guessed
 
 

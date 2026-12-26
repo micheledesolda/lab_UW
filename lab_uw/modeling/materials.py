@@ -116,18 +116,10 @@ class MaterialModel1D:
         """Coordinates shared with the grid during inversion and restoration."""
         return self.grid.spatial_axis
 
-    @x.setter
-    def x(self, values: np.ndarray) -> None:
-        self.grid.spatial_axis = values
-
     @property
     def idx_dict(self) -> dict[str, np.ndarray]:
         """Region memberships used by existing inversion and restart paths."""
         return self.grid.idx_dict
-
-    @idx_dict.setter
-    def idx_dict(self, values: dict[str, np.ndarray]) -> None:
-        self.grid.idx_dict = values
 
     @classmethod
     def from_medium(

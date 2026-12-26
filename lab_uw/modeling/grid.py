@@ -12,14 +12,6 @@ from .dds import DDS, REGIONS
 from .medium import GougeLayer, HomogeneousMedium, Medium, _positive
 
 
-def model_grid_length(sample_dimensions, embedding_mode, pzt_width) -> float:
-    """Return the FD span including explicit exterior layers only."""
-    total_length = float(np.sum(sample_dimensions))
-    if embedding_mode == "legacy_stack":
-        total_length += 2 * pzt_width
-    return total_length
-
-
 def _count(value, name):
     if not isinstance(value, Integral) or value < 2:
         raise ValueError(f"{name} must be an integer of at least two")

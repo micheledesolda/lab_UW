@@ -17,6 +17,7 @@ from typing import Any, Iterable, Mapping
 import numpy as np
 
 from lab_uw.inversion.candidates import validate_material_axis
+from lab_uw.modeling.geometry import layer_dimensions
 
 
 @dataclass
@@ -210,10 +211,11 @@ def apply_candidate(
         else:
             raise ValueError(f"unsupported validation parameter: {name}")
 
-    dimensions = list(map(float, assembly["sample_dimensions"]))
-    dimensions[1] = float(assembly["gouge_thickness_1"])
-    dimensions[3] = float(assembly["gouge_thickness_2"])
-    assembly["sample_dimensions"] = dimensions
+    assembly["sample_dimensions"] = layer_dimensions(
+        assembly,
+        float(assembly["gouge_thickness_1"]),
+        float(assembly["gouge_thickness_2"]),
+    )
     positive_names = (
         "gouge_velocity_1", "gouge_velocity_2",
         "gouge_density_1", "gouge_density_2",

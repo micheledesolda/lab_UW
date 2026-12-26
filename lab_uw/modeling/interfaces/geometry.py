@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from ..geometry import block_density_from_metadata
+from ..geometry import block_density_from_metadata, physical_dds
 from .scattering import METALS
 
 
@@ -57,7 +57,13 @@ def mechanical_geometry(assembly):
             atol=1e-10,
         ):
             raise ValueError("sample_dimensions and gouge thicknesses disagree")
-    lengths = dims - np.array([0.5, 0.0, 1.0, 0.0, 0.5])
+    if "physical_blocks" in assembly:
+        specimen = physical_dds(assembly)
+        if not np.array_equal(dims, np.asarray(specimen.layer_thicknesses_cm) * 10):
+            raise ValueError("Bank dimensions differ from physical DDS")
+        lengths = np.asarray(specimen.region_thicknesses_cm[::2]) * 10
+    else:
+        lengths = dims - np.array([0.5, 0.0, 1.0, 0.0, 0.5])
     if np.any(lengths < 0):
         raise ValueError("Block thickness is smaller than its tooth zones")
     return lengths

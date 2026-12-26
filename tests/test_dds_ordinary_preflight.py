@@ -293,6 +293,17 @@ def test_record_10938_mechanical_columns_and_restart():
         == medium.gouge2.thickness_cm
         == record.rgt_lt_mm / 10
     )
+    stale = deepcopy(assembly)
+    stale["side1_params"]["z_pzt2grove"] *= 2
+    stale["central_params"]["h_grooves"] *= 2
+    stale["steel_only_time_wave"] *= 2
+    stale["sample_dimensions"][0] *= 2
+    selection.update_assembly_dict_with_mech_data(stale, record)
+    assert stale["sample_dimensions"] == list(medium.layer_thicknesses_cm)
+    for wave in ("_p", "_s"):
+        assert compute_dds_travel_time(
+            stale, 0.14, 0.16, wave
+        ) == compute_dds_travel_time(assembly, 0.14, 0.16, wave)
     trial = with_dds_gouge_thicknesses(assembly, 0.06, 0.09)
     assert physical_dds(trial).total_gouge_thickness_cm == pytest.approx(0.15)
     assert assembly["sample_dimensions"] == list(medium.layer_thicknesses_cm)

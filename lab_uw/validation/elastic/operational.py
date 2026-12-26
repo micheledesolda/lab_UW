@@ -18,6 +18,7 @@ from lab_uw.execution.selection import (
 from lab_uw.modeling.geometry import (
     compute_dds_travel_time,
     extended_dds_velocity_limits,
+    physical_dds,
     predict_event_windows,
     with_common_gouge_density,
 )
@@ -267,7 +268,7 @@ def _resolution_series(cfg, ppw, inputs, damping, common, regions, gain):
     if len(requests) < 3 or requests[0] != ppw or np.any(np.diff(requests) <= 0):
         raise ValueError("Provide the operational PPW and two finer levels")
     grids = {
-        n: Grid1D(lower, fmax, sum(assembly["sample_dimensions"]), n) for n in requests
+        n: Grid1D(lower, fmax, physical_dds(assembly).length_cm, n) for n in requests
     }
     base_clock = SimulationTime(time, grids[ppw].dx, upper, damping)
     finest_clock = SimulationTime(

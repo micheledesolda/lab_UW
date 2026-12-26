@@ -12,6 +12,7 @@ import pandas as pd
 
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.inversion.parameters import settings as optimizer_settings
+from lab_uw.modeling.geometry import layer_dimensions
 from lab_uw.processing.windows import (
     local_direct_window,
     noise_window,
@@ -750,13 +751,7 @@ def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
             if getattr(mech_data, "uw_time_measured", True)
             else None
         ),
-        sample_dimensions=[
-            assembly_dict["side1_params"]["z_pzt2grove"],
-            thickness,
-            assembly_dict["central_params"]["z"],
-            thickness,
-            assembly_dict["side2_params"]["z_pzt2grove"],
-        ],
+        sample_dimensions=layer_dimensions(assembly_dict, thickness, thickness),
     )
 
 

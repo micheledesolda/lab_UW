@@ -216,7 +216,7 @@ def _validate_bank_domain(args, total):
 
 
 def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
-    from ..geometry import build_material_model
+    from ..geometry import sample_dds_fields
     from ..grid import Grid1D
     from ..operators import Receiver1D, Source1D
 
@@ -226,10 +226,9 @@ def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
     grid = Grid1D(
         velocity, args["frequency_cutoff"], total, args["points_per_wavelength"] or 8
     )
-    vm = build_material_model(
+    vm = sample_dds_fields(
         grid,
         assembly,
-        geometry_type="dds",
         embedding_mode="effective_surface",
         wave_type="_p" if mode == 0 else "_s",
         pzt_layer_width=0.0,
