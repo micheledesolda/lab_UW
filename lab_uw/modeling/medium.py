@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from typing import Mapping
 
 import numpy as np
@@ -92,6 +93,9 @@ class HomogeneousMedium(Medium):
     c_p: float | None = None
     nu: float | None = None
 
+    transducers: dict = field(default_factory=dict, compare=False, repr=False)
+    provenance: dict = field(default_factory=dict, compare=False, repr=False)
+
     def __post_init__(self):
         if (
             not isinstance(self.name, str)
@@ -127,8 +131,13 @@ class HomogeneousMedium(Medium):
     @classmethod
     def from_metadata(cls, metadata: Mapping[str, object]) -> HomogeneousMedium:
         """Construct from a decoded catalog entry without reading a file."""
+        sensors = deepcopy(metadata.get("transducers", {}))
         return cls(
-            name=metadata["name"], **metadata["geometry"], **metadata["material"]
+            transducers=sensors,
+            provenance=deepcopy(metadata.get("provenance", {})),
+            name=metadata["name"],
+            **metadata["geometry"],
+            **metadata["material"],
         )
 
     @property
@@ -178,6 +187,7 @@ class GougeLayer(Medium):
     c_p: float | np.ndarray | None = None
     nu: float | np.ndarray | None = None
     normalized_position: np.ndarray | None = None
+    transducers: dict = field(default_factory=dict, repr=False)
 
     def __reduce__(self):
         # Revalidate and freeze profile storage after pickle or deep copy.
@@ -190,6 +200,7 @@ class GougeLayer(Medium):
                 self.c_p,
                 self.nu,
                 self.normalized_position,
+                self.transducers,
             ),
         )
 

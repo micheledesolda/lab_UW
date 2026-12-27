@@ -1,24 +1,24 @@
 """Numerical regression against canonical pre-migration results."""
 
-from dataclasses import replace
 import json
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from lab_uw.instrumentation import (
-    Configuration,
     Pulse,
-    voltage_transfer,
+    equations,
     internal_response_per_volt,
+    profile_parameters,
+    pulse_transform,
     response_from_cache,
     transfer_components,
-    pulse_transform,
+    voltage_transfer,
 )
-from lab_uw.instrumentation import equations
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/instrumentation"
@@ -30,7 +30,7 @@ def profile_data(name):
 
 
 def configuration(name="reference_Q80"):
-    return Configuration.from_dict(profile_data(name))
+    return profile_parameters(profile_data(name))
 
 
 def inputs():
@@ -54,18 +54,18 @@ def assert_relative_error(actual, expected, tolerance):
 )
 def test_four_frozen_waveforms(profile):
     data = profile_data(profile)
-    cfg = Configuration.from_dict(data)
+    cfg = profile_parameters(data)
     pulse = Pulse(**data["source"])
     cache, _, _ = inputs()
     with np.load(FIXTURES / "waveforms.npz") as saved:
         time_s, expected = saved["trapezoid_time_s"], saved[profile]
-    before = json.dumps(cfg.properties, sort_keys=True)
+    before = json.dumps(cfg["properties"], sort_keys=True)
     for width, reference in zip([10, 100, 250, 500], expected, strict=True):
         y = response_from_cache(
             cache, time_s, cfg, replace(pulse, plateau_s=width * 1e-9)
         )
         assert_relative_error(y, reference, 3e-11)
-    assert json.dumps(cfg.properties, sort_keys=True) == before
+    assert json.dumps(cfg["properties"], sort_keys=True) == before
 
 
 @pytest.mark.parametrize(
@@ -114,18 +114,18 @@ def test_explored_options_preserve_simultaneous_solution(option):
     with_modes = option == "backing_and_modes"
     profile = "lateral_electrical" if with_modes else "reference_Q80"
     cfg = configuration(profile)
-    mount = cfg.transmitter
+    mount = cfg["transmitter"]
     if option == "constant_Q":
-        mount = replace(mount, ceramic_law="causal_constant_Q")
+        mount = dict(mount, ceramic_law="causal_constant_Q")
     if option == "KV":
-        mount = replace(
+        mount = dict(
             mount,
             adhesive_law=dict(
                 law="kelvin_voigt", G_reference_Pa=1.2e9, viscosity_Pa_s=2.0
             ),
         )
     if option == "Zener":
-        mount = replace(
+        mount = dict(
             mount,
             adhesive_law=dict(
                 law="zener",
@@ -135,7 +135,7 @@ def test_explored_options_preserve_simultaneous_solution(option):
             ),
         )
     if with_modes or option in ["rigid_mass", "fixed_contact", "contact_mass"]:
-        mount = replace(
+        mount = dict(
             mount,
             backing=dict(
                 kind="contact_mass" if with_modes else option,
@@ -144,7 +144,7 @@ def test_explored_options_preserve_simultaneous_solution(option):
                 contact_damping_Ns_m=0.1,
             ),
         )
-    cfg = replace(cfg, transmitter=mount)
+    cfg = dict(cfg, transmitter=mount)
     _, s, mob = inputs()
     ix = np.linspace(0, len(s) - 1, 91, dtype=int)
     s, mob = s[ix], mob[ix]
@@ -159,16 +159,16 @@ def test_zero_additional_options_and_equal_mounts():
     _, s, mob = inputs()
     s, mob = s[:130], mob[:130]
     base = voltage_transfer(s, mob, cfg)
-    mount = replace(cfg.transmitter, backing={"kind": "free"})
-    free = replace(cfg, transmitter=mount)
+    mount = dict(cfg["transmitter"], backing={"kind": "free"})
+    free = dict(cfg, transmitter=mount)
     np.testing.assert_allclose(
         voltage_transfer(s, mob, free), base, rtol=5e-14
     )
-    symmetric = replace(cfg, receiver=cfg.transmitter)
-    ref = equations.Reference.natural(cfg.properties)
-    from lab_uw.instrumentation.api import _groups
+    symmetric = dict(cfg, receiver=cfg["transmitter"])
+    ref = equations.Reference.natural(cfg["properties"])
+    from lab_uw.instrumentation.response import _groups
 
-    g = _groups(symmetric, s, ref, symmetric.transmitter)
+    g = _groups(symmetric["properties"], s, ref, symmetric["transmitter"])
     expected = equations.condensed(
         s / ref.omega, mob * ref.mechanical_impedance, g
     )
@@ -208,7 +208,7 @@ assert not any(name == prefix or name.startswith(prefix + '.')
 
 def test_nominal_control_direct_and_two_echoes():
     data = profile_data("nominal_50")
-    cfg = Configuration.from_dict(data)
+    cfg = profile_parameters(data)
     pulse = Pulse(**data["source"])
     cache, _, _ = inputs()
     with np.load(FIXTURES / "waveforms.npz") as saved:
@@ -240,9 +240,9 @@ def test_signed_pulse_and_external_observation_scale():
     np.testing.assert_allclose(edge_source([0], 100, legacy), [-70 * 100e-9])
 
     profile = profile_data("reference_Q80")
-    cfg = Configuration.from_dict(profile)
-    assert cfg.properties["pzt_e15"] < 0
-    assert cfg.transmitter != cfg.receiver
+    cfg = profile_parameters(profile)
+    assert cfg["properties"]["pzt_e15"] < 0
+    assert cfg["transmitter"] != cfg["receiver"]
     cache, _, _ = inputs()
     time_s = np.arange(1500, 1871) * 1e-8
     raw = response_from_cache(cache, time_s, cfg, pulse)
@@ -252,9 +252,7 @@ def test_signed_pulse_and_external_observation_scale():
     np.testing.assert_array_equal(raw, -positive)
     assert profile["metadata"]["observation_gain_100ns"] > 1
     profile["metadata"]["observation_gain_100ns"] = 1
-    unscaled = response_from_cache(
-        cache, time_s, Configuration.from_dict(profile), pulse
-    )
+    unscaled = response_from_cache(cache, time_s, profile_parameters(profile), pulse)
     np.testing.assert_array_equal(raw, unscaled)
     unfiltered = response_from_cache(
         cache, time_s, cfg, pulse, apply_analysis_filter=False
@@ -267,16 +265,16 @@ def test_square_contact_area_uses_relative_tolerance(side):
     data = profile_data("reference_Q80")
     expected = side**2
     data["properties"].update(side=side, area=expected)
-    assert Configuration.from_dict(data).properties["area"] == expected
+    assert profile_parameters(data)["properties"]["area"] == expected
 
     near = expected * (1 + 5e-13)
     data["properties"]["area"] = near
-    assert Configuration.from_dict(data).properties["area"] == near
+    assert profile_parameters(data)["properties"]["area"] == near
 
     for area in (expected * (1 + 2e-12), expected / 100):
         data["properties"]["area"] = area
         with pytest.raises(ValueError, match=r"area.*side².*1e-12"):
-            Configuration.from_dict(data)
+            profile_parameters(data)
 
 
 @pytest.mark.parametrize("field", ["area", "side"])
@@ -286,7 +284,7 @@ def test_square_contact_requires_finite_positive_geometry(field, value):
     data["properties"][field] = value
     message = f"{field} must be finite and positive"
     with pytest.raises(ValueError, match=message):
-        Configuration.from_dict(data)
+        profile_parameters(data)
 
 
 @pytest.mark.parametrize(
@@ -299,10 +297,10 @@ def test_square_contact_requires_finite_positive_geometry(field, value):
 )
 def test_analysis_filter_metadata_only_required_when_enabled(missing):
     data = profile_data("reference_Q80")
-    full = Configuration.from_dict(data)
+    full = profile_parameters(data)
     for field in missing:
         del data["properties"][field]
-    physical = Configuration.from_dict(data)
+    physical = profile_parameters(data)
     cache, s, mobility = inputs()
     s, mobility = s[:97], mobility[:97]
     pulse = Pulse(**data["source"])

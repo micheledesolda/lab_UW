@@ -218,7 +218,8 @@ def _validate_bank_domain(args, total):
 def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
     from ..geometry import sample_dds_fields
     from ..grid import Grid1D
-    from ..operators import Receiver1D, Source1D
+    from ..receiver import Receiver
+    from ..source import Source
 
     # Compatibility objects describe the nominal z partition only. Their ramp
     # arrays are NOT the operator used to produce the multimodal bank trace.
@@ -234,9 +235,7 @@ def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
         pzt_layer_width=0.0,
     )
     vm.diagnostic_partition_only = True
-    sh = Source1D(
-        stf.metadata["time_ax_waveform"],
-        np.asarray(stf.waveform_data).reshape(-1) * args["source_amplitude"],
+    sh = Source(
         position=0.0,
         pzt_layer_width=0.0,
         radius=4,
@@ -244,9 +243,10 @@ def _bank_partition(args, row, mode, total, assembly, stf, source, tt):
         normalization="integral",
         boundary_mode="truncate",
     )
+    sh.set_effective_stf(stf, amplitude=args["source_amplitude"])
     sh.time_function = source
     sh.create_spatial_function(grid.spatial_axis, grid.dx)
-    rh = Receiver1D(
+    rh = Receiver(
         position=total,
         pzt_layer_width=0.0,
         radius=4,
@@ -264,15 +264,12 @@ def _publish_bank_geometry(model, args, assembly, vm, timing, grid, sh, rh):
         "geometry_type",
         "observed_time",
         "observed_waveform",
-        "stf_handler",
         "frequency_cutoff",
         "minimum_velocity",
         "maximum_velocity",
         "misfit_interval",
         "embedding_mode",
         "normalize_waveform",
-        "source_amplitude",
-        "source_receiver_config",
         "objective_taper_fraction",
         "spectral_gamma",
         "absorbing",
@@ -287,16 +284,17 @@ def _publish_bank_geometry(model, args, assembly, vm, timing, grid, sh, rh):
     model.wave_type = assembly["wave_type"]
     model.sample_dimensions = assembly["sample_dimensions"]
     model.boundary_condition = "free"
-    model.source_injection = "body_force"
-    model.receiver_quantity = "velocity"
+    sh.injection = "body_force"
+    sh.config = args.get("source_receiver_config")
+    rh.quantity = "velocity"
     model.boundary_impedance = None
     model.store_wavefield = False
     model.points_per_wavelength = grid.ppt
     model.velocity_model_handler = vm
     model.grid_handler = grid
     model.sim_time_handler = timing
-    model.source_handler = sh
-    model.receiver_handler = rh
+    model.source = sh
+    model.receiver = rh
 
 
 def forward_with_continuous(model, args):

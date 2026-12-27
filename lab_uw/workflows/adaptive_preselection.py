@@ -3,11 +3,12 @@ solve.
 """
 
 from __future__ import annotations
-from copy import deepcopy
+
 import csv
 import hashlib
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 from shutil import copyfile
 from tempfile import NamedTemporaryFile
@@ -15,7 +16,10 @@ from types import SimpleNamespace
 from zipfile import BadZipFile
 
 import numpy as np
+
+from lab_uw.data_io.calibrated_source import UWFrame, validate_handler
 from lab_uw.execution import selection
+from lab_uw.modeling.operators import validate_calibrated_chain
 from lab_uw.processing.windows import initial_gate_window
 
 
@@ -129,12 +133,9 @@ def _validate_selected_samples(data, time, source, source_time, signal, noise):
 
 
 def _validate_prepared_source(stf, params, wave_type):
-    from lab_uw.data_io.calibrated_source import validate_handler
-    from lab_uw.modeling.operators import validate_calibrated_operator
-
     calibration = validate_handler(stf)
     if calibration is not None:
-        validate_calibrated_operator(
+        validate_calibrated_chain(
             calibration, embedding_mode=params["embedding_mode"],
             polarization=wave_type,
             frequency_cutoff=params["frequency_cutoff"],
@@ -143,7 +144,6 @@ def _validate_prepared_source(stf, params, wave_type):
             receiver_quantity=params["receiver_quantity"],
             absorbing=params["absorbing"], boundary_impedance=None,
             source_receiver_config=params["source_receiver_config"],
-            montecarlo=False,
         )
         if not np.isclose(
             params["frequency_min"], calibration["frequency_min_mhz"]
@@ -200,7 +200,7 @@ def _restore_preselection(m, fields, params, wave_type, update_assembly,
         or m["waveform_metadata"]["time_ax_waveform"] != time.tolist()
     ):
         raise ValueError("Inconsistent preselection trace metadata.")
-    stf = SimpleNamespace(
+    stf = UWFrame(
         waveform_data=source,
         metadata={**m["source_metadata"], "time_ax_waveform": source_time},
     )

@@ -154,15 +154,18 @@ def _resolve_catalog(path, doc):
         _check_constants(block["material"])
         for sensor in block["transducers"].values():
             _resolve_sensor(sensor, doc["transducer_models"], entries, instruments)
-    return b"".join(raw)
+    return b"".join(raw), instruments["devices"]
 
 
 class BlockMetadataHandler:
     """Read a versioned catalog. Return independent copies of selected records."""
 
-    def __init__(self, blocks: dict, digest: str):
+    def __init__(self, blocks: dict, digest: str, devices: dict):
         self._blocks = blocks
         self.sha256 = digest
+        self.devices = tuple(
+            (name, spec.get("kind", name)) for name, spec in devices.items()
+        )
 
     @classmethod
     def open(cls, path: Path | str) -> BlockMetadataHandler:
@@ -179,7 +182,8 @@ class BlockMetadataHandler:
             or doc["coordinates"] != _AXES
         ):
             raise ValueError("Unsupported block catalog version, units or coordinates")
-        data += _resolve_catalog(path, doc)
+        components, devices = _resolve_catalog(path, doc)
+        data += components
         ids = set()
         mounts = set()
         for block in doc["blocks"].values():
@@ -192,7 +196,7 @@ class BlockMetadataHandler:
                     raise ValueError("Duplicate sensor or mounting identity")
                 ids.add(key)
                 mounts.add(mount)
-        return cls(doc["blocks"], hashlib.sha256(data).hexdigest())
+        return cls(doc["blocks"], hashlib.sha256(data).hexdigest(), devices)
 
     def __getitem__(self, key: str) -> dict:
         return {"name": key, **deepcopy(self._blocks[key])}

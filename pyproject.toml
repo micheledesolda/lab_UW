@@ -60,6 +60,9 @@ review-public-members = 25
 control-depth = 3
 
 [tool.lab-uw.quality.rewritten-functions]
+"lab_uw/modeling/calibration.py" = ["Calibration.__init__", "Calibration.shear_parameters"]
+"lab_uw/instrumentation/equations.py" = ["groups", "physical_frequency_scales"]
+"lab_uw/validation/reference/pzt_block.py" = ["main"]
 "inspect_waveforms.py" = [
     "_channel_errors",
     "inspect_waveforms",
@@ -181,15 +184,15 @@ control-depth = 3
     "UltrasonicModeler.require_local_model_adjoint_configuration",
     "UltrasonicModeler.write_direct_arrival_spectral_diagnostics",
     "UltrasonicModeler.forward_simulation",
+    "UltrasonicModeler._numerical_forward",
     "UltrasonicModeler._predict_interfaces",
-    "UltrasonicModeler._check_calibration",
+    "UltrasonicModeler._validate_chain",
     "UltrasonicModeler._check_teeth_options",
     "UltrasonicModeler._set_boundary_conditions",
     "UltrasonicModeler._predict_trace",
     "UltrasonicModeler._plot_prediction",
     "UltrasonicModeler._prepare_fd_problem",
     "UltrasonicModeler._bind_geometry",
-    "UltrasonicModeler._transducer_operators",
     "UltrasonicModeler._spatial_grid",
     "UltrasonicModeler.with_medium",
 ]
@@ -397,9 +400,9 @@ control-depth = 3
 ]
 "lab_uw/modeling/operators.py" = [
     "_transfer_operator",
-    "Source1D.transfer_to",
-    "Receiver1D.transfer_to",
 ]
+"lab_uw/modeling/source.py" = ["Source.transfer_to"]
+"lab_uw/modeling/receiver.py" = ["Receiver.transfer_to"]
 "tests/test_effective_surface_modeler.py" = [
     "EffectiveSurfaceModelerTests.test_legacy_block_forward_plots_the_requested_trace",
     "EffectiveSurfaceModelerTests.test_forward_and_local_inversion_need_no_pzt_metadata",

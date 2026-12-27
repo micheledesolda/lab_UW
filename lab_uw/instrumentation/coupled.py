@@ -38,9 +38,7 @@ def mount(p, groups):
 def condensed(p, mobility, transmitter, receiver):
     tx, rx = mount(p, transmitter), mount(p, receiver)
     zt, zr = tx["impedance"], rx["impedance"]
-    closure = (1 + zt * mobility[:, 0, 0]) * (
-        1 + zr * mobility[:, 1, 1]
-    ) - zt * zr * mobility[:, 0, 1] * mobility[:, 1, 0]
+    closure = load_denominator(mobility, zt, zr)
     return (
         tx["drive"]
         * rx["read"]
@@ -63,3 +61,19 @@ def matrix(p, mobility, transmitter, receiver):
 def full_state(p, mobility, transmitter, receiver):
     a, rhs = matrix(p, mobility, transmitter, receiver)
     return np.linalg.solve(a, rhs[..., None])[..., 0]
+
+
+def load_denominator(mobility, zt, zr):
+    """Two-port closure using consistent SI or dimensionless impedance pairs."""
+    return (1 + zt * mobility[:, 0, 0]) * (
+        1 + zr * mobility[:, 1, 1]
+    ) - zt * zr * mobility[:, 0, 1] * mobility[:, 1, 0]
+
+
+def loaded_voltage_ratio(
+    mobility: np.ndarray, transmitter: tuple, receiver: tuple
+) -> np.ndarray:
+    """Close the two SI ports on the slab and return instrument V per Thevenin V."""
+    ht, zt = transmitter
+    hr, zr = receiver
+    return ht * hr * mobility[:, 1, 0] / load_denominator(mobility, zt, zr)

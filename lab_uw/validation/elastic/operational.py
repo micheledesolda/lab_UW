@@ -233,14 +233,14 @@ def _fd_level(
     if count is None and dt != base_clock.dt:
         raise RuntimeError("DDS did not realize the operational time step")
     np.testing.assert_array_equal(
-        sim.source_handler.stf_waveform,
+        sim.source.stf_waveform * sim.source.amplitude,
         gain * source.waveform_data,
     )
     arrays = {
         **common,
         **stored,
         "fd_velocity": sim.synthetic_waveform,
-        "fd_source_samples": sim.source_handler.time_function,
+        "fd_source_samples": sim.source.time_function,
     }
     report = {
         **grid,

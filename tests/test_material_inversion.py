@@ -166,8 +166,8 @@ def test_publication_matches_the_last_complete_optimizer_decision(monkeypatch):
         chain = (
             m.grid_handler,
             m.sim_time_handler,
-            m.source_handler,
-            m.receiver_handler,
+            m.source,
+            m.receiver,
             inv.material,
         )
         initial = inv.material.velocity_array.copy()
@@ -208,8 +208,8 @@ def test_publication_matches_the_last_complete_optimizer_decision(monkeypatch):
         assert chain == (
             m.grid_handler,
             m.sim_time_handler,
-            m.source_handler,
-            m.receiver_handler,
+            m.source,
+            m.receiver,
             inv.material,
         )
         fields = inv.material

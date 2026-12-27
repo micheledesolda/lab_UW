@@ -127,6 +127,10 @@ def _solids(assembly):
 def physical_dds(assembly: dict) -> DDS:
     """Recover measured geometry independently of snapped numerical lengths."""
     left, central, right = _solids(assembly)
+    for role, solid in (("tx", left), ("rx", right)):
+        sensor = (assembly.get("mounted_sensors") or {}).get(role)
+        if sensor and "identifier" in sensor:
+            solid.transducers[sensor["identifier"]] = deepcopy(sensor)
     return DDS(
         left,
         _physical_layer(assembly, 1),

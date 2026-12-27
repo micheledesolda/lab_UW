@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, Dict
 
 import numpy as np
 
+from .adaptive_checkpoint import OPERATOR_FIELDS
+
 if TYPE_CHECKING:
     from lab_uw.modeling.modeler import UltrasonicModeler
 
@@ -765,8 +767,8 @@ def build_local_result_row(
     # LOCAL_MATERIAL_COORDINATES_V1_RESULT
     from lab_uw.inversion.parameters import annotate_result
     annotate_result(result_row, simulation)
-    from lab_uw.data_io.calibrated_source import annotate_source
-    annotate_source(result_row, getattr(simulation, "stf_handler", None))
+    from lab_uw.data_io.calibrated_source import annotate_identity
+    annotate_identity(result_row, getattr(simulation, "source_calibration", None))
     _annotate_reuse(result_row, simulation)
     return result_row
 
@@ -845,7 +847,7 @@ def enrich_local_checkpoint(state, simulation):
         "schema": 1,
         "grid": {k: deepcopy(grid[k]) for k in grid if not k.startswith("_")},
         "simulation_time": deepcopy(vars(simulation.sim_time_handler)),
-        "source_time_function": simulation.source_handler.time_function.copy(),
+        "source_time_function": simulation.source.time_function.copy(),
         "simulation": {},
     }
     for name in (
@@ -856,13 +858,9 @@ def enrich_local_checkpoint(state, simulation):
         "embedding_mode",
         "boundary_condition",
         "boundary_impedance",
-        "source_injection",
-        "receiver_quantity",
         "frequency_cutoff",
         "absorbing",
         "maximum_damping",
-        "source_amplitude",
-        "source_receiver_config",
         "geometry_type",
         "wave_type",
         "sample_dimensions",
@@ -870,6 +868,10 @@ def enrich_local_checkpoint(state, simulation):
     ):
         if hasattr(simulation, name):
             runtime["simulation"][name] = deepcopy(getattr(simulation, name))
+    for key, (role, field) in OPERATOR_FIELDS.items():
+        operator = getattr(simulation, role, None)
+        if hasattr(operator, field):
+            runtime["simulation"][key] = deepcopy(getattr(operator, field))
     state["restart_runtime"] = runtime
     return state
 
@@ -911,19 +913,21 @@ def apply_checkpoint_runtime(
         key = "maximum_nu" if name == "max_alpha" else name
         setattr(simulation.sim_time_handler, key, deepcopy(value))
     for name, value in runtime["simulation"].items():
-        if name != "observed_waveform" or observed_waveform is None:
+        if name in OPERATOR_FIELDS:
+            role, field = OPERATOR_FIELDS[name]
+            setattr(getattr(simulation, role), field, deepcopy(value))
+        elif name != "observed_waveform" or observed_waveform is None:
             setattr(simulation, name, deepcopy(value))
     if grid is not None and getattr(simulation, "medium", None) is not None:
         simulation.medium = simulation.medium.with_gouge_thicknesses(
             *simulation.sample_dimensions[1::2]
         )
         grid._bind_runtime_partition(simulation.medium, seed_grid)
-        rx = simulation.receiver_handler
+        rx = simulation.receiver
         rx.position = grid.length_cm - (old_length - rx.position)
-        simulation.receiver_position_relative = rx.position
     if observed_waveform is not None:
         simulation.observed_waveform = np.asarray(observed_waveform).copy()
-    simulation.source_handler.time_function = runtime["source_time_function"].copy()
+    simulation.source.time_function = runtime["source_time_function"].copy()
 
 
 def capture_local_continuation_state(
@@ -971,20 +975,14 @@ def capture_local_continuation_state(
         {
             "assembly_dict": deepcopy(assembly_dict),
             "grid_spatial_axis": simulation.grid_handler.spatial_axis.copy(),
-            "grid_total_grid_points": int(
-                simulation.grid_handler.total_grid_points
-            ),
+            "grid_total_grid_points": int(simulation.grid_handler.total_grid_points),
             "velocity_array": velocity_handler.velocity_array.copy(),
             "damping_array": velocity_handler.damping_array.copy(),
             "density_array": velocity_handler.density_array.copy(),
             "velocity_x": velocity_handler.x.copy(),
             "idx_dict": deepcopy(velocity_handler.idx_dict),
-            "source_spatial_function": (
-                simulation.source_handler.spatial_function.copy()
-            ),
-            "receiver_spatial_function": (
-                simulation.receiver_handler.spatial_function.copy()
-            ),
+            "source_spatial_function": (simulation.source.spatial_function.copy()),
+            "receiver_spatial_function": (simulation.receiver.spatial_function.copy()),
             "simulation_attributes": simulation_attributes,
         },
         simulation,
@@ -1021,18 +1019,18 @@ def restore_local_continuation_state(
         raise ValueError("Saved material and grid coordinates differ")
     simulation.grid_handler.idx_dict = deepcopy(continuation_state["idx_dict"])
 
-    simulation.source_handler.spatial_function = continuation_state[
+    simulation.source.spatial_function = continuation_state[
         "source_spatial_function"
     ].copy()
-    simulation.receiver_handler.spatial_function = continuation_state[
+    simulation.receiver.spatial_function = continuation_state[
         "receiver_spatial_function"
     ].copy()
     simulation.wavefield_forward = None
 
-    for attribute_name, value in continuation_state[
-        "simulation_attributes"
-    ].items():
-        setattr(simulation, attribute_name, deepcopy(value))
+    attributes = continuation_state["simulation_attributes"]
+    for attribute_name, value in attributes.items():
+        if attribute_name != "source_calibration":
+            setattr(simulation, attribute_name, deepcopy(value))
 
     assembly_dict = deepcopy(continuation_state["assembly_dict"])
     simulation.assembly_dict = assembly_dict

@@ -9,7 +9,7 @@ from lab_uw.modeling.fd1d import (
     sample_receiver,
 )
 from lab_uw.modeling.grid import Grid1D, SimulationTime
-from lab_uw.modeling.operators import Receiver1D
+from lab_uw.modeling.receiver import Receiver
 from lab_uw.validation.reference.convergence import phase_velocity_ratio_at_fmax
 
 
@@ -161,7 +161,7 @@ class FiniteDifferenceCoreTests(unittest.TestCase):
     def test_truncated_hicks_operator_can_live_on_free_face(self):
         grid = Grid1D(cmin=0.5, fmax=2.0, grid_len=5.0, ppt=10)
         for position in (0.0, 5.0):
-            receiver = Receiver1D(
+            receiver = Receiver(
                 position=position,
                 pzt_layer_width=0.05,
                 radius=4,

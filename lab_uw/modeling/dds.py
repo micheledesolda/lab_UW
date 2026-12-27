@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from itertools import accumulate
 
 from .medium import GougeLayer, HomogeneousMedium, Medium
+from .receiver import Receiver
+from .source import Source
 
 REGIONS = (
     "side_block_1",
@@ -48,6 +51,59 @@ class DDS(Medium):
     central: HomogeneousMedium
     gouge2: GougeLayer
     side2: HomogeneousMedium
+    source: Source | None = field(default=None, compare=False, repr=False)
+    receiver: Receiver | None = field(default=None, compare=False, repr=False)
+
+    def select_transducers(self, tx: str, rx: str) -> "DDS":
+        """Return an acquisition with Tx on side1 and Rx on side2."""
+        source = Source(self.side1.transducers[tx])
+        receiver = Receiver(self.side2.transducers[rx])
+        if source.transducer["wave_type"] != receiver.transducer["wave_type"]:
+            raise ValueError("Select matching polarizations")
+        return replace(self, source=source, receiver=receiver)
+
+    def operators(self, assembly: dict) -> tuple[Source, Receiver]:
+        """Bind the selected mounts to a compatible effective FD acquisition."""
+        if self.source is None or self.receiver is None:
+            raise ValueError("Select the DDS transducers first")
+        if (
+            "physical_blocks" not in assembly
+            or tuple(assembly["sample_dimensions"]) != self.layer_thicknesses_cm
+        ):
+            raise ValueError("DDS geometry differs from the numerical acquisition")
+        for key, port in (("tx", self.source), ("rx", self.receiver)):
+            selected = assembly["mounted_sensors"][key]
+            if (
+                selected != port.transducer
+                or selected["wave_type"] != assembly["wave_type"][-1].upper()
+            ):
+                raise ValueError("Incompatible DDS acquisition")
+        return deepcopy(self.source), deepcopy(self.receiver)
+
+    def require_compatible_medium(self, candidate: "DDS") -> None:
+        """Reject contradictory scalar FD inputs for an explicitly selected pair."""
+        if (self.side1, self.central, self.side2) != (
+            candidate.side1,
+            candidate.central,
+            candidate.side2,
+        ):
+            raise ValueError("Different DDS solids")
+        for actual, expected in (
+            (self.gouge1, candidate.gouge1),
+            (self.gouge2, candidate.gouge2),
+        ):
+            if actual.normalized_position is not None:
+                raise ValueError(
+                    "Explicit FD selection requires scalar gouge properties"
+                )
+            for key in (
+                "thickness_cm",
+                "rho",
+                "nu",
+                "c_" + self.source.transducer["wave_type"].lower(),
+            ):
+                if getattr(actual, key) != getattr(expected, key):
+                    raise ValueError(f"Different DDS property {key}")
 
     def __post_init__(self):
         for side in (self.side1, self.side2):

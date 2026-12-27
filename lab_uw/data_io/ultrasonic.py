@@ -11,6 +11,7 @@ from typing import Iterator, Mapping, Optional, Union
 
 import numpy as np
 
+from lab_uw.data_io import schema
 from lab_uw.data_io.readers.hdf5_reader import read_hdf5, read_stf_hdf5
 from lab_uw.data_io.readers.tsv_reader import read_tsv
 from lab_uw.data_io.schema import MultiChannelUWFrame, UWFrame, inspection_metadata
@@ -309,6 +310,13 @@ class UltrasonicDataHandler:
             raise ValueError("Differences require all records")
         with spectra.mapped_values(data, self._limits, operation) as values:
             yield values, self._difference_axes()
+
+    @classmethod
+    def from_receiver_voltage(
+        cls, voltage: np.ndarray, time_us: np.ndarray
+    ) -> UltrasonicDataHandler:
+        """Create a single instrument trace in volts before observation gain."""
+        return cls(voltage, schema.receiver_voltage_metadata(voltage, time_us))
 
     @classmethod
     def read_tsv(

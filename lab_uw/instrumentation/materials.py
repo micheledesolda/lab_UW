@@ -1,6 +1,7 @@
 """Previously explored causal ceramic and uniform adhesive laws, in SI."""
 
 import numpy as np
+from scipy.optimize import brentq
 
 
 def ceramic_modulus(s, props, law):
@@ -41,3 +42,12 @@ def shear_constants(
     cd = ce / (1 - k15 * k15)
     e15 = np.sqrt((cd - ce) * eps_s)
     return eps_s, ce, cd, e15
+
+
+def _series_residual(x, coupling_squared):
+    return np.tan(x) / x - 1 / coupling_squared
+
+
+def shear_series_root(coupling_squared: float) -> float:
+    """First nondimensional short-circuit resonance on the reference bracket."""
+    return brentq(_series_residual, 0.01, 1.56, args=(coupling_squared,))

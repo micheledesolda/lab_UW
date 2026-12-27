@@ -1,5 +1,7 @@
 """Canonical archived input conventions; no inferred change to commanded widths."""
 
+from dataclasses import dataclass
+
 import numpy as np
 
 LN9 = np.log(9.0)
@@ -92,3 +94,43 @@ def assigned_pulse(t_ns, width_ns, case):
     on, off, delay, amplitude = trapezoid_parameters(width_ns, case)
     t = np.asarray(t_ns) * 1e-9
     return amplitude * (np.clip(t / on, 0, 1) - np.clip((t - delay) / off, 0, 1))
+
+
+@dataclass(frozen=True)
+class Pulse:
+    plateau_s: float = 100e-9
+    voltage_V: float = -70.0
+    kind: str = "trapezoid_plateau"
+    leading_edge_s: float = 5.2e-9
+    return_edge_s: float = 4.8e-9
+
+    def __post_init__(self):
+        if not np.isfinite(self.plateau_s) or self.plateau_s <= 0:
+            raise ValueError("Invalid plateau_s")
+        if not np.isfinite(self.voltage_V):
+            raise ValueError("Nonfinite voltage")
+        if self.kind not in ["rectangle", "trapezoid_plateau", "legacy_5ns"]:
+            raise ValueError("Unknown pulse convention")
+        if self.kind == "trapezoid_plateau":
+            # The current archived full-edge convention is deliberately fixed.
+            if self.leading_edge_s != 5.2e-9 or self.return_edge_s != 4.8e-9:
+                raise ValueError(
+                    "This profile retains the assigned 5.2/4.8 ns full edges"
+                )
+
+
+def pulse_transform(s, pulse):
+    s = np.asarray(s, complex)
+    if pulse.kind == "rectangle":
+        return pulse.voltage_V * rectangle(s, pulse.plateau_s)
+    value = assigned_source(s, pulse.plateau_s * 1e9, pulse.kind)
+    return value * (pulse.voltage_V / -70.0)
+
+
+def source(p, theta, offset=0.0):
+    p = np.asarray(p, complex)
+    result = np.empty_like(p)
+    nonzero = p != 0
+    result[nonzero] = np.expm1(-p[nonzero] * theta) / p[nonzero]
+    result[~nonzero] = -theta
+    return result * np.exp(-p * offset)

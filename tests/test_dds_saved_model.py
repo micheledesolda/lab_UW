@@ -92,11 +92,11 @@ def global_winner():
             velocity_array=np.full(2, velocity), damping_array=np.zeros(2),
             density_array=np.full(2, 2.4), x=axis, idx_dict={},
         ),
-        source_handler=SimpleNamespace(
+        source=SimpleNamespace(
             spatial_function=np.array([1., 0.]),
             time_function=stf.waveform_data,
         ),
-        receiver_handler=SimpleNamespace(spatial_function=np.array([0., 1.])),
+        receiver=SimpleNamespace(spatial_function=np.array([0.0, 1.0])),
     )
     assembly = _assembly(velocity)
     update_assembly_dict_with_mech_data(assembly, mechanical_record())

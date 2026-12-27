@@ -8,9 +8,9 @@ SI functions are used only by the separate equivalence verification script.
 from dataclasses import asdict, dataclass
 
 import numpy as np
-from numpy.polynomial.legendre import leggauss
 from scipy import signal
-from scipy.optimize import brentq
+
+from .materials import shear_series_root
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,24 @@ class Reference:
 
 
 def groups(props, model, ref):
-    """All dimensional parameters are retained as dimensionless ratios."""
+    """Scale slab and contact inputs using the same reference."""
+    return dict(contact_groups(props, model, ref), **slab_groups(props, ref))
+
+
+def slab_groups(props: dict, ref: Reference) -> dict:
+    """Scale the slab and common projection area independently of the circuits."""
+    return dict(
+        side=props["side"] / ref.length,
+        area=props["area"] / ref.length**2,
+        ell_steel=props["steel_thickness"] / ref.length,
+        rho_steel=props["steel_density"] / ref.density,
+        cs_steel=props["steel_cs"] / ref.speed,
+        cp_steel=props["steel_cp"] / ref.speed,
+    )
+
+
+def contact_groups(props, model, ref):
+    """Dimensional ratios for one contact independent of the slab."""
     if props["source_resistance"] != 50.0 or props["receiver_resistance"] != 50.0:
         raise ValueError("The active topology uses the same fixed 50 ohm terminations")
     if model.get("family", "at_pzt") != "at_pzt":
@@ -133,12 +150,6 @@ def groups(props, model, ref):
         ell_glue=model["h_um"] * 1e-6 / ref.length,
         rho_glue=props["glue_density"] / ref.density,
         G_glue=model["G_GPa"] * 1e9 / ref.modulus,
-        ell_steel=props["steel_thickness"] / ref.length,
-        rho_steel=props["steel_density"] / ref.density,
-        cs_steel=props["steel_cs"] / ref.speed,
-        cp_steel=props["steel_cp"] / ref.speed,
-        side=props["side"] / ref.length,
-        area=props["area"] / ref.length**2,
         R0=50 * ref.omega * ref.capacitance,
         Rc=model["added_R_ohm"] * ref.omega * ref.capacitance,
         Cparallel=model["external_C_pF"] * 1e-12 / ref.capacitance,
@@ -289,71 +300,11 @@ def condensed(p, mobility, g):
     )
 
 
-def steel_parities(p, kappa, g):
-    rho = g["rho_steel"]
-    mu = rho * g["cs_steel"] ** 2
-    qp = np.sqrt(kappa * kappa + p * p / g["cp_steel"] ** 2)
-    qs = np.sqrt(kappa * kappa + p * p / g["cs_steel"] ** 2)
-    tp = np.tanh(qp * g["ell_steel"] / 2)
-    ts = np.tanh(qs * g["ell_steel"] / 2)
-    dd = 2 * mu * kappa * kappa + rho * p * p
-    cc = 4 * mu * mu * kappa * kappa * qp * qs
-    even = 0.5 * (rho * p * p * qs / (dd * dd * ts - cc * tp) + 1 / (mu * qs * ts))
-    odd = 0.5 * (rho * p * p * qs / (dd * dd / ts - cc / tp) + ts / (mu * qs))
-    return even, odd
-
-
-def aperture_weight(kappa, side, angles):
-    x, w = leggauss(angles)
-    az = (x + 1) * np.pi / 8
-    result = np.zeros_like(kappa)
-    for phi, weight in zip(az, w / 2):
-        result += (
-            weight
-            * np.sinc(kappa * side * np.cos(phi) / (2 * np.pi)) ** 2
-            * np.sinc(kappa * side * np.sin(phi) / (2 * np.pi)) ** 2
-        )
-    return result
-
-
-def projected_mobility(p, g, dkappa, kappamax, angles):
-    """Same vector-slab quadrature; all arguments and outputs dimensionless."""
-    kappa = np.linspace(0, kappamax, int(round(kappamax / dkappa)) + 1)
-    weight = kappa * aperture_weight(kappa, g["side"], angles)
-    even = np.empty_like(p)
-    odd = np.empty_like(p)
-    for start in range(0, len(p), 32):
-        stop = min(start + 32, len(p))
-        ee, oo = steel_parities(p[start:stop, None], kappa[None, :], g)
-        even[start:stop] = (
-            g["area"]
-            * p[start:stop]
-            / (2 * np.pi)
-            * np.trapezoid(ee * weight, kappa, axis=1)
-        )
-        odd[start:stop] = (
-            g["area"]
-            * p[start:stop]
-            / (2 * np.pi)
-            * np.trapezoid(oo * weight, kappa, axis=1)
-        )
-    return even, odd
-
-
 def mobility_matrix(even, odd):
     result = np.empty((len(even), 2, 2), complex)
     result[:, 0, 0] = result[:, 1, 1] = (even + odd) / 2
     result[:, 0, 1] = result[:, 1, 0] = (even - odd) / 2
     return result
-
-
-def source(p, theta, offset=0.0):
-    p = np.asarray(p, complex)
-    result = np.empty_like(p)
-    nonzero = p != 0
-    result[nonzero] = np.expm1(-p[nonzero] * theta) / p[nonzero]
-    result[~nonzero] = -theta
-    return result * np.exp(-p * offset)
 
 
 def bandpass(p, props, ref):
@@ -404,7 +355,7 @@ def physical_frequency_scales(props, model):
     mp = props["pzt_density"] * props["area"] * hp
     e = props["pzt_e15"]
     k2 = e * e / (props["pzt_eps_s"] * props["pzt_cd"])
-    root = brentq(lambda x: np.tan(x) / x - 1 / k2, 0.01, 1.56)
+    root = shear_series_root(k2)
     h = model["h_um"] * 1e-6
     gg = model["G_GPa"] * 1e9
     rc = model["added_R_ohm"]

@@ -201,10 +201,10 @@ def _simulation_state(sim):
         "velocity_array": m.velocity_array,
         "damping_array": m.damping_array,
         "density_array": m.density_array,
-        "source_spatial_function": sim.source_handler.spatial_function,
-        "receiver_spatial_function": sim.receiver_handler.spatial_function,
+        "source_spatial_function": sim.source.spatial_function,
+        "receiver_spatial_function": sim.receiver.spatial_function,
         "restart_runtime": {
-            "source_time_function": sim.source_handler.time_function,
+            "source_time_function": sim.source.time_function,
             "grid": {"dx": sim.grid_handler.dx},
         },
     }
@@ -294,10 +294,7 @@ class ArrivalFamily:
         self.ref = sim._kinematic_reference
         m = sim.velocity_model_handler
         self.time = np.asarray(sim.sim_time_handler.simulation_time)
-        if (
-            _hash(np.asarray(sim.source_handler.time_function))
-            != self.ref["source_time_hash"]
-        ):
+        if _hash(np.asarray(sim.source.time_function)) != self.ref["source_time_hash"]:
             raise ValueError(
                 "Temporal source changed from the homogeneous reference."
             )
@@ -356,8 +353,8 @@ class ArrivalFamily:
                     " no longer valid."
                 )
             for key, current in [
-                ("source", sim.source_handler.spatial_function),
-                ("receiver", sim.receiver_handler.spatial_function),
+                ("source", sim.source.spatial_function),
+                ("receiver", sim.receiver.spatial_function),
             ]:
                 expected = _remap(r[key], len(ii), name)
                 if not np.allclose(
@@ -430,14 +427,14 @@ class ArrivalFamily:
             float(sim.grid_handler.dx),
             self.time,
             self.rho,
-            sim.source_handler.spatial_function,
-            sim.receiver_handler.spatial_function,
-            sim.source_handler.time_function,
+            sim.source.spatial_function,
+            sim.receiver.spatial_function,
+            sim.source.time_function,
             [
-                sim.receiver_quantity,
+                sim.receiver.quantity,
                 sim.boundary_condition,
                 sim.boundary_impedance,
-                sim.source_injection,
+                sim.source.injection,
             ],
             {k: np.asarray(v).tolist() for k, v in self.idx.items()},
         )
@@ -484,16 +481,16 @@ class ArrivalFamily:
             delta_x=s.grid_handler.dx,
             num_t=clock.num_t,
             delta_t=clock.dt,
-            source_spatial_function=s.source_handler.spatial_function,
-            source_time_function=s.source_handler.time_function,
-            receiver_spatial_function=s.receiver_handler.spatial_function,
-            receiver_quantity=s.receiver_quantity,
+            source_spatial_function=s.source.spatial_function,
+            source_time_function=s.source.time_function,
+            receiver_spatial_function=s.receiver.spatial_function,
+            receiver_quantity=s.receiver.quantity,
             velocity_model=v,
             damping_model=nu,
             density_model=density_model,
             boundary_condition=s.boundary_condition,
             boundary_impedance=s.boundary_impedance,
-            source_injection=s.source_injection,
+            source_injection=s.source.injection,
         )
 
     def evaluate(self, speed):

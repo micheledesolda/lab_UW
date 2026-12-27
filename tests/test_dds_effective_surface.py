@@ -5,7 +5,8 @@ import numpy as np
 from lab_uw.modeling.fd1d import finite_difference_1d_receiver_trace
 from lab_uw.modeling.geometry import sample_dds_fields
 from lab_uw.modeling.grid import Grid1D
-from lab_uw.modeling.operators import Receiver1D, Source1D
+from lab_uw.modeling.receiver import Receiver
+from lab_uw.modeling.source import Source
 
 
 class DDSEffectiveSurfaceTests(unittest.TestCase):
@@ -33,7 +34,7 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
 
         nt, dt = 1000, 0.01
         time = np.arange(nt) * dt
-        source = Source1D(
+        source = Source(
             stf_time=time,
             stf_waveform=np.sin(2.0 * np.pi * 2.0 * time) * np.exp(-4.0 * time),
             position=0.0,
@@ -45,7 +46,7 @@ class DDSEffectiveSurfaceTests(unittest.TestCase):
         )
         source.interpolate_time_function(dt, time)
         source.create_spatial_function(grid.spatial_axis, grid.dx)
-        receiver = Receiver1D(
+        receiver = Receiver(
             position=total_length,
             pzt_layer_width=pzt_width,
             radius=4,

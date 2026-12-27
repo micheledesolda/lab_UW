@@ -10,7 +10,8 @@ from lab_uw.modeling.fd1d import receiver_adjoint, sample_receiver
 from lab_uw.modeling.grid import Grid1D, SimulationTime
 from lab_uw.modeling.materials import MaterialModel1D
 from lab_uw.modeling.modeler import UltrasonicModeler
-from lab_uw.modeling.operators import Receiver1D, Source1D
+from lab_uw.modeling.receiver import Receiver
+from lab_uw.modeling.source import Source
 
 
 def _experiment():
@@ -22,8 +23,8 @@ def _experiment():
     )
     t = clock.simulation_time
     pulse = np.sin(4 * np.pi * t) * np.exp(-3 * t)
-    source = model.source_handler = Source1D(t, pulse, 0, 0, 1)
-    receiver = model.receiver_handler = Receiver1D(0.4, 0, 1)
+    source = model.source = Source(stf_time=t, stf_waveform=pulse, radius=1)
+    receiver = model.receiver = Receiver(position=0.4, radius=1)
     source.grid = receiver.grid = grid
     source.time_function = pulse
     source.spatial_function = np.eye(9)[0]
@@ -32,8 +33,8 @@ def _experiment():
     model.boundary_condition = "free"
     model.absorbing = False
     model.boundary_impedance = None
-    model.source_injection = "body_force"
-    model.receiver_quantity = "velocity"
+    model.source.injection = "body_force"
+    model.receiver.quantity = "velocity"
     model.velocity_model_handler = MaterialModel1D(
         grid,
         velocity=np.linspace(0.3, 0.48, 9),

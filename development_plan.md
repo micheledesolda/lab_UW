@@ -487,7 +487,7 @@ nodes remain on a separate lattice anchored at Tx.
 
 **Coordinated replacement.** In 4B.2 limit `UltrasonicModeler.with_medium`
 to a prepared numerical DDS chain. Prepare a candidate grid, fields and
-Source1D/Receiver1D operators, preserving support relative to each block,
+Source and Receiver operators, preserving support relative to each block,
 weights and time functions. Validate boundaries, dimensions, clock and
 stability. Invalidate obsolete wavefields, predictions and derived caches.
 Require origin identity or matching geometry, placement, embedding, dx,
@@ -639,7 +639,7 @@ scientific equivalence of the two inversion initializations.
 
 #### 4C. Source, receiver and instrumental responses
 
-**4C catalog candidate based on `212a1c7`.** Keep the three sibling files
+**4C physical catalogs, committed in `52cbef5`.** Keep the three sibling files
 in `configs/modeling/` together. `BlockMetadataHandler.open` resolves block
 and transducer materials from `materials.json`, plate models and individual
 mounts from `blocks.json` v2 and removable contacts from `instruments.json`.
@@ -658,23 +658,102 @@ All 742 ordinary tests passed, including frozen analytical responses
 sensor fields match `212a1c7`. This checks numerical reproduction only.
 The quality gate still reports the two long comments in calibrated_source.py
 and the 401-line workflows/dds.py already present at that revision.
-The next 4C change concerns Source and Receiver. Solver composition and
-experimental calibration remain in 4D and 5 respectively.
-Keep pin, PCB, cables, terminations, generator and electronics in the
-instrument catalog.
-The experiment owns excitation. Construct Source and Receiver from mounted
-sensor records plus physical instrumentation or calibrated responses.
-Electrical calculations stay outside the homogeneous solid.
 
-`Source` and `Receiver` represent transducers and measurement systems.
-Each owns its computed or imported transfer functions, calibration
-provenance and validity, position, orientation, polarization, active area
-and spatial distribution, PZT dimensions, type and constants, electrodes,
-bond, circuit, termination and mechanical loading. Use attributes for
-responses and excitation settings. Introduce no transfer-function or
-electrical-excitation class. Use `UltrasonicDataHandler` for actual waveforms.
+**4C–4D candidate based on `52cbef5`.** The experimental block is a
+`HomogeneousMedium`. Resolved mounts, material provenance and geometry
+stay on the component. `DDS.select_transducers` returns the acquisition
+with a matched pair, leaving preliminary geometry independent of selection.
+`Calibration` owns the steel specimen and selected Source and Receiver.
+The modeler receives the experiment by composition. Effective FD cases
+retain their existing call convention.
 
-Separate the commanded pulse (currently nominal −70 V with a 100 ns
+The application API needs no test fixture. The validation command
+`poetry run validate-reference pzt-block` keeps the independent SI replay
+as its default. To reproduce the two modeler solutions and the optional
+observed trace comparison from the repository root, run
+
+```bash
+tsv=../experiments_on_bench/STF_pfake500_s250_multichannel/uw_data/data_tsv_files/only_s/s_70V_100nm.bscan.tsv
+poetry run validate-reference pzt-block \
+  --config configs/reference_validation/pzt_block_s.json \
+  --output /tmp/pzt-s --propagation --plot --observed "$tsv" --record 0
+```
+
+Omit `--observed` and `--record` for propagation alone. Reference checks
+read the archived mobility and receiver samples after the solve. Use
+`--no-compare` for a fixture-free calculation. The comparison writes
+`comparison.json` and the selected observed and simulated traces to
+`s-calibration.npz` when a TSV is supplied. `visualization.pzt` renders
+the reference, propagation and direct-record figures from explicit arrays.
+The general calibration script and interpretation of the apparent delay
+remain in intervention 5.
+
+Each port accepts the shared device
+index as a keyword argument, outside the installed sensor metadata.
+Mistras supports both roles. Generator and acquisition-only devices are
+restricted to their respective roles. The fit represents lumped wiring.
+
+```python
+experiment = Calibration(steel, source, receiver)
+# config and profile are the decoded pzt_block_s and reference_Q80 inputs.
+settings = dict(fft=config["fft"], quadrature=config["quadrature"],
+                clock=config["clock"], profile=profile, uniform_full_area=True,
+                common_tangent=True, command_is_thevenin=True, analysis_filter=True)
+modeler = UltrasonicModeler(experiment, analytical=settings)
+synthetic = modeler.forward_simulation(
+    method="analytical", propagation="finite_aperture", simulation_time=clock
+)
+```
+
+On each solve, use the actual slab dimensions, density and speeds, plate
+dimensions, PIC255 density, permittivity, d15 and k15 and adhesive data.
+Derive the shear constants and series resonance again. These take precedence
+over frozen profile copies. Only the sign of e15 comes from the profile.
+Layer and circuit hypotheses include gold, glue stiffness and thickness,
+losses and fitted electrical elements. Incompatible measured thicknesses
+are rejected. This model assumes matched, aligned 25 mm² contacts.
+The replay uses the common notch direction, negative
+signed e15 and outer minus bonded electrode voltage. Identifying the
+nominal command with Thévenin voltage is a model assumption. Terminal
+voltage remains load dependent and unmeasured.
+
+`Pulse` lives in `instrumentation.pulses`. Individual `compute_response`
+methods take s in 1/s and the SI model properties. The condensed mount
+kernel returns the force or sensitivity factor and impedance. With
+s = σ + 2πif, two-port mobility Y in (m/s)/N and contact-average velocities,
+the instrument voltage ratio is
+
+    H = H_T H_R Y_RT / ((1 + Z_T Y_TT)(1 + Z_R Y_RR) - Z_T Z_R Y_TR Y_RT)
+
+The inverse uses irfft divided by dt in seconds, removes numerical padding
+and compensates Laplace damping. The handler contains one trace in volts
+and the requested µs axis. The fitted gain 44.518868945726965 is external.
+For 100 ns the recalculated finite-aperture matrix agrees with the archived
+5,243-bin mobility to 1.25e-13 relative L2. The 371 receiver samples agree
+to 8.04e-14 relative L2 before gain.
+Changing length, modulus, density and permittivity scales by factors
+1.3, 0.7, 1.5 and 2.1 and using 17 V as voltage scale changed the four
+individual responses by at most 2.41e-14 relative L2. This tests software
+equivalence only. The exploratory phase has no experimental validation.
+
+The effective path retains independent STF samples, spatial transfer and
+fixed calibrated gain. UWFrame validates persisted source identity.
+Source and Receiver own their numerical placement. The modeler exposes
+`source` and `receiver`. Existing checkpoint field names remain stable.
+Cable identifiers are unknown. Individual fit parameters remain in the
+calculation profile. Review the 846-line UltrasonicModeler and
+the 34 direct public members of UltrasonicDataHandler explicitly.
+The modeler selects the solution. Instrumentation owns the Laplace
+contour and loaded voltage ratio. The data handler builds the simulated
+trace with the receiver voltage metadata defined in the data schema.
+
+The ordinary suite passed 751 tests with two PCA plotting warnings.
+NPZ preselection reload restores the calibrated UWFrame before reuse.
+The quality gate still reports two E501 comments in calibrated_source.py
+and 401 lines in workflows/dds.py. All three diagnostics match 52cbef5.
+No baseline was raised.
+
+**Remaining instrumental work.** Separate the commanded pulse (currently nominal −70 V with a 100 ns
 plateau), voltage actually applied, electromechanical Tx response and
 emitted mechanical drive. Allow future record-dependent settings and
 arbitrary TiePie voltage waveforms. Support surface traction and distributed
@@ -701,8 +780,66 @@ depend on the medium response at both mounts.
 
 #### 4D. UltrasonicModeler composition and analytical/numerical solvers
 
-`UltrasonicModeler` composes Source, Medium and Receiver before selecting
-a solver. Compare analytical and numerical predictions for compatible
+The modeler accepts Calibration for analytical S transmission and DDS
+for effective numerical propagation. Dynamic FD loading, analytical DDS,
+longitudinal PZT models and experimental identification remain pending.
+
+**S propagation comparison.** `instrumentation.mobility.slab_mobility`
+uses external tangential forces A μ (−u′(0), u′(L)) and velocities s u.
+For q = s L / cS, the even and odd eigenvalues are coth(q/2) and
+tanh(q/2) divided by ρ cS A. Here A is the plate area used as the
+uniform 1D section. The rigid translation pole is retained. The vector
+calculation projects the laterally infinite slab over the square aperture
+and divides the dimensionless mobility by the reference mechanical
+impedance. Both solve on σ = 60,000/s, without changing either port.
+
+Full slab including echoes, finite divided by plane, evaluated at the
+specified frequencies rather than rounded FFT bins. Phases use the
+principal argument of the ratio. Nonfinite bins and amplitudes at or
+below 1e-8 of each series maximum are excluded.
+
+| MHz | Y_RT modulus ratio | Phase (°) | H modulus ratio | Phase (°) |
+|---:|---:|---:|---:|---:|
+| 3.5 | 0.53237 | +60.932 | 0.52142 | +61.715 |
+| 4.3 | 0.54276 | +46.309 | 0.55349 | +47.074 |
+| 5.2 | 0.70416 | +44.158 | 0.70207 | +44.874 |
+
+The rectangular direct window (15–18.7 µs, 10 ns spacing) gives absolute
+peaks 0.492984 and 0.221218 V (plane, finite) and relative L2 difference
+0.854586 against plane. No alignment, scaling or timing inference from
+maxima. Both direct FFT peaks fall at 4.31267 MHz. From 3.5 to 5.2 MHz
+the relative complex and magnitude differences are 0.786461 and 0.437951.
+
+Quadrature checks at the three probes use (Δk, kmax in m⁻¹, angular order).
+At (5, 60000, 192), halving Δk changes Y_RT by 1.05e-5 relative L2,
+down from 4.13e-5 for 10 to 5. Raising kmax to 90000 changes the full
+matrix by 1.36e-4, mainly diagonal terms. Increasing angular order to
+288 changes it by 1.1e-15 or less. Against (1.25, 120000, 384), standard
+errors are 1.84e-4 for Y, 1.32e-5 for Y_RT and 2.79e-5 for H.
+These are refinement differences at three frequencies only.
+Observed wall times for the two 5,243-bin solves with one OpenBLAS thread
+were 0.0074 and 17.98 s before plotting, excluding the three extra probes.
+Concurrent verification increased these to 0.0082 and 30.56 s.
+Timing is machine dependent.
+
+**Measured S comparison.** `s_calibration_data` resolves the installed
+pair and verifies the ch1 input digest, offset (0.11 µs) and sample times.
+Filter all 100 records at 0.1–6 MHz (Butterworth order 4, forward and
+backward) before selecting the inclusive direct window. Use record 0
+throughout. `pzt_comparison` removes the mean for the observed comparison
+spectra only, applies Tukey α = 0.1, then takes a 2048-point rFFT.
+Normalize each trace by its absolute maximum and each modulus by its
+own maximum. For plane and finite respectively, relative waveform
+errors are 1.17937 and 1.74780. Magnitude errors over 0–12 MHz are
+0.49244 and 0.14190. Wrapped model minus measured RMS phase differences
+are 76.08° and 127.37° over 3.5–5.2 MHz, weighted by the modulus product
+where both normalized magnitudes reach 0.1. Preserve raw and filtered
+counts separately from synthetic volts. The additional
+`s-calibration-assumed_adc_conversion.png` applies prescribed gain
+44.518868945726965 to the models and divides by the assumed ADC scale
+70/2048 V per count. Neither the ADC scale nor the phase is calibrated.
+
+Compare analytical and numerical predictions for compatible
 geometries and loads. Keep `Grid1D` and `SimulationTime` numerical. Allow
 prescribed resolution or derive it from bandwidth, points per wavelength
 and stability constraints. Keep grids stable across inversion trials

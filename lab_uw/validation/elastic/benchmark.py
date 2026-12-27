@@ -114,8 +114,8 @@ def _reference_traces(layers, simulation, gain):
     timing = simulation.sim_time_handler
     x = grid.spatial_axis
     dx, dt = grid.dx, timing.dt
-    source = simulation.source_handler
-    receiver = simulation.receiver_handler
+    source = simulation.source
+    receiver = simulation.receiver
     si = np.flatnonzero(source.spatial_function)
     ri = np.flatnonzero(receiver.spatial_function)
     volumes = np.full(x.size, dx)
@@ -238,8 +238,8 @@ def _resolved_grid(sim):
     dx, step = grid.dx, timing.dt
     velocity = model.velocity_array
     damping = model.damping_array.max()
-    source_weights = sim.source_handler.spatial_function
-    receiver_weights = sim.receiver_handler.spatial_function
+    source_weights = sim.source.spatial_function
+    receiver_weights = sim.receiver.spatial_function
     report = {
         "scheduler_cfl_factor": timing.cfl_factor,
         "scheduler_cfl_squared_indicator": (
@@ -381,7 +381,7 @@ def run_case(config, polarization, *, time_bound_factor=1.):
         "fd_velocity": fd,
         "stf_time_us": source.metadata["time_ax_waveform"],
         "stf": source.waveform_data,
-        "fd_source_samples": sim.source_handler.time_function,
+        "fd_source_samples": sim.source.time_function,
         **grid_arrays,
     }
     if ramp_width:

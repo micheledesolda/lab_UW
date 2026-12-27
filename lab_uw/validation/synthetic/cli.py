@@ -431,8 +431,8 @@ def _model_state(simulation, label, arrays):
     grid = simulation.grid_handler
     timing = simulation.sim_time_handler
     model = simulation.velocity_model_handler
-    source = simulation.source_handler
-    receiver = simulation.receiver_handler
+    source = simulation.source
+    receiver = simulation.receiver
     arrays.update({
         f"{label}_x_cm": grid.spatial_axis.copy(),
         f"{label}_simulation_time_us": timing.simulation_time.copy(),
@@ -463,9 +463,9 @@ def _model_state(simulation, label, arrays):
             "embedding_mode": simulation.embedding_mode,
             "boundary_condition": simulation.boundary_condition,
             "boundary_impedance": simulation.boundary_impedance,
-            "source_injection": simulation.source_injection,
-            "receiver_quantity": simulation.receiver_quantity,
-            "source_receiver_config": simulation.source_receiver_config,
+            "source_injection": simulation.source.injection,
+            "receiver_quantity": simulation.receiver.quantity,
+            "source_receiver_config": simulation.source.config,
         },
         "trace_scale": simulation.trace_scale,
         "objective_components": simulation.objective_components,

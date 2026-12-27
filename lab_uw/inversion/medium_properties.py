@@ -183,7 +183,7 @@ class MaterialInversion:
                 getattr(m, "assembly_dict", {}).get("thickness_column"),
                 getattr(m, "assembly_dict", {}).get("measured_thickness_cm"),
                 getattr(m, "assembly_dict", {}).get("rec_n"),
-                getattr(m, "source_receiver_config", None),
+                getattr(m.source, "config", None),
                 self.bounds,
                 self.material.velocity_array,
                 self.material.damping_array,
@@ -195,22 +195,19 @@ class MaterialInversion:
                 m.observed_time,
                 clock.simulation_time,
                 clock.dt,
-                m.source_handler.spatial_function,
-                m.source_handler.time_function,
-                m.receiver_handler.spatial_function,
-                tuple(
-                    getattr(m, name, None)
-                    for name in (
-                        "wave_type",
-                        "geometry_type",
-                        "embedding_mode",
-                        "boundary_condition",
-                        "boundary_impedance",
-                        "source_injection",
-                        "receiver_quantity",
-                        "absorbing",
-                        "source_calibration",
-                    )
+                m.source.spatial_function,
+                m.source.time_function,
+                m.receiver.spatial_function,
+                (
+                    getattr(m, "wave_type", None),
+                    getattr(m, "geometry_type", None),
+                    getattr(m, "embedding_mode", None),
+                    getattr(m, "boundary_condition", None),
+                    getattr(m, "boundary_impedance", None),
+                    m.source.injection,
+                    m.receiver.quantity,
+                    getattr(m, "absorbing", None),
+                    m.source.calibration,
                 ),
                 {k: v for k, v in continuation.items() if k != "problem_identity"},
             ),
@@ -507,8 +504,8 @@ class MaterialInversion:
         if m.wavefield_forward is not None:
             native = sample_receiver(
                 m.wavefield_forward,
-                m.receiver_handler.spatial_function,
-                quantity=m.receiver_quantity,
+                m.receiver.spatial_function,
+                quantity=m.receiver.quantity,
                 delta_t=m.sim_time_handler.dt,
                 delta_x=m.grid_handler.dx,
             )

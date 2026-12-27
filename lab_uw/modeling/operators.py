@@ -3,28 +3,25 @@
 
 from copy import copy, deepcopy
 from math import ceil
-from typing import Any, Literal, Mapping, Optional
+from typing import Any, Literal, Mapping
 
 import numpy as np
-
-from lab_uw.data_io.calibrated_source import wave_type
-from lab_uw.modeling.grid import Grid1D
 
 SpatialNormalization = Literal["legacy_peak", "sum", "l1", "l2", "integral"]
 SpatialBoundaryMode = Literal["legacy_odd", "truncate"]
 
 
-def _create_spatial_function(self, spatial_axis: np.ndarray, dx: float):
-    """Populate the transducer weights on the supplied grid."""
-    self.spatial_function = arbitrary_source_and_receiver_positioning(
+def spatial_weights(operator, spatial_axis: np.ndarray, dx: float):
+    """Return the transducer weights on the supplied grid."""
+    return arbitrary_source_and_receiver_positioning(
         spatial_axis=spatial_axis,
         dx=dx,
-        position=self.position,
-        pzt_layer_width=self.pzt_layer_width,
-        extension=self.extension,
-        radius=self.radius,
-        normalization=self.normalization,
-        boundary_mode=self.boundary_mode,
+        position=operator.position,
+        pzt_layer_width=operator.pzt_layer_width,
+        extension=operator.extension,
+        radius=operator.radius,
+        normalization=operator.normalization,
+        boundary_mode=operator.boundary_mode,
     )
 
 
@@ -42,6 +39,7 @@ def _transfer_operator(operator, grid, receiving):
     if np.any(outside):
         raise ValueError("Operator support extends outside the rigid end block")
     result = copy(operator)
+    result.transducer = deepcopy(operator.transducer)
     result.grid = grid
     result.spatial_function = np.zeros(grid.total_grid_points, dtype=weights.dtype)
     size = min(weights.size, grid.total_grid_points)
@@ -53,144 +51,6 @@ def _transfer_operator(operator, grid, receiving):
     if not 0 <= result.position <= grid.length_cm:
         raise ValueError("Transducer position outside the grid")
     return result
-
-
-class Source1D:
-    def __init__(
-        self,
-        stf_time: np.ndarray,
-        stf_waveform: np.ndarray,
-        position: float,
-        pzt_layer_width: float,
-        radius: int,
-        extension: float = None,
-        normalization: SpatialNormalization = "legacy_peak",
-        boundary_mode: SpatialBoundaryMode = "legacy_odd",
-    ):
-        '''
-        Initialize the 1D source.
-
-        Args:
-            stf_time (np.ndarray): Time array of the source time
-            function.
-            stf_waveform (np.ndarray): Source time function waveform.
-            position (float): Position of the source on the spatial
-            grid.
-            radius (int): Radius for the spatial function (number of
-            grid points).
-        '''
-        self.stf_time = stf_time
-        self.stf_waveform = stf_waveform
-        self.position = position
-        self.radius = radius
-        self.extension = extension
-        self.pzt_layer_width = pzt_layer_width
-        self.normalization = normalization
-        self.boundary_mode = boundary_mode
-        self.time_function = None  # Will be set after interpolation
-        self.spatial_function = (
-            None  # Will be set after being created on the grid
-        )
-
-    def transfer_to(self, next_grid: Grid1D) -> "Source1D":
-        """Carry the prepared Tx weights and independent time samples."""
-        result = _transfer_operator(self, next_grid, False)
-        result.stf_time = deepcopy(self.stf_time)
-        result.stf_waveform = deepcopy(self.stf_waveform)
-        result.time_function = deepcopy(self.time_function)
-        return result
-
-    def interpolate_time_function(
-        self, dt: float, simulation_time: np.ndarray
-    ):
-        '''
-        Interpolate the source time function to match the simulation
-        time discretization.
-
-        Args:
-            dt (float): Time step size of the simulation.
-            simulation_time (np.ndarray): Simulation time array.
-        '''
-        stf_time = np.asarray(self.stf_time, dtype=float).reshape(-1)
-        stf_waveform = np.asarray(self.stf_waveform, dtype=float).reshape(-1)
-        simulation_time = np.asarray(simulation_time, dtype=float).reshape(-1)
-
-        if stf_time.size != stf_waveform.size:
-            raise ValueError("STF time and waveform must have the same length")
-        if stf_time.size < 2 or np.any(np.diff(stf_time) <= 0):
-            raise ValueError("STF time axis must be strictly increasing")
-
-        # The HDF5 wavelet keeps the absolute experimental arrival time
-        # for
-        # provenance.  Numerically it is an effective source and must
-        # start at
-        # simulation time zero.
-        relative_stf_time = stf_time - stf_time[0]
-        self.time_function = np.interp(
-            simulation_time,
-            relative_stf_time,
-            stf_waveform,
-            left=0.0,
-            right=0.0,
-        )
-
-    create_spatial_function = _create_spatial_function
-
-    def plot_spatial_function(
-        self,
-        x: np.ndarray,
-        spatial_function: np.ndarray,
-        outfile_path: Optional[str] = None,
-    ):
-        '''
-        Plot the synthetic spatial function.
-
-        Args:
-            x (np.ndarray): Spatial axis.
-            spatial_function (np.ndarray): Spatial function values.
-            outfile_path (str, optional): Path to save the plot.
-        '''
-        from lab_uw.visualization.models import ModelPlotter
-
-        ModelPlotter().plot_synthetic_spatial_function(
-            x=x, spatial_function=spatial_function, outfile_path=outfile_path
-        )
-
-
-class Receiver1D:
-    def transfer_to(self, next_grid: Grid1D) -> "Receiver1D":
-        """Translate the prepared Rx weights with the receiving block."""
-        return _transfer_operator(self, next_grid, True)
-
-    def __init__(
-        self,
-        position: float,
-        pzt_layer_width: float,
-        radius: int,
-        extension: float = None,
-        normalization: SpatialNormalization = "legacy_peak",
-        boundary_mode: SpatialBoundaryMode = "legacy_odd",
-    ):
-        '''
-        Initialize the 1D receiver.
-
-        Args:
-            position (float): Position of the receiver on the spatial
-            grid.
-            radius (int): Radius for the spatial function (number of
-            grid points).
-        '''
-        self.position = position
-        self.radius = radius
-        self.extension = extension
-        self.pzt_layer_width = pzt_layer_width
-        self.normalization = normalization
-        self.boundary_mode = boundary_mode
-        self.spatial_function = (
-            None  # Will be set after being created on the grid
-        )
-
-    create_spatial_function = _create_spatial_function
 
 
 def arbitrary_source_and_receiver_positioning(
@@ -211,7 +71,7 @@ def arbitrary_source_and_receiver_positioning(
     Arbitrary source and receiver positioning in finite-difference
     schemes using Kaiser windowed sinc functions
     """
-    from numpy import sinc, kaiser
+    from numpy import kaiser, sinc
 
     if free_surface_left is None:
         free_surface_left = spatial_axis[0]
@@ -373,93 +233,7 @@ def _spatial_support(
     return radius, extension
 
 
-def build_source(
-    *,
-    stf_handler,
-    source_amplitude: float,
-    simulation_time: np.ndarray,
-    dt: float,
-    spatial_axis: np.ndarray,
-    dx: float,
-    position: float,
-    pzt_layer_width: float,
-    embedding_mode: str,
-    config: Mapping[str, Any],
-    radius_factor: float,
-    spreading_factor: float,
-    normalization: SpatialNormalization,
-    boundary_mode: SpatialBoundaryMode,
-) -> Source1D:
-    """Build source weights and interpolate the scaled STF.
-
-    Read STF samples and their microsecond time axis from the handler.
-    Position, spacing and layer width are in cm. Return the initialized
-    source without writing back to the input handler.
-    """
-    radius, extension = _spatial_support(
-        role="source",
-        config=config,
-        embedding_mode=embedding_mode,
-        pzt_layer_width=pzt_layer_width,
-        dx=dx,
-        radius_factor=radius_factor,
-        spreading_factor=spreading_factor,
-    )
-    source = Source1D(
-        stf_time=stf_handler.metadata["time_ax_waveform"],
-        stf_waveform=stf_handler.waveform_data * source_amplitude,
-        position=position,
-        radius=radius,
-        extension=extension,
-        pzt_layer_width=pzt_layer_width,
-        normalization=normalization,
-        boundary_mode=boundary_mode,
-    )
-    source.interpolate_time_function(dt=dt, simulation_time=simulation_time)
-    source.create_spatial_function(spatial_axis=spatial_axis, dx=dx)
-    return source
-
-
-def build_receiver(
-    *,
-    spatial_axis: np.ndarray,
-    dx: float,
-    position: float,
-    pzt_layer_width: float,
-    embedding_mode: str,
-    config: Mapping[str, Any],
-    radius_factor: float,
-    spreading_factor: float,
-    normalization: SpatialNormalization,
-    boundary_mode: SpatialBoundaryMode,
-) -> Receiver1D:
-    """Build the receiver weights on the simulation grid.
-
-    Position, grid spacing and PZT layer width are in cm. The returned
-    handler stores the weights for sampling the propagated field.
-    """
-    radius, extension = _spatial_support(
-        role="receiver",
-        config=config,
-        embedding_mode=embedding_mode,
-        pzt_layer_width=pzt_layer_width,
-        dx=dx,
-        radius_factor=radius_factor,
-        spreading_factor=spreading_factor,
-    )
-    receiver = Receiver1D(
-        position=position,
-        radius=radius,
-        extension=extension,
-        pzt_layer_width=pzt_layer_width,
-        normalization=normalization,
-        boundary_mode=boundary_mode,
-    )
-    receiver.create_spatial_function(spatial_axis=spatial_axis, dx=dx)
-    return receiver
-
-
-def validate_calibrated_operator(
+def validate_calibrated_chain(
     meta,
     *,
     embedding_mode,
@@ -471,72 +245,58 @@ def validate_calibrated_operator(
     absorbing,
     boundary_impedance,
     source_receiver_config,
-    montecarlo,
 ):
     """Check the forward operator against the calibrated STF."""
-    if embedding_mode != 'effective_surface':
+    if embedding_mode != "effective_surface":
         raise ValueError(
-            'La sorgente calibrata richiede embedding_mode=effective_surface.'
+            "La sorgente calibrata richiede embedding_mode=effective_surface."
         )
-    if wave_type(polarization) != meta['wave_type']:
+    if str(polarization).lower().lstrip("_") != meta["wave_type"]:
+        raise ValueError("Polarizzazione del DDS diversa dalla sorgente calibrata.")
+    if not np.isclose(float(frequency_cutoff), meta["frequency_max_mhz"]):
         raise ValueError(
-            'Polarizzazione del DDS diversa dalla sorgente calibrata.'
-        )
-    if not np.isclose(float(frequency_cutoff), meta['frequency_max_mhz']):
-        raise ValueError(
-            'Cutoff del forward diverso dalla calibrazione della sorgente.'
+            "Cutoff del forward diverso dalla calibrazione della sorgente."
         )
     for key, value in (
-        ('boundary_condition', boundary_condition),
-        ('source_injection', source_injection),
-        ('receiver_quantity', receiver_quantity),
+        ("boundary_condition", boundary_condition),
+        ("source_injection", source_injection),
+        ("receiver_quantity", receiver_quantity),
     ):
-        if value not in (None, meta['operator'][key]):
+        if value not in (None, meta["operator"][key]):
             raise ValueError(
-                f'Operatore {key} incompatibile con la sorgente calibrata.'
+                f"Operatore {key} incompatibile con la sorgente calibrata."
             )
     if absorbing or boundary_impedance is not None:
         raise ValueError(
-            'Condizioni al contorno incompatibili con la sorgente calibrata.'
+            "Condizioni al contorno incompatibili con la sorgente calibrata."
         )
-    cfg = source_receiver_config or {}
-    mc = montecarlo or {}
-    if (
-        float(cfg.get('source_amplitude', mc.get('multiplier_STF', 1.0)))
-        != 1.0
-    ):
-        raise ValueError(
-            'Il guadagno è già nella sorgente calibrata: '
-            'source_amplitude deve essere 1.'
-        )
+    _validate_spatial_calibration(meta, source_receiver_config or {})
+
+
+def _validate_spatial_calibration(meta, cfg):
+    """Require the same contact support as the calibrated face operators."""
+    if float(cfg.get("source_amplitude", 1.0)) != 1.0:
+        raise ValueError("source_amplitude deve essere 1.")
     expected = {
-        'source_normalization': cfg.get('spatial_normalization', 'integral'),
-        'receiver_normalization': 'sum',
-        'spatial_boundary_mode': 'truncate',
-        'interpolation_radius_cells': meta['operator'][
-            'interpolation_radius_cells'
-        ],
+        "source_normalization": cfg.get("spatial_normalization", "integral"),
+        "receiver_normalization": "sum",
+        "spatial_boundary_mode": "truncate",
+        "interpolation_radius_cells": meta["operator"]["interpolation_radius_cells"],
     }
     for key, default in expected.items():
-        if cfg.get(key, default) != meta['operator'][key]:
-            raise ValueError(f'{key} diverso da quello della calibrazione.')
-    radius = int(meta['operator']['interpolation_radius_cells'])
-    for key in ('source_radius_cells', 'receiver_radius_cells'):
-        if (
-            int(cfg.get(key, cfg.get('interpolation_radius_cells', 4)))
-            != radius
-        ):
-            raise ValueError(f'{key} diverso da quello della calibrazione.')
-    for key in ('source_extension_cm', 'receiver_extension_cm'):
+        if cfg.get(key, default) != meta["operator"][key]:
+            raise ValueError(f"{key} diverso da quello della calibrazione.")
+    radius = int(meta["operator"]["interpolation_radius_cells"])
+    for key in ("source_radius_cells", "receiver_radius_cells"):
+        if int(cfg.get(key, cfg.get("interpolation_radius_cells", 4))) != radius:
+            raise ValueError(f"{key} diverso da quello della calibrazione.")
+    for key in ("source_extension_cm", "receiver_extension_cm"):
         if float(cfg.get(key, 0.0)) != 0.0:
-            raise ValueError(
-                f'{key} deve essere zero per la calibrazione sulle facce.'
-            )
+            raise ValueError(f"{key} deve essere zero per la calibrazione sulle facce.")
     if (
-        float(cfg.get('source_position_cm', 0.0)) != 0.0
-        or 'receiver_position_cm' in cfg
+        float(cfg.get("source_position_cm", 0.0)) != 0.0
+        or "receiver_position_cm" in cfg
     ):
         raise ValueError(
-            'La calibrazione usa le facce esterne: rimuovere '
-            'gli override di posizione.'
+            "La calibrazione usa le facce esterne: rimuovere gli override di posizione."
         )

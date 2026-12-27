@@ -1,8 +1,66 @@
 # lab_uw/data_io/schema.py
+import hashlib
+import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, Mapping
 
 import numpy as np
+
+PRODUCT = "reference_calibrated_effective_source"
+
+
+def wave_type(value):
+    value = str(value).lower().lstrip("_")
+    if value not in ("p", "s"):
+        raise ValueError("La polarizzazione deve essere P oppure S.")
+    return value
+
+
+def arrays(time, waveform):
+    time, waveform = (np.asarray(a, dtype="<f8").reshape(-1) for a in (time, waveform))
+    if len(time) < 3 or time.shape != waveform.shape:
+        raise ValueError(
+            "Asse temporale e sorgente devono avere almeno "
+            "tre campioni e uguale lunghezza."
+        )
+    if not np.all(np.isfinite(time)) or not np.all(np.isfinite(waveform)):
+        raise ValueError("La sorgente contiene campioni non finiti.")
+    if np.any(np.diff(time) <= 0) or abs(time[0]) > 1.0e-10 or not np.any(waveform):
+        raise ValueError(
+            "La sorgente deve avere tempo relativo crescente "
+            "da zero ed energia positiva."
+        )
+    return time, waveform
+
+
+def source_id(time, waveform, metadata):
+    values = {k: v for k, v in metadata.items() if k != "id"}
+    h = hashlib.sha256(json.dumps(values, sort_keys=True, allow_nan=False).encode())
+    for a in arrays(time, waveform):
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def validate_handler(handler):
+    meta = getattr(handler, "metadata", {}).get("source_calibration")
+    if meta is None:
+        return None
+    return validate_samples(
+        handler.metadata["time_ax_waveform"], handler.waveform_data, meta
+    )
+
+
+def validate_samples(time: np.ndarray, waveform: np.ndarray, meta: dict) -> dict:
+    """Verify the effective samples before accepting a calibration identity."""
+    if meta.get("schema") != 1 or meta.get("product_type") != PRODUCT:
+        raise ValueError("Formato della sorgente calibrata non riconosciuto.")
+    if source_id(time, waveform, meta) != meta.get("id"):
+        raise ValueError(
+            "Sorgente calibrata modificata dopo il "
+            "salvataggio: ricalibrare senza troncarla o riscalarla."
+        )
+    wave_type(meta["wave_type"])
+    return meta
 
 
 @dataclass
@@ -26,6 +84,10 @@ class UWFrame:
 
     waveform_data: np.ndarray
     metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def verified_calibration(self) -> dict | None:
+        """Check effective STF identity against the frame's stored samples."""
+        return validate_handler(self)
 
     def ensure_2d(self) -> "UWFrame":
         x = self.waveform_data
@@ -74,6 +136,21 @@ class MultiChannelUWFrame:
 
     def __len__(self) -> int:
         return len(self.channels)
+
+
+def receiver_voltage_metadata(voltage: np.ndarray, time_us: np.ndarray) -> dict:
+    """Describe one simulated instrument trace before external observation gain."""
+    if voltage.ndim != 1 or voltage.shape != time_us.shape:
+        raise ValueError("Receiver voltage requires one sample per time")
+    return {
+        "time_ax_waveform": time_us,
+        "number_of_samples": len(time_us),
+        "number_of_waveforms": 1,
+        "time_unit": "us",
+        "waveform_unit": "V",
+        "voltage_reference": "receiver_instrument",
+        "observation_gain": 1.0,
+    }
 
 
 def inspection_metadata(

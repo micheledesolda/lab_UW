@@ -226,9 +226,7 @@ def test_prior_checkpoint_restores_viscosity_bound_without_a_public_alias():
         "simulation": {},
         "source_time_function": np.ones(2),
     }
-    simulation = SimpleNamespace(
-        sim_time_handler=clock, source_handler=SimpleNamespace()
-    )
+    simulation = SimpleNamespace(sim_time_handler=clock, source=SimpleNamespace())
     apply_checkpoint_runtime(simulation, state)
     assert clock.maximum_nu == 0.0003
     assert not hasattr(clock, "max_alpha")

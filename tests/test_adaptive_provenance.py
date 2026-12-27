@@ -120,7 +120,7 @@ def _save_completed_run(path, runner, params, rows, acquisition):
         observed_time=metadata["time_ax_waveform"],
         observed_waveform=data[last],
         grid_handler=SimpleNamespace(), sim_time_handler=SimpleNamespace(),
-        source_handler=SimpleNamespace(time_function=stf.waveform_data),
+        source=SimpleNamespace(time_function=stf.waveform_data),
         _kinematic_reference={},
     )
     global_row = {"global_best_misfit": 0.5, "idx_wave": rows[0].uw_idx}

@@ -6,6 +6,13 @@ from typing import Any
 
 import numpy as np
 
+OPERATOR_FIELDS = {
+    "source_injection": ("source", "injection"),
+    "receiver_quantity": ("receiver", "quantity"),
+    "source_receiver_config": ("source", "config"),
+    "source_amplitude": ("source", "amplitude"),
+}
+
 
 def reference_fields(
     model_origin_rec_n: int, reference_idx_wave: int, reference_position: int

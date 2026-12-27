@@ -198,17 +198,17 @@ def test_modeler_replacement_is_atomic_and_releases_old_grid():
         candidate = model.with_medium(target)
         assert candidate.wavefield_forward is candidate.synthetic_waveform is None
         np.testing.assert_array_equal(
-            candidate.source_handler.time_function, model.source_handler.time_function
+            candidate.source.time_function, model.source.time_function
         )
-        assert candidate.receiver_handler.position == pytest.approx(
+        assert candidate.receiver.position == pytest.approx(
             candidate.grid_handler.length_cm
         )
-        assert candidate.source_handler.position == model.source_handler.position
-        for key in ("source_handler", "receiver_handler"):
+        assert candidate.source.position == model.source.position
+        for key in ("source", "receiver"):
             old = getattr(model, key).spatial_function
             new = getattr(candidate, key).spatial_function
             np.testing.assert_array_equal(old[old != 0], new[new != 0])
-    model.receiver_handler.spatial_function[0] = 1.0
+    model.receiver.spatial_function[0] = 1.0
     with pytest.raises(ValueError, match="support"):
         model.with_medium(target)
     np.testing.assert_array_equal(model.wavefield_forward, accepted)

@@ -32,7 +32,8 @@ from lab_uw.modeling.fd1d import (
 from lab_uw.modeling.grid import Grid1D, SimulationTime
 from lab_uw.modeling.materials import MaterialModel1D
 from lab_uw.modeling.medium import HomogeneousMedium
-from lab_uw.modeling.operators import Receiver1D, Source1D
+from lab_uw.modeling.receiver import Receiver
+from lab_uw.modeling.source import Source
 from lab_uw.validation.reference.case import ReferenceCase
 
 EmbeddingMode = Literal["free_steel", "full_area_pzt_stack"]
@@ -317,7 +318,7 @@ def _reference_operators(
     case, geometry, config, grid, simulation_clock, source_position, receiver_position
 ):
     x = grid.spatial_axis
-    source = Source1D(
+    source = Source(
         stf_time=case.wavelet_time_relative_us,
         stf_waveform=config.source_amplitude * case.wavelet_waveform,
         position=source_position,
@@ -333,7 +334,7 @@ def _reference_operators(
     )
     source.create_spatial_function(x, grid.dx)
 
-    receiver = Receiver1D(
+    receiver = Receiver(
         position=receiver_position,
         pzt_layer_width=geometry.pzt_thickness_cm,
         radius=config.interpolation_radius_cells,

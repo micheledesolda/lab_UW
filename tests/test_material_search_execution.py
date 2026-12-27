@@ -554,6 +554,9 @@ def test_physical_modes_with_dds_forward_and_restart(
     model = result["simulation_handler"]
     _verify_local(mode, calibrated, model, seed_density, pure, fixed)
     local_row = build_local_result_row(42, assembly, model, result)
+    assert local_row.get("source_calibration_id") == global_row.get(
+        "source_calibration_id"
+    )
     assert local_row["uw_acquisition_time_s"] == 11.1
     assert local_row["mechanical_sample_time_s"] == 11.0
     saved = local_row["local_continuation_state"]

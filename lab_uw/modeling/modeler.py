@@ -6,13 +6,15 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
-from lab_uw.data_io.calibrated_source import validate_handler
 from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.instrumentation import Pulse, coupled, response
+from lab_uw.instrumentation.mobility import frequency_axis, laplace_axis, slab_mobility
 from lab_uw.inversion.objective import (
     _compare_forward_trace,
     _compute_waveform_misfit,
 )
-from lab_uw.modeling import geometry, operators
+from lab_uw.modeling import geometry
+from lab_uw.modeling.calibration import Calibration
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.fd1d import (
     _stable_material_coefficients,
@@ -29,11 +31,23 @@ from lab_uw.modeling.legacy_adjoint import (
     residual_to_simulation_time,
 )
 from lab_uw.modeling.materials import MaterialModel1D, require_elastic_solid
-from lab_uw.modeling.operators import Receiver1D, Source1D
+from lab_uw.modeling.operators import validate_calibrated_chain
+from lab_uw.modeling.receiver import Receiver
+from lab_uw.modeling.source import Source
 from lab_uw.processing.spectra import compare_arrival_spectra
 from lab_uw.processing.windows import sample_interval_mask
 from lab_uw.visualization import inversion as inversion_plots
 from lab_uw.visualization._plotter import Plotter
+
+ForwardResult = Tuple[
+    np.ndarray,  # synthetic_waveform
+    Optional[np.ndarray],  # wavefield_forward; None in receiver-only mode
+    MaterialModel1D,
+    SimulationTime,
+    Grid1D,
+    Source,
+    Receiver,
+]
 
 
 class _FDPreparation(NamedTuple):
@@ -51,8 +65,8 @@ class _FDPreparation(NamedTuple):
     grid_handler: Grid1D
     sim_time_handler: SimulationTime
     velocity_model_handler: MaterialModel1D
-    source_handler: Source1D
-    receiver_handler: Receiver1D
+    source: Source
+    receiver: Receiver
     num_x: int
     num_t: int
     dx: float
@@ -73,13 +87,16 @@ class UltrasonicModeler:
     represents one specimen between the transducers.
     """
 
-    def __init__(self, plotter: Optional["Plotter"] = None):
-        """
-        Initialize the UltrasonicModeler.
-
-        Args:
-            plotter (Plotter, optional): For plotting results.
-        """
+    def __init__(
+        self,
+        experiment: Calibration | DDS | None = None,
+        *,
+        analytical: dict | None = None,
+        plotter: Optional["Plotter"] = None,
+    ):
+        """Compose an experiment, or bind an existing numerical case at forward time."""
+        self.experiment = experiment
+        self.analytical = analytical
         if plotter is not None:
             self.plotter = plotter
 
@@ -94,7 +111,78 @@ class UltrasonicModeler:
     def plotter(self, value: "Plotter") -> None:
         self.__dict__["plotter"] = value
 
+    def analytical_spectrum(
+        self, frequency_hz: np.ndarray, propagation: str
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return full slab Y (m/s/N) and loaded receiver/Thevenin voltage ratio."""
+        if not isinstance(self.experiment, Calibration) or self.analytical is None:
+            raise ValueError("Specify a calibration experiment and analytical settings")
+        s = laplace_axis(frequency_hz, self.analytical["fft"])
+        model = self.experiment.shear_parameters(self.analytical["profile"])
+        return self._loaded_spectrum(s, propagation, model)
+
+    def _loaded_spectrum(self, s, propagation, model):
+        cfg = self.analytical
+        if not (cfg["uniform_full_area"] and cfg["common_tangent"]):
+            raise ValueError("Require aligned full-area contacts")
+        props = model["properties"]
+        y = slab_mobility(s, props, propagation, cfg.get("quadrature"))
+        tx = self.experiment.source.compute_response(s, props, model["transmitter"])
+        rx = self.experiment.receiver.compute_response(s, props, model["receiver"])
+        return y, coupled.loaded_voltage_ratio(y, tx, rx)
+
     def forward_simulation(
+        self,
+        *args,
+        method: str = "numerical",
+        simulation_time: np.ndarray | SimulationTime | None = None,
+        propagation: str | None = None,
+        return_spectrum: bool = False,
+        **kwargs,
+    ) -> ForwardResult | UltrasonicDataHandler | tuple:
+        """Run FD or sample a shear calibration at times in microseconds.
+
+        With return_spectrum also return frequency (Hz), slab Y and loaded H.
+        """
+        if method == "numerical" and simulation_time is None:
+            if (
+                isinstance(self.experiment, Calibration)
+                or propagation
+                or return_spectrum
+            ):
+                raise ValueError("Use analytical for a Calibration experiment")
+            return self._numerical_forward(*args, **kwargs)
+        if method != "analytical" or not isinstance(self.experiment, Calibration):
+            raise ValueError("Analytical simulation requires a Calibration experiment")
+        cfg = self.analytical
+        if args or kwargs or simulation_time is None or cfg is None:
+            raise ValueError("Provide settings and simulation_time in microseconds")
+        pulse = self.experiment.source.excitation
+        if not cfg["command_is_thevenin"] or not isinstance(pulse, Pulse):
+            raise ValueError("Specify a Pulse and explicit Thevenin assumption")
+        axis = getattr(simulation_time, "simulation_time", simulation_time)
+        time_us = np.array(axis, dtype=float, copy=True)
+        fft = cfg["fft"]
+        frequency = frequency_axis(fft)
+        s = laplace_axis(frequency, fft)
+        model = self.experiment.shear_parameters(cfg["profile"])
+        y, h = self._loaded_spectrum(s, propagation, model)
+        voltage = response.reconstruct(
+            fft,
+            time_us * 1e-6,
+            model["properties"],
+            pulse,
+            s,
+            h,
+            cfg["clock"]["padding_s"],
+            cfg["analysis_filter"],
+        )
+        result = UltrasonicDataHandler.from_receiver_voltage(voltage, time_us)
+        if return_spectrum:
+            return result, frequency, y, h
+        return result
+
+    def _numerical_forward(
         self,
         geometry_type: str,
         observed_time: np.ndarray,
@@ -127,20 +215,11 @@ class UltrasonicModeler:
         teeth_bank_options: Optional[Dict[str, Any]] = None,
         teeth_continuous_options: Optional[Dict[str, Any]] = None,
         fixed_trace_scale: Optional[float] = None,
-    ) -> Tuple[
-        np.ndarray,  # synthetic_waveform
-        Optional[np.ndarray],  # wavefield_forward; None in receiver-only mode
-        MaterialModel1D,
-        SimulationTime,
-        Grid1D,
-        Source1D,
-        Receiver1D,
-    ]:
+    ) -> ForwardResult:
         """Predict and publish the trace and optional field in cm and µs."""
         self.geometry_type = geometry_type
         self.observed_time = observed_time
         self.observed_waveform = observed_waveform
-        self.stf_handler = stf_handler
         self.frequency_cutoff = frequency_cutoff
         self.minimum_velocity = minimum_velocity
         self.maximum_velocity = maximum_velocity
@@ -149,7 +228,6 @@ class UltrasonicModeler:
         self.absorbing = absorbing
         self.maximum_damping = maximum_damping
         self.montecarlo = montecarlo
-        self.source_receiver_config = source_receiver_config
         self.store_wavefield = bool(store_wavefield)
         self.normalize_waveform = normalize_waveform
         self.enable_plotting, self.make_movie = enable_plotting, make_movie
@@ -158,12 +236,23 @@ class UltrasonicModeler:
         self.embedding_mode = embedding_mode
         self.boundary_condition = boundary_condition
         self.boundary_impedance = boundary_impedance
-        self.source_injection = source_injection
-        self.receiver_quantity = receiver_quantity
         self.points_per_wavelength = points_per_wavelength
-        self.source_calibration = deepcopy(validate_handler(stf_handler))
-        if self.source_calibration is not None:
-            self._check_calibration(fixed_trace_scale)
+        mounts = assembly_dict.get("mounted_sensors") or {}
+        if self.experiment is None:
+            self.source = Source(mounts.get("tx"))
+            self.receiver = Receiver(mounts.get("rx"))
+        else:
+            self.source, self.receiver = self.experiment.operators(assembly_dict)
+        self.source.configure(
+            stf_handler,
+            source_receiver_config,
+            montecarlo,
+            embedding_mode,
+            source_injection,
+        )
+        self.receiver.quantity = Receiver.observable(embedding_mode, receiver_quantity)
+        if self.source.calibration is not None:
+            self._validate_chain(fixed_trace_scale)
             self.normalize_waveform = normalize_waveform = False
         if teeth_continuous_options is not None or teeth_bank_options is not None:
             return self._predict_interfaces(locals())
@@ -189,21 +278,25 @@ class UltrasonicModeler:
         self.teeth_continuous_metadata = None
         return forward_with_bank(self, args)
 
-    def _check_calibration(self, fixed_trace_scale):
+    @property
+    def source_calibration(self) -> dict | None:
+        """Expose the effective source identity to checkpoint consumers."""
+        return self.source.verified_calibration()
+
+    def _validate_chain(self, fixed_trace_scale):
         if fixed_trace_scale not in (None, 1.0):
             raise ValueError("A calibrated source requires unit gain")
-        operators.validate_calibrated_operator(
-            self.source_calibration,
+        validate_calibrated_chain(
+            self.source.calibration,
             embedding_mode=self.embedding_mode,
             polarization=self.assembly_dict["wave_type"],
             frequency_cutoff=self.frequency_cutoff,
             boundary_condition=self.boundary_condition,
-            source_injection=self.source_injection,
-            receiver_quantity=self.receiver_quantity,
+            source_injection=self.source.injection,
+            receiver_quantity=self.receiver.quantity,
             absorbing=self.absorbing,
             boundary_impedance=self.boundary_impedance,
-            source_receiver_config=self.source_receiver_config,
-            montecarlo=self.montecarlo,
+            source_receiver_config=self.source.config,
         )
         self.reference_trace_scale = 1.0
         self.amplitude_scale_mode = "fixed"
@@ -227,8 +320,6 @@ class UltrasonicModeler:
         absorbing = self.absorbing
         embedding_mode = self.embedding_mode
         boundary_condition = self.boundary_condition
-        source_injection = self.source_injection
-        receiver_quantity = self.receiver_quantity
         points_per_wavelength = self.points_per_wavelength
         if self.make_movie and not self.store_wavefield:
             raise ValueError("make_movie requires store_wavefield=True")
@@ -246,21 +337,9 @@ class UltrasonicModeler:
                 boundary_condition = "free"
             else:
                 boundary_condition = "absorbing" if absorbing else "legacy_fixed"
-        if source_injection is None:
-            source_injection = (
-                "body_force"
-                if embedding_mode == "effective_surface"
-                else "legacy_increment"
-            )
-        if receiver_quantity is None:
-            receiver_quantity = (
-                "velocity" if embedding_mode == "effective_surface" else "displacement"
-            )
         if points_per_wavelength is None:
             points_per_wavelength = 40 if embedding_mode == "effective_surface" else 5
         self.boundary_condition = boundary_condition
-        self.source_injection = source_injection
-        self.receiver_quantity = receiver_quantity
         self.points_per_wavelength = int(points_per_wavelength)
 
     def _validate_material(self, material: MaterialModel1D) -> None:
@@ -276,7 +355,7 @@ class UltrasonicModeler:
             raise RuntimeError("Prepare the finite-difference experiment first")
         if material.grid is not grid:
             raise ValueError("Material and modeler must share the propagation grid")
-        for operator in (self.source_handler, self.receiver_handler):
+        for operator in (self.source, self.receiver):
             if operator.grid is not grid or operator.spatial_function.shape != (
                 grid.total_grid_points,
             ):
@@ -308,16 +387,16 @@ class UltrasonicModeler:
             dt=clock.dt,
             simulation_time=clock.simulation_time,
             observed_time=self.observed_time,
-            source_spatial_function=self.source_handler.spatial_function,
-            source_time_function=self.source_handler.time_function,
-            receiver_spatial_function=self.receiver_handler.spatial_function,
+            source_spatial_function=self.source.spatial_function,
+            source_time_function=self.source.time_function,
+            receiver_spatial_function=self.receiver.spatial_function,
             velocity_model=material.velocity_array,
             damping_model=material.damping_array,
             density_model=material.density_array,
             boundary_condition=boundary,
             boundary_impedance=self.boundary_impedance,
-            source_injection=self.source_injection,
-            receiver_quantity=self.receiver_quantity,
+            source_injection=self.source.injection,
+            receiver_quantity=self.receiver.quantity,
             store_wavefield=store_wavefield,
         )
 
@@ -353,8 +432,8 @@ class UltrasonicModeler:
         )
         field_gradient = receiver_adjoint(
             trace_gradient_sim,
-            self.receiver_handler.spatial_function,
-            quantity=self.receiver_quantity,
+            self.receiver.spatial_function,
+            quantity=self.receiver.quantity,
             delta_t=clock.dt,
         )
         gradients = discrete_model_gradient_1d_kelvin_voigt(
@@ -384,7 +463,7 @@ class UltrasonicModeler:
         )
         wavefield_gradient = build_adjoint_data_gradient(
             residual_sim=residual,
-            receiver_spatial_function=self.receiver_handler.spatial_function,
+            receiver_spatial_function=self.receiver.spatial_function,
         )
         adjoint_wavefield = discrete_adjoint_1D_kelvin_voigt(
             dJdu=wavefield_gradient,
@@ -418,16 +497,16 @@ class UltrasonicModeler:
             dt=prepared.dt,
             simulation_time=prepared.simulation_time,
             observed_time=observed_time,
-            source_spatial_function=prepared.source_handler.spatial_function,
-            source_time_function=prepared.source_handler.time_function,
-            receiver_spatial_function=(prepared.receiver_handler.spatial_function),
+            source_spatial_function=prepared.source.spatial_function,
+            source_time_function=prepared.source.time_function,
+            receiver_spatial_function=(prepared.receiver.spatial_function),
             velocity_model=prepared.velocity_model,
             damping_model=prepared.damping_model,
             density_model=prepared.density_model,
             boundary_condition=self.boundary_condition,
             boundary_impedance=self.boundary_impedance,
-            source_injection=self.source_injection,
-            receiver_quantity=self.receiver_quantity,
+            source_injection=self.source.injection,
+            receiver_quantity=self.receiver.quantity,
             store_wavefield=self.store_wavefield,
         )
 
@@ -448,8 +527,8 @@ class UltrasonicModeler:
         self.velocity_model_handler = prepared.velocity_model_handler
         self.sim_time_handler = prepared.sim_time_handler
         self.grid_handler = prepared.grid_handler
-        self.source_handler = prepared.source_handler
-        self.receiver_handler = prepared.receiver_handler
+        self.source = prepared.source
+        self.receiver = prepared.receiver
         self.misfit = compared.misfit
 
         if self.enable_plotting:
@@ -460,8 +539,8 @@ class UltrasonicModeler:
             prepared.velocity_model_handler,
             prepared.sim_time_handler,
             prepared.grid_handler,
-            prepared.source_handler,
-            prepared.receiver_handler,
+            prepared.source,
+            prepared.receiver,
         )
 
     def _plot_prediction(self, prepared, plot_name_prefix):
@@ -491,8 +570,6 @@ class UltrasonicModeler:
             assembly_dict, maximum_damping
         )
         grid_handler = self._spatial_grid(medium, pzt_layer_width)
-        total_length = grid_handler.length_cm
-        spatial_axis = grid_handler.spatial_axis
         dx = grid_handler.dx
         num_x = grid_handler.total_grid_points
 
@@ -532,17 +609,22 @@ class UltrasonicModeler:
         damping_model = velocity_model_handler.damping_array
         density_model = velocity_model_handler.density_array
 
-        source_handler, receiver_handler = self._transducer_operators(
-            total_length, pzt_layer_width, simulation_time, dt, spatial_axis, dx
-        )
+        for operator in (self.source, self.receiver):
+            operator.prepare(
+                grid_handler,
+                pzt_layer_width,
+                self.embedding_mode,
+                self.source.config or {},
+                self.montecarlo or {},
+            )
+        self.source.interpolate_time_function(dt, simulation_time)
         self.medium = medium
-        source_handler.grid = receiver_handler.grid = grid_handler
         return _FDPreparation(
             grid_handler=grid_handler,
             sim_time_handler=sim_time_handler,
             velocity_model_handler=velocity_model_handler,
-            source_handler=source_handler,
-            receiver_handler=receiver_handler,
+            source=self.source,
+            receiver=self.receiver,
             num_x=num_x,
             num_t=num_t,
             dx=dx,
@@ -566,8 +648,8 @@ class UltrasonicModeler:
         """Prepare an independent DDS chain before fitting the next observation."""
         grid = self.grid_handler.adapt(next_medium, hysteresis_grid=hysteresis_grid)
         fields = self.velocity_model_handler.transfer_to(grid, method=transfer)
-        source = self.source_handler.transfer_to(grid)
-        receiver = self.receiver_handler.transfer_to(grid)
+        source = self.source.transfer_to(grid)
+        receiver = self.receiver.transfer_to(grid)
         clock = self.sim_time_handler
         if clock.dx != grid.dx or self.embedding_mode != grid.embedding:
             raise ValueError("Inconsistent FD sampling or embedding")
@@ -585,13 +667,11 @@ class UltrasonicModeler:
         stf = source.time_function
         if stf.shape != clock.simulation_time.shape or not np.isfinite(stf).all():
             raise ValueError("Source samples do not match simulation time")
-        result = UltrasonicModeler()
+        result = UltrasonicModeler(next_medium if self.experiment is not None else None)
         result.medium = next_medium
         result.grid_handler = grid
         result.velocity_model_handler = fields
-        result.source_handler, result.receiver_handler = source, receiver
-        result.transmitter_position_relative = source.position
-        result.receiver_position_relative = receiver.position
+        result.source, result.receiver = source, receiver
         result.sim_time_handler = deepcopy(clock)
         result.observed_time = result.sim_time_handler.observed_time
         for key in (
@@ -600,15 +680,12 @@ class UltrasonicModeler:
             "embedding_mode",
             "boundary_condition",
             "boundary_impedance",
-            "source_injection",
-            "receiver_quantity",
             "absorbing",
             "frequency_cutoff",
             "points_per_wavelength",
             "minimum_velocity",
             "maximum_velocity",
             "maximum_damping",
-            "source_calibration",
             "store_wavefield",
         ):
             setattr(result, key, deepcopy(getattr(self, key)))
@@ -619,8 +696,6 @@ class UltrasonicModeler:
             "amplitude_scale_mode",
             "normalize_waveform",
             "_kinematic_reference",
-            "source_receiver_config",
-            "source_amplitude",
             "global_material_search",
             "independent_velocity_lower_bound_cm_us",
             "adaptive_signal_mask",
@@ -673,8 +748,6 @@ class UltrasonicModeler:
     def _bind_geometry(self, assembly_dict, maximum_damping):
         self.wave_type = assembly_dict["wave_type"]
         self.sample_dimensions = assembly_dict["sample_dimensions"]
-        self.transmitter_position = assembly_dict.get("transmitter_position", 0.0)
-        self.receiver_position = assembly_dict.get("receiver_position", 0.0)
         if self.geometry_type.lower() == "block":
             return assembly_dict["pzt_layer_width"], None, 0.0
         if self.geometry_type.lower() != "dds":
@@ -689,6 +762,9 @@ class UltrasonicModeler:
             for name in ("side1", "central", "side2"):
                 require_elastic_solid(assembly_dict[name + "_params"].get("nu"))
             medium = geometry.physical_dds(assembly_dict)
+            if self.experiment is not None:
+                self.experiment.require_compatible_medium(medium)
+                medium = self.experiment
             lengths = tuple(self.sample_dimensions)
             if lengths[::2] != medium.layer_thicknesses_cm[::2]:
                 raise ValueError("Numerical and physical block lengths differ")
@@ -700,63 +776,6 @@ class UltrasonicModeler:
             ):
                 medium = None
         return width, medium, maximum_damping
-
-    def _transducer_operators(
-        self, total_length, pzt_layer_width, simulation_time, dt, spatial_axis, dx
-    ):
-        config = self.source_receiver_config or {}
-        perturbation = self.montecarlo or {}
-        effective = self.embedding_mode == "effective_surface"
-        source_default = "integral" if self.source_injection == "body_force" else "sum"
-        source_norm = config.get(
-            "spatial_normalization", source_default if effective else "legacy_peak"
-        )
-        boundary_mode = config.get(
-            "spatial_boundary_mode", "truncate" if effective else "legacy_odd"
-        )
-        tx_offset = perturbation.get("position2edge_transmitter", 0.0)
-        rx_offset = perturbation.get("position2edge_receiver", 0.0)
-        tx = 0.0 if effective else pzt_layer_width + tx_offset * pzt_layer_width
-        rx = (
-            total_length
-            if effective
-            else total_length - pzt_layer_width - rx_offset * pzt_layer_width
-        )
-        self.transmitter_position_relative = float(config.get("source_position_cm", tx))
-        self.receiver_position_relative = float(config.get("receiver_position_cm", rx))
-        source = operators.build_source(
-            stf_handler=self.stf_handler,
-            source_amplitude=float(
-                config.get("source_amplitude", perturbation.get("multiplier_STF", 1.0))
-            ),
-            simulation_time=simulation_time,
-            dt=dt,
-            spatial_axis=spatial_axis,
-            dx=dx,
-            position=self.transmitter_position_relative,
-            pzt_layer_width=pzt_layer_width,
-            embedding_mode=self.embedding_mode,
-            config=config,
-            radius_factor=perturbation.get("radius_factor_transmitter", 1.0),
-            spreading_factor=perturbation.get("spreading_factor_transmitter", 0.1),
-            normalization=config.get("source_normalization", source_norm),
-            boundary_mode=boundary_mode,
-        )
-        receiver = operators.build_receiver(
-            spatial_axis=spatial_axis,
-            dx=dx,
-            position=self.receiver_position_relative,
-            pzt_layer_width=pzt_layer_width,
-            embedding_mode=self.embedding_mode,
-            config=config,
-            radius_factor=perturbation.get("radius_factor_receiver", 1.0),
-            spreading_factor=perturbation.get("spreading_factor_receiver", 0.1),
-            normalization=config.get(
-                "receiver_normalization", "sum" if effective else "legacy_peak"
-            ),
-            boundary_mode=boundary_mode,
-        )
-        return source, receiver
 
     def write_direct_arrival_spectral_diagnostics(
         self,
@@ -780,12 +799,8 @@ class UltrasonicModeler:
         direct_time = observed_time[direct_mask]
         recorded_direct = observed[direct_mask]
         simulated_direct = synthetic[direct_mask]
-        stf_time = np.asarray(
-            self.stf_handler.metadata["time_ax_waveform"], dtype=float
-        ).reshape(-1)
-        stf_waveform = np.asarray(self.stf_handler.waveform_data, dtype=float).reshape(
-            -1
-        )
+        stf_time = np.asarray(self.source.stf_time, dtype=float).reshape(-1)
+        stf_waveform = np.asarray(self.source.stf_waveform, dtype=float).reshape(-1)
 
         observed_nyquist = 0.5 / float(np.median(np.diff(direct_time)))
         stf_nyquist = 0.5 / float(np.median(np.diff(stf_time)))
@@ -866,10 +881,10 @@ class UltrasonicModeler:
         incompatible = []
         if self.boundary_condition != "legacy_fixed":
             incompatible.append(f"boundary_condition={self.boundary_condition!r}")
-        if self.source_injection != "legacy_increment":
-            incompatible.append(f"source_injection={self.source_injection!r}")
-        if self.receiver_quantity != "displacement":
-            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
+        if self.source.injection != "legacy_increment":
+            incompatible.append(f"source_injection={self.source.injection!r}")
+        if self.receiver.quantity != "displacement":
+            incompatible.append(f"receiver_quantity={self.receiver.quantity!r}")
         if incompatible:
             details = ", ".join(incompatible)
             raise NotImplementedError(
@@ -899,10 +914,10 @@ class UltrasonicModeler:
         incompatible = []
         if self.boundary_condition != "free":
             incompatible.append(f"boundary_condition={self.boundary_condition!r}")
-        if self.source_injection != "body_force":
-            incompatible.append(f"source_injection={self.source_injection!r}")
-        if self.receiver_quantity != "velocity":
-            incompatible.append(f"receiver_quantity={self.receiver_quantity!r}")
+        if self.source.injection != "body_force":
+            incompatible.append(f"source_injection={self.source.injection!r}")
+        if self.receiver.quantity != "velocity":
+            incompatible.append(f"receiver_quantity={self.receiver.quantity!r}")
         if self.absorbing:
             incompatible.append("absorbing=True")
         if incompatible:

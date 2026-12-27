@@ -7,73 +7,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace
+from pathlib import Path
 
 import numpy as np
 
-PRODUCT = 'reference_calibrated_effective_source'
-
-
-def wave_type(value):
-    value = str(value).lower().lstrip('_')
-    if value not in ('p', 's'):
-        raise ValueError('La polarizzazione deve essere P oppure S.')
-    return value
-
-
-def arrays(time, waveform):
-    time, waveform = (
-        np.asarray(a, dtype='<f8').reshape(-1) for a in (time, waveform)
-    )
-    if len(time) < 3 or time.shape != waveform.shape:
-        raise ValueError(
-            'Asse temporale e sorgente devono avere almeno '
-            'tre campioni e uguale lunghezza.'
-        )
-    if not np.all(np.isfinite(time)) or not np.all(np.isfinite(waveform)):
-        raise ValueError('La sorgente contiene campioni non finiti.')
-    if (
-        np.any(np.diff(time) <= 0)
-        or abs(time[0]) > 1.0e-10
-        or not np.any(waveform)
-    ):
-        raise ValueError(
-            'La sorgente deve avere tempo relativo crescente '
-            'da zero ed energia positiva.'
-        )
-    return time, waveform
-
-
-def source_id(time, waveform, metadata):
-    values = {k: v for k, v in metadata.items() if k != 'id'}
-    h = hashlib.sha256(
-        json.dumps(values, sort_keys=True, allow_nan=False).encode()
-    )
-    for a in arrays(time, waveform):
-        h.update(a.tobytes())
-    return h.hexdigest()
-
-
-def validate_handler(handler):
-    meta = getattr(handler, 'metadata', {}).get('source_calibration')
-    if meta is None:
-        return None
-    if meta.get('schema') != 1 or meta.get('product_type') != PRODUCT:
-        raise ValueError('Formato della sorgente calibrata non riconosciuto.')
-    if source_id(
-        handler.metadata['time_ax_waveform'], handler.waveform_data, meta
-    ) != meta.get('id'):
-        raise ValueError(
-            'Sorgente calibrata modificata dopo il '
-            'salvataggio: ricalibrare senza troncarla o riscalarla.'
-        )
-    wave_type(meta['wave_type'])
-    return meta
+from .schema import (
+    PRODUCT,
+    UWFrame,
+    arrays,
+    source_id,
+    validate_handler,
+    wave_type,
+)
 
 
 def load_source(
@@ -82,7 +30,7 @@ def load_source(
     with np.load(Path(path).expanduser(), allow_pickle=False) as data:
         time, waveform = arrays(data['time_us'], data['waveform'])
         meta = json.loads(str(data['metadata_json'].item()))
-    handler = SimpleNamespace(
+    handler = UWFrame(
         waveform_data=waveform.copy(),
         metadata={
             'time_ax_waveform': time.copy(),
@@ -137,13 +85,17 @@ def write_source(path, time, waveform, metadata):
 
 
 def annotate_source(row, handler):
-    meta = validate_handler(handler)
+    annotate_identity(row, validate_handler(handler))
+
+
+def annotate_identity(row: dict, meta: dict | None) -> None:
+    """Write the verified effective source identity and gain policy."""
     if meta is not None:
         row.update(
-            source_calibration_id=meta['id'],
-            source_reference_gain=meta['reference_gain'],
-            source_reference_case=meta['reference_case'],
-            amplitude_calibration_policy='fixed_steel_reference',
+            source_calibration_id=meta["id"],
+            source_reference_gain=meta["reference_gain"],
+            source_reference_case=meta["reference_case"],
+            amplitude_calibration_policy="fixed_steel_reference",
         )
 
 
