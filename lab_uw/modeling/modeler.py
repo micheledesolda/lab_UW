@@ -6,7 +6,7 @@ from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.instrumentation import Pulse, coupled, response
 from lab_uw.instrumentation.mobility import frequency_axis, laplace_axis, slab_mobility
 from lab_uw.inversion.objective import (
@@ -139,7 +139,7 @@ class UltrasonicModeler:
         propagation: str | None = None,
         return_spectrum: bool = False,
         **kwargs,
-    ) -> ForwardResult | UltrasonicDataHandler | tuple:
+    ) -> ForwardResult | UltrasonicData | tuple:
         """Run FD or sample a shear calibration at times in microseconds.
 
         With return_spectrum also return frequency (Hz), slab Y and loaded H.
@@ -177,7 +177,7 @@ class UltrasonicModeler:
             cfg["clock"]["padding_s"],
             cfg["analysis_filter"],
         )
-        result = UltrasonicDataHandler.from_receiver_voltage(voltage, time_us)
+        result = UltrasonicData.from_receiver_voltage(voltage, time_us)
         if return_spectrum:
             return result, frequency, y, h
         return result
@@ -187,7 +187,7 @@ class UltrasonicModeler:
         geometry_type: str,
         observed_time: np.ndarray,
         observed_waveform: np.ndarray,
-        stf_handler: UltrasonicDataHandler,
+        stf_handler: UltrasonicData,
         frequency_cutoff: float,
         minimum_velocity: float,
         maximum_velocity: float,

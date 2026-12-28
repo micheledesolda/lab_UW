@@ -68,7 +68,7 @@ def _digest_value(digest, value):
 
 
 class MaterialInversion:
-    """Invert one selected UltrasonicDataHandler on an existing UltrasonicModeler.
+    """Invert one selected UltrasonicData on an existing UltrasonicModeler.
 
     The caller owns observation storage. The copied trace, sample selection and
     immutable settings define this problem. No time, geometry or source updates

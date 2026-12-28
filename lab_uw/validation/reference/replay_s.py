@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.validation.elastic.benchmark import _diagnostics
 from lab_uw.validation.reference.case import load_reference_case
 from lab_uw.validation.reference.forward import (
@@ -121,7 +121,7 @@ def replay(experiment, metadata, bundled, output):
         cycle_index=0, freqmin_mhz=.1, freqmax_mhz=12.,
     )
     wavelet = case.wavelet_waveform
-    bundled_data = UltrasonicDataHandler.read_stf_hdf5(bundled, name=STEM)
+    bundled_data = UltrasonicData.read_stf_hdf5(bundled, name=STEM)
     np.testing.assert_array_equal(bundled_data.waveform_data.ravel(), wavelet)
     refined = case.calibration["refined_direct_arrival"]
     args = (paths["tsv"], wavelet, refined["best_t_start_us"],

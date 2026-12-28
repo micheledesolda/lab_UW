@@ -1,0 +1,50 @@
+{
+  "project": "R0102s06_min_mus_layer_35",
+  "synchronization": {
+    "nominal_unit": "s",
+    "threshold_v": 2.5,
+    "tolerance_s": 0.005,
+    "wave_types": {
+      "Ch:1": "P",
+      "Ch:2": "S"
+    }
+  },
+  "acquisitions": {
+    "DDS/uw_data/data_tsv_files/01_compaction_PRF10k_range80ns.bscan.tsv": {
+      "trigger_pair": 0,
+      "prf_hz": 10000
+    },
+    "DDS/uw_data/data_tsv_files/02_runin_PRF1k_range80ns.bscan.tsv": {
+      "trigger_pair": 1,
+      "prf_hz": 1000,
+      "offsets_s": {
+        "Ch:1": 0,
+        "Ch:2": 0.001
+      }
+    },
+    "DDS/uw_data/data_tsv_files/03_runin_continue_PRF1k_range80ns.bscan.tsv": {
+      "trigger_pair": 2,
+      "prf_hz": 1000,
+      "offsets_s": {
+        "Ch:1": 0,
+        "Ch:2": 0.001
+      }
+    },
+    "DDS/uw_data/data_tsv_files/04_runin_continue_PRF1k_range80ns.bscan.tsv": {
+      "trigger_pair": 3,
+      "prf_hz": 1000,
+      "offsets_s": {
+        "Ch:1": 0,
+        "Ch:2": 0.001
+      }
+    },
+    "DDS/uw_data/data_tsv_files/05_reshearing_PRF1k_range80ns.bscan.tsv": {
+      "trigger_pair": 4,
+      "prf_hz": 1000,
+      "offsets_s": {
+        "Ch:1": 0,
+        "Ch:2": 0.001
+      }
+    }
+  }
+}

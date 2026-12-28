@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lab_UW</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+<div class="logo"><svg width="37" height="28" viewBox="0 0 37 28"><path d="M0 14H6L9 9L12 21L16 2L20 26L24 6L28 18L31 14H37" stroke="#62d5c3" fill="none" stroke-width="2"/></svg><span>lab_<em>UW</em></span></div>
+<div class="subtitle">LABORATORY ULTRASONIC WAVES</div>
+<div class="modes" id="modes"></div>
+</header>
+<div class="toolbar">
+<button class="btn primary" id="choose">▱ Seleziona progetto</button>
+<span id="path" style="flex:1">Nessun progetto</span>
+<span class="demo" id="status">Ispezione locale</span>
+<details style="width:100%"><summary>Struttura della cartella</summary>
+<p>Seleziona la radice del progetto. Serve almeno un file visibile *.bscan.tsv in uno dei percorsi indicati sotto DDS oppure calibrazione.</p>
+<pre>{DDS, calibrazione}/uw_data/
+    data_tsv_files/
+    data_tsv_files/only_p/
+    data_tsv_files/only_s/
+    data_tsv_files_p/
+    data_tsv_files_s/
+DDS/mechanical_data/&lt;nome della cartella progetto&gt;_data_rp</pre>
+<p>Solo i file direttamente in queste cartelle sono riconosciuti. I nomi che iniziano con un punto sono ignorati. Il file meccanico è facoltativo e senza estensione. La sincronizzazione richiede anche parametri temporali e fronti validi.</p></details>
+<div id="feedback" role="status" hidden style="width:100%;color:#933622"></div>
+</div>
+<dialog id="reader"><div class="paneltop"><strong id="topic"></strong><button class="btn" onclick="$('reader').close()">Chiudi ×</button></div><div class="pad reading" id="reading"></div></dialog><main id="main"></main><div id="frames"></div>
+<footer>lab_UW · Ispezione locale</footer>
+<div id="toast"></div>
+<script src="/reference.js"></script>
+<script src="/app.js"></script>
+</body></html>

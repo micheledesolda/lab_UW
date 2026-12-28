@@ -53,6 +53,11 @@ EXPERIMENT = _fields(
     optional_text="mechanical_file tx_sensor rx_sensor",
     path="base_directory uw_directory mechanical_directory blocks_metadata blocks_file",
 )
+EXPERIMENT["synchronization"] = {
+    **_fields(number="threshold_v tolerance_s", text="nominal_unit"),
+    "offsets_s": {"Ch:1": "number", "Ch:2": "number"},
+    "wave_types": {"Ch:1": "text", "Ch:2": "text"},
+}
 _SOURCE_RECEIVER = _fields(
     integer=(
         "interpolation_radius_cells source_radius_cells "

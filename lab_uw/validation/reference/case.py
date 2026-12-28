@@ -14,13 +14,14 @@ forward solver must receive the latter.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 import json
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 import numpy as np
 
+from lab_uw.processing.parameters import FilterConfig
 
 WaveletFilterMode = Literal["already_filtered", "apply", "from_tsv"]
 
@@ -123,8 +124,8 @@ class ReferenceCase:
         )
 
     def source_handler(self) -> Any:
-        """Return an ``UltrasonicDataHandler`` with a source-relative time axis."""
-        from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+        """Return an ``UltrasonicData`` with a source-relative time axis."""
+        from lab_uw.data_io.ultrasonic import UltrasonicData
 
         metadata = {
             "time_ax_waveform": self.wavelet_time_relative_us.copy(),
@@ -136,7 +137,7 @@ class ReferenceCase:
             ),
             "reference_infile_stem": self.stem,
         }
-        return UltrasonicDataHandler(
+        return UltrasonicData(
             waveform_data=self.wavelet_waveform[None, :].copy(),
             metadata=metadata,
         )
@@ -244,7 +245,7 @@ def _reference_handlers(
     tsv, h5, calibration, group, cycle, channel, mode, count, cutoffs
 ):
     """Match the calibrated source group before filtering the acquired records."""
-    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicData
 
     json_stem = str(calibration.get("infile_stem", ""))
     if not json_stem:
@@ -254,15 +255,15 @@ def _reference_handlers(
         raise ValueError(f"TSV/JSON mismatch: {tsv_stem!r} != {json_stem!r}")
     group_name = json_stem if group is None else str(group)
 
-    observed = _single_channel(UltrasonicDataHandler.read_tsv(tsv), channel)
+    observed = _single_channel(UltrasonicData.read_tsv(tsv), channel)
     if mode == "from_tsv":
         observed.remove_mean()
     if count is not None:
         observed.downsample_waveforms(count)
     if cutoffs[0] is not None or cutoffs[1] is not None:
-        observed.bandpass(*cutoffs)
+        observed = observed.filtered(FilterConfig(*cutoffs, 4))
 
-    stored = UltrasonicDataHandler.read_stf_hdf5(h5, name=group_name, cycle_index=cycle)
+    stored = UltrasonicData.read_stf_hdf5(h5, name=group_name, cycle_index=cycle)
     return json_stem, observed, stored
 
 
@@ -278,20 +279,20 @@ def _wavelet_filter(handler, mode, lower, upper, order):
         lo = handler.metadata.get("filter_freqmin_mhz")
         hi = handler.metadata.get("filter_freqmax_mhz")
         if lo is None and hi is None:
-            return False
+            return handler, False
         if not _same_optional(lo, lower) or not _same_optional(hi, upper):
             raise ValueError(
                 "requested TSV filter does not match the filter stored with "
                 f"the effective wavelet: requested=({lower}, {upper}) MHz, "
                 f"stored=({lo}, {hi}) MHz"
             )
-        return True
+        return handler, True
     if mode == "apply":
         if lower is not None or upper is not None:
-            handler.bandpass(freqmin=lower, freqmax=upper, order=order)
+            handler = handler.filtered(FilterConfig(lower, upper, order))
     elif mode != "from_tsv":
         raise ValueError(f"unknown wavelet_filter_mode={mode!r}")
-    return False
+    return handler, False
 
 
 def _packet_identity(observed_direct, wavelet, wavelet_filter_mode, metadata_match):
@@ -368,7 +369,7 @@ def load_reference_case(
         number_of_waveforms,
         (freqmin_mhz, freqmax_mhz, filter_order),
     )
-    metadata_match = _wavelet_filter(
+    source, metadata_match = _wavelet_filter(
         source, wavelet_filter_mode, freqmin_mhz, freqmax_mhz, filter_order
     )
     observed_time = np.asarray(trace.metadata["time_ax_waveform"], dtype=float).reshape(

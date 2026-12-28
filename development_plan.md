@@ -2,15 +2,7 @@
 
 ## Current status
 
-**01 · Development strategy** — this document set defines the target. On adoption,
-the next deliverable is **02 · Development map**. Once 02 is integrated, start
-application work at **03 · Experimental data**. Update this paragraph at delivery.
-Keep the existing map untouched until author review. The new card text is a proposal until approved. After 02 the approved HTML and section 6 must agree.
-
-Scope was checked against the supplied source and patches through the analytical
-calibration candidate. Verify the actual checkout before editing. The last confirmed
-base for that candidate was `52cbef5`. Obtain subsequent revisions from Git.
-No implementation or new scientific validation is claimed by this document.
+**03 · Experimental data** — Completed. The author approved the scientific and functional review on R0102. The next card is **04 · Inspection and selection**.
 
 Read only the relevant numbered entry, corresponding object rows and procedure.
 [Development rules](AGENTS.md) · [Procedures](docs/procedures.md) ·
@@ -189,6 +181,8 @@ Choose an object. Highlight every procedure and commit that uses it.
 **Read** — Plan section 8 and docs/procedures.md, External interface.
 
 ### 03 · Experimental data
+
+**Status** — Completed after author review on R0102.
 
 **Depends on** — 02.
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -81,7 +80,9 @@ class UltrasonicPlotter(PlotStyle):
     root: Path
     pick_path: Path
 
-    def _output(self, category: str, suffix: str = "") -> str:
+    def _output(self, category: str, suffix: str = "") -> str | None:
+        if self.figure_sink is not None:
+            return None
         start, stop = self.arrival
         tag = (
             "full"
@@ -140,7 +141,7 @@ class UltrasonicPlotter(PlotStyle):
         """Display magnitudes and optionally phase with gaps at wrapping points."""
         if "direct_spectrum_examples" not in self.products:
             return
-        acquisition = raw.metadata["time_ax_acquisition"]
+        acquisition = _record_time_labels(raw, examples)
         spectrum_plot = (
             self._plot_inversion_spectrum
             if self.preprocessed
@@ -160,11 +161,18 @@ class UltrasonicPlotter(PlotStyle):
             else filtered.spectral_examples(examples, phase=False)[0]
         )
         peak = max(raw.spectral_peak, filtered.spectral_peak) or 1.0
+        unit = raw.metadata.get("amplitude_unit", "a.u.")
+        if self.settings.get("normalize"):
+            scale = _peak_scale(filtered.traces(examples))
+            amplitudes, processed = amplitudes / scale, processed / scale
+            peak = max(amplitudes.max(), processed.max()) or 1.0
+            unit = "relative"
         if phase is not None:
             phase[:, 1:][np.abs(np.diff(phase, axis=-1)) > np.pi] = np.nan
-        for row, index in enumerate(examples):
+        for row, index, panel in self._panels(examples, "axes", show_phase):
             _render(
                 spectrum_plot,
+                **panel,
                 signal_freqs=raw.frequency_mhz,
                 amp_spectrum=amplitudes[row],
                 phase_spectrum=phase[row] if phase is not None else None,
@@ -174,10 +182,9 @@ class UltrasonicPlotter(PlotStyle):
                 show_phase=show_phase,
                 show_filter=show_filter,
                 amplitude_ylim=(0, 1.05 * peak),
-                amplitude_unit=raw.metadata.get("amplitude_unit", "a.u."),
+                amplitude_unit=unit,
                 title=(
-                    f"Direct-arrival spectrum: acquisition {index}\n"
-                    f"Experiment time: {acquisition[index]:.3f} s"
+                    f"Direct-arrival spectrum: acquisition {index}\n{acquisition[row]}"
                 ),
                 outfile_path=self._output(
                     "direct_spectrum_examples", f"_wave_{index:06d}"
@@ -359,6 +366,7 @@ class UltrasonicPlotter(PlotStyle):
         y,
         *,
         title,
+        xlabel,
         ylabel,
         colorbar_label,
         outfile_path,
@@ -367,7 +375,6 @@ class UltrasonicPlotter(PlotStyle):
         cmap=None,
         color_limit=None,
     ):
-        gc.collect()
         values, xedges, yedges = self._bounded_map(values, x, y, signed=signed)
         fig, ax = plt.subplots(
             figsize=self.settings["figure_size"], layout="constrained"
@@ -397,7 +404,7 @@ class UltrasonicPlotter(PlotStyle):
                 norm=norm,
                 rasterized=True,
             )
-        self._style_data_axes(ax, title, "Experiment time [s]", ylabel)
+        self._style_data_axes(ax, title, xlabel, ylabel)
         ax.grid(False)
         if len(y) > 1:
             ax.set_ylim(float(y[0]), float(y[-1]))
@@ -430,10 +437,7 @@ class UltrasonicPlotter(PlotStyle):
         max_waveforms=20,
         title="Direct arrivals",
     ):
-        """
-        Overlay a limited number of unnormalized traces, colored by shot
-        time.
-        """
+        """Overlay unnormalized traces colored by acquisition coordinate."""
         data = np.asarray(data)
         if data.ndim != 2 or not data.size:
             raise ValueError("data must be a non-empty 2D array.")
@@ -482,7 +486,7 @@ class UltrasonicPlotter(PlotStyle):
             fig,
             plt.cm.ScalarMappable(norm=norm, cmap=cmap),
             ax,
-            "Experiment time [s]",
+            _acquisition_axis_label(metadata),
         )
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
@@ -514,6 +518,7 @@ class UltrasonicPlotter(PlotStyle):
                 if difference
                 else "Direct-arrival amplitude"
             ),
+            xlabel=_acquisition_axis_label(metadata),
             ylabel=r"Time after trigger [$\mu$s]",
             colorbar_label=label,
             outfile_path=outfile_path,
@@ -562,6 +567,7 @@ class UltrasonicPlotter(PlotStyle):
                 if difference
                 else "Direct-arrival spectrum"
             ),
+            xlabel=_acquisition_axis_label(metadata),
             ylabel="Frequency [MHz]",
             colorbar_label=label,
             outfile_path=outfile_path,
@@ -581,7 +587,6 @@ class UltrasonicPlotter(PlotStyle):
         """
         Accumulate an exact spectral histogram in bounded row blocks.
         """
-        gc.collect()
         frequency, amplitudes = self._display_spectra(
             signal_freqs, amp_spectrum, freq_max
         )
@@ -658,13 +663,12 @@ class UltrasonicPlotter(PlotStyle):
         amplitude_ylim=None,
         amplitude_unit="a.u.",
         title="Direct-arrival amplitude spectrum",
+        axes=None,
     ):
         """Plot unnormalized spectral amplitudes on a linear y axis.
 
-        Phase is opt-in. An optional filter gain is drawn on its own
-        dimensionless axis, without rescaling the data spectra. Supply
-        ``|H|^2``
-        for the forward/backward Butterworth filter used by bandpass().
+        Phase is opt-in. Plot the forward/backward filter gain |H|² on
+        its own dimensionless axis without rescaling the data spectra.
         """
         frequency, amplitude = np.asarray(signal_freqs), np.asarray(amp_spectrum)
         if frequency.ndim != 1 or amplitude.shape != frequency.shape:
@@ -672,13 +676,15 @@ class UltrasonicPlotter(PlotStyle):
         if not np.isfinite(amplitude).all() or np.any(amplitude < 0):
             raise ValueError("Spectral amplitudes must be finite and non-negative.")
         show_phase = bool(show_phase and phase_spectrum is not None)
-        fig, axes = plt.subplots(
-            2 if show_phase else 1,
-            1,
-            figsize=self.settings["figure_size"],
-            squeeze=False,
-            layout="constrained",
-        )
+        standalone = axes is None
+        if standalone:
+            fig, axes = plt.subplots(
+                2 if show_phase else 1,
+                1,
+                figsize=self.settings["figure_size"],
+                squeeze=False,
+                layout="constrained",
+            )
         ax = axes[0, 0]
         ax.plot(
             frequency,
@@ -719,7 +725,8 @@ class UltrasonicPlotter(PlotStyle):
             self._style_data_axes(
                 phase_ax, "Phase spectrum", "Frequency [MHz]", "Phase [rad]"
             )
-        self.output_path_choice(fig=fig, outfile_path=outfile_path)
+        if standalone:
+            self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
     def signal_vs_filtered_signal_plot(
         self,
@@ -732,6 +739,7 @@ class UltrasonicPlotter(PlotStyle):
         title="Direct-arrival waveform",
         highlight_window=None,
         amplitude_ylim=None,
+        ax=None,
     ):
         """
         Compare traces with absolute sample times and optional direct
@@ -748,9 +756,11 @@ class UltrasonicPlotter(PlotStyle):
             or original.shape != time.shape
         ):
             raise ValueError("Both traces must be 1D and match time_ax_waveform.")
-        fig, ax = plt.subplots(
-            figsize=self.settings["figure_size"], layout="constrained"
-        )
+        standalone = ax is None
+        if standalone:
+            fig, ax = plt.subplots(
+                figsize=self.settings["figure_size"], layout="constrained"
+            )
         ax.plot(
             time,
             original,
@@ -786,7 +796,8 @@ class UltrasonicPlotter(PlotStyle):
             fontsize=self.settings.get("fontsize_legend", 20),
             loc="upper right",
         )
-        self.output_path_choice(fig=fig, outfile_path=outfile_path)
+        if standalone:
+            self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
     def wavelet_selection_plot(
         self,
@@ -968,38 +979,6 @@ class UltrasonicPlotter(PlotStyle):
         self._reflection_legend(fig, [ax], 0.92)
         self.output_path_choice(fig=fig, outfile_path=outfile_path)
 
-    def _spectrum_legend(self, ax, frequency, lowpass_filter):
-        lines, labels = ax.get_legend_handles_labels()
-        if lowpass_filter is not None:
-            gain = np.asarray(lowpass_filter)
-            if gain.shape != frequency.shape:
-                raise ValueError("Filter response must match the frequency axis.")
-            gain_ax = ax.twinx()
-            gain_ax.plot(
-                frequency,
-                gain,
-                color=self.get_color("accent"),
-                linestyle="--",
-                linewidth=2,
-                label="Filter response",
-            )
-            gain_ax.set_ylim(0, 1.05)
-            gain_ax.set_ylabel(
-                "Filter gain [1]",
-                fontsize=self.settings["fontsize_labels"],
-                labelpad=12,
-            )
-            gain_ax.tick_params(labelsize=self.settings["fontsize_ticks"])
-            extra_lines, extra_labels = gain_ax.get_legend_handles_labels()
-            lines += extra_lines
-            labels += extra_labels
-        ax.legend(
-            lines,
-            labels,
-            fontsize=self.settings.get("fontsize_legend", 20),
-            loc="upper right",
-        )
-
     @staticmethod
     def _display_spectra(signal_freqs, amp_spectrum, freq_max):
         frequency = np.asarray(signal_freqs)
@@ -1045,24 +1024,27 @@ class UltrasonicPlotter(PlotStyle):
     def _trace_examples(self, raw, filtered, examples, category, title, **extra):
         original = raw.traces(examples)
         processed = filtered.traces(examples)
+        metadata = raw.metadata
+        if self.settings.get("normalize"):
+            scale = _peak_scale(processed)
+            original, processed = original / scale, processed / scale
+            metadata = dict(metadata, amplitude_unit="relative")
         peak = max(float(np.abs(original).max()), float(np.abs(processed).max())) or 1.0
         waveform_plot = (
             self._plot_inversion_waveform
             if self.preprocessed
             else self.signal_vs_filtered_signal_plot
         )
-        acquisition = raw.metadata["time_ax_acquisition"]
-        for row, index in enumerate(examples):
+        acquisition = _record_time_labels(raw, examples)
+        for row, index, panel in self._panels(examples, "ax"):
             _render(
                 waveform_plot,
+                **panel,
                 single_waveform=original[row],
                 single_waveform_filtered=processed[row],
-                metadata=raw.metadata,
+                metadata=metadata,
                 outfile_path=self._output(category, f"_wave_{index:06d}"),
-                title=(
-                    f"{title}: acquisition {index}\n"
-                    f"Experiment time: {acquisition[index]:.3f} s"
-                ),
+                title=(f"{title}: acquisition {index}\n{acquisition[row]}"),
                 amplitude_ylim=(-1.08 * peak, 1.08 * peak),
                 **extra,
             )
@@ -1186,3 +1168,29 @@ def plot_spectral_comparison(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200)
     plt.close(fig)
+
+
+def _record_time_labels(raw, examples):
+    time = raw.metadata.get("time_ax_acquisition")
+    if time is None:
+        return ["Emission time unavailable"] * len(examples)
+    coordinates = dict(zip(raw.record_ids, time))
+    label = (
+        "Emission time"
+        if raw.metadata.get("synchronized")
+        else "Nominal acquisition time"
+    )
+    return [f"{label}: {coordinates[index]:.3f} s" for index in examples]
+
+
+def _acquisition_axis_label(metadata: dict) -> str:
+    if metadata.get("synchronized"):
+        return "Emission time [s]"
+    if "time_ax_acquisition" in metadata:
+        return "Nominal acquisition time [s]"
+    return "Record index"
+
+
+def _peak_scale(traces):
+    peaks = np.max(np.abs(traces), axis=1, keepdims=True)
+    return np.where(peaks > 0, peaks, 1.0)

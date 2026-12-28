@@ -48,7 +48,6 @@ def saved_ordinary_run(prepared_case, tmp_path, monkeypatch):
     handler.waveform_data = np.vstack(
         [handler.waveform_data, handler.waveform_data[[1, 6]]]
     )
-    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
 
     def run(path, workers, *, configuration=None, cli=False):
         options = dict(
@@ -69,7 +68,7 @@ def saved_ordinary_run(prepared_case, tmp_path, monkeypatch):
             monkeypatch.setattr(
                 dds,
                 "iter_dds_files",
-                lambda *args, **kwargs: [(0, path, handler, paired)],
+                lambda *args, **kwargs: [(0, path, handler, paired, paired)],
             )
             return driver.main()
         driver.process_uw_file(
@@ -80,6 +79,7 @@ def saved_ordinary_run(prepared_case, tmp_path, monkeypatch):
             options,
             deepcopy(assembly),
             configuration=configuration,
+            paired=paired,
         )
 
     source = tmp_path / "source.pkl"

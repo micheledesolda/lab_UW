@@ -496,10 +496,8 @@ def make_maps(output, *, acoustic_time, anchor_time, observed, synthetic,
     return info
 
 
-def export_prepared(
-    handler, infile, sync_index, mechanical, sync_peaks, configuration,
-    selected, metadata, args,
-):
+def export_prepared(infile, handler, paired, mechanical, configuration, args):
+    selected, metadata, _ = read_traces(args.results)
     if infile.name.split('.')[0] != args.basename:
         raise ValueError('Il file UW caricato non corrisponde al pickle richiesto.')
     data = np.asarray(handler.waveform_data)
@@ -537,22 +535,16 @@ def export_prepared(
     edges(dense_saved_time)
     clock_info = {'clock': 'saved acquisition_time_s; no time transformation'}
     anchor_time, dense_time = saved_times, dense_saved_time
-    mech = mechanical
-    mt = np.asarray(mech['time_s'], float) if mech is not None else np.array([])
-    shear = np.asarray(mech['shear_stress_MPa'], float) if mech is not None else np.array([])
+    mt = np.asarray(mechanical.mech_data["time_s"], float)
+    shear = np.asarray(mechanical.mech_data["shear_stress_MPa"], float)
     if args.clock == 'sync-affine':
-        peaks = np.asarray(sync_peaks, int)
-        pair = peaks[2 * sync_index:2 * sync_index + 2]
-        if len(pair) != 2 or np.any(pair < 0) or np.any(pair >= len(mt)):
-            raise ValueError('Coppia di sync non disponibile per il file UW.')
-        start, stop = map(float, mt[pair])
-        beta = (stop-start)/(uw_time[-1]-uw_time[0])
-        if not np.isfinite(beta) or beta <= 0:
-            raise ValueError('Durate non valide per il riscalamento affine esplicitamente richiesto.')
-        scaled = start+beta*(uw_time-uw_time[0])
-        anchor_time, dense_time = scaled[idx], scaled[all_idx]
-        clock_info = {'clock': 'sync-affine explicitly requested; acoustic waveform times unchanged',
-                      'sync_start_s': start, 'sync_stop_s': stop, 'rescaling_factor': float(beta)}
+        reconstructed = paired.set_index("uw_idx")["uw_time_s"]
+        anchor_time = reconstructed.reindex(idx).to_numpy()
+        dense_time = reconstructed.reindex(all_idx).to_numpy()
+        if not np.isfinite(dense_time).all() or not np.isfinite(anchor_time).all():
+            raise ValueError("Missing reconstructed times for requested records")
+        beta = (dense_time[-1] - dense_time[0]) / np.ptp(uw_time[all_idx])
+        clock_info = {"clock": "affine reconstruction from experimental data"}
     else:
         beta = 1.0
     if not (np.isclose(saved_step, current_step, rtol=1e-6, atol=1e-9)
@@ -715,8 +707,7 @@ def main(argv=None):
                         help='per vecchi NPZ senza maschere: pickle originale da cui recuperare le finestre')
     parser.add_argument('--include-common-residual', action='store_true',
                         help='aggiunge facoltativamente la vecchia figura del residuo con riferimento alla scala del dato')
-    parser.add_argument('--clock', choices=['saved', 'sync-affine'], default='saved',
-                        help='default: tempi salvati; sync-affine richiede esplicitamente il vecchio riscalamento')
+    parser.add_argument("--clock", choices=["saved", "sync-affine"], default="saved")
     parser.add_argument('--display', choices=['hold', 'samples'], default='hold',
                         help='hold: tempi reali e mantenimento SOLO grafico; samples: una colonna per record')
     parser.add_argument('--tmin', type=float,
@@ -773,7 +764,6 @@ def main(argv=None):
         read_dds_mechanics,
     )
 
-    selected, metadata, _ = read_traces(args.results)
     control = args.config or args.main.parent / DEFAULT_CONTROL_RELATIVE_PATH
     document = read_control_file(control)
     document['experiment']['wave_type'] = '_' + wave.lower()
@@ -788,9 +778,6 @@ def main(argv=None):
         steel_only_time=assembly["steel_only_time_wave"],
         source_calibration=source.metadata.get('source_calibration'),
     )
-    sync_index, path, traces, _ = next(prepared)
-    export_prepared(
-        traces, path, sync_index, mechanical, sync_peaks, configuration,
-        selected, metadata, args,
-    )
+    _, path, traces, paired, _ = next(prepared)
+    export_prepared(path, traces, paired, mechanical, configuration, args)
     return 0

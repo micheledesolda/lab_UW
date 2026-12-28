@@ -12,7 +12,7 @@ from typing import Any, Mapping
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.inversion.local_setup import MaterialInversionConfig
 from lab_uw.inversion.medium_properties import MaterialInversion
 from lab_uw.inversion.parameters import material_selection
@@ -361,7 +361,7 @@ def _run_local_inversion(configuration, simulation, misfit_interval):
         objective=objective,
         iterations=settings["iterations"],
     )
-    observed = UltrasonicDataHandler(
+    observed = UltrasonicData(
         simulation.observed_waveform,
         dict(time_ax_waveform=simulation.observed_time, source="synthetic"),
     )

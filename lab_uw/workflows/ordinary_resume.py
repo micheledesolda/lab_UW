@@ -26,7 +26,7 @@ from lab_uw.data_io.calibrated_source import (
     require_saved_source_identity,
     validate_handler,
 )
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.execution.local import local_refine_waveform, plan_saved_lanes
 from lab_uw.execution.selection import enabled
 from lab_uw.inversion.parameters import require_checkpoint_policy
@@ -62,7 +62,7 @@ def require_ordinary_local_objective(row, stf_handler, params):
 def read_ordinary_checkpoint(
     results_pkl: Path,
     params: dict,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
 ) -> tuple[dict, list[dict]] | None:
     """Check the ordinary resume contract before any selection or output."""
     if (
@@ -96,7 +96,7 @@ def _resume_checkpoint_state(
     paired_row,
     observed_waveform_data: np.ndarray,
     waveform_metadata: dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     params: dict[str, Any],
     prepared_assembly: dict[str, Any],
     seed_grid=None,
@@ -296,7 +296,7 @@ def plan_ordinary_resume(
     params: dict,
     observed_waveform_data: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     base_assembly: dict,
 ) -> OrdinaryResumePlan:
     """Resolve lanes and check the seeds before output or reconstruction."""
@@ -331,7 +331,7 @@ def resume_ordinary_local_inversions(
     observed_waveform_data: np.ndarray,
     waveform_metadata: dict,
     outfile_name: str,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     run_workers: Callable,
 ) -> None:
     """Continue missing lanes after preflight, using the accepted state and data."""

@@ -18,9 +18,8 @@ from lab_uw.configuration.experiment import (
     read_control_file,
 )
 from lab_uw.data_io.calibrated_source import PRODUCT, write_source
-from lab_uw.data_io.mechanical import MechanicalDataHandler
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
-from lab_uw.execution.selection import build_time_paired_waveform_mech_table
+from lab_uw.data_io.mechanical import MechanicalData
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.modeling.modeler import UltrasonicModeler
 
 
@@ -29,19 +28,20 @@ def read_tsv(time, reads, path):
     values = np.stack(
         [(1 + index) * np.sin(3.0 * time + 0.1 * index) + 2.0 for index in range(3)]
     )
-    return UltrasonicDataHandler(
+    return UltrasonicData(
         values,
         {
             "time_ax_waveform": time.copy(),
             "sampling_rate": 0.05,
             "time_ax_acquisition": np.arange(3, dtype=float),
+            "acquisition_frequency": 1.0,
         },
     )
 
 
 def read_stf(calibrated, source_wave, source_time, *args, **kwargs):
     assert not calibrated
-    return UltrasonicDataHandler(
+    return UltrasonicData(
         source_wave[None, :].copy(),
         {
             "time_ax_waveform": source_time.copy(),
@@ -50,9 +50,9 @@ def read_stf(calibrated, source_wave, source_time, *args, **kwargs):
     )
 
 
-def count_filter(handler, filters, bandpass, **kwargs):
-    filters.append((handler.waveform_data.shape, kwargs.get("order")))
-    return bandpass(handler, **kwargs)
+def count_filter(handler, filters, filtered, settings):
+    filters.append((handler.waveform_data.shape, settings.order))
+    return filtered(handler, settings)
 
 
 def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
@@ -111,27 +111,33 @@ def prepare_fixture(tmp_path, monkeypatch, wave, calibrated):
             "shear_stress_MPa": np.arange(12, dtype=float) / 2,
         }
     )
-    peaks = np.array([0, 3, 4, 7, 8, 11])
-    reads = []
-    filters = []
-
-    monkeypatch.setattr(
-        UltrasonicDataHandler, "read_tsv", partial(read_tsv, time, reads)
+    pulse_rows = pd.DataFrame(
+        {
+            "time_s": [3.5, 4.5, 7.5, 8.5],
+            "shear_stress_MPa": [1.75, 2.25, 3.75, 4.25],
+        }
     )
+    mechanical = (
+        pd.concat([mechanical, pulse_rows]).sort_values("time_s").reset_index(drop=True)
+    )
+    mechanical["sync"] = np.where(mechanical.time_s.isin([1, 3, 4, 7, 8, 11]), 5.0, 0.0)
+    reads, filters = [], []
+
+    monkeypatch.setattr(UltrasonicData, "read_tsv", partial(read_tsv, time, reads))
     monkeypatch.setattr(
-        UltrasonicDataHandler,
+        UltrasonicData,
         "read_stf_hdf5",
         partial(read_stf, calibrated, source_wave, source_time),
     )
     monkeypatch.setattr(
-        UltrasonicDataHandler,
-        "bandpass",
-        partialmethod(count_filter, filters, UltrasonicDataHandler.bandpass),
+        UltrasonicData,
+        "filtered",
+        partialmethod(count_filter, filters, UltrasonicData.filtered),
     )
     monkeypatch.setattr(
-        MechanicalDataHandler,
-        "find_and_load",
-        lambda *_: (mechanical, None, peaks),
+        MechanicalData,
+        "open",
+        lambda *_: MechanicalData(mechanical, {}),
     )
     return control, basename, folder, reads, filters, source_meta
 
@@ -222,11 +228,7 @@ def test_driver_and_exporter_consume_same_prepared_file(
     _assert_preflight_outputs(case["params"], tmp_path)
 
     traces = case["uw_data_handler"]
-    paired = build_time_paired_waveform_mech_table(
-        traces.waveform_data,
-        traces.metadata,
-        case["mechanical_dataframe"],
-    )
+    paired = case["paired"]
     np.testing.assert_array_equal(paired.time_s, [4.0, 5.0, 6.0])
     np.testing.assert_array_equal(paired.shear_stress_MPa, [2.0, 2.5, 3.0])
     assert case["assembly_dict"]["wave_type"] == f"_{wave}"
@@ -250,8 +252,8 @@ def test_driver_and_exporter_consume_same_prepared_file(
     np.testing.assert_array_equal(product["acoustic_time"], acoustic_time)
     np.testing.assert_array_equal(product["anchor_time"], paired.uw_time_s)
     np.testing.assert_array_equal(product["dense_time"], paired.uw_time_s)
-    np.testing.assert_array_equal(product["mech_time"], paired.time_s)
-    np.testing.assert_array_equal(product["shear"], paired.shear_stress_MPa)
+    np.testing.assert_array_equal(product["mech_time"], [4, 4.5, 5, 6])
+    np.testing.assert_array_equal(product["shear"], [2, 2.25, 2.5, 3])
     provenance = product["provenance"]
     assert provenance["input_uw_path"] == str(folder / f"{basename}.tsv")
     assert provenance["control_file"] == str(control)
@@ -267,7 +269,7 @@ def test_driver_and_exporter_consume_same_prepared_file(
     if calibrated:
         assert shape[1] > len(acoustic_time) and order == 3
     else:
-        assert shape[1] == len(acoustic_time) and order is None
+        assert shape[1] == len(acoustic_time) and order == 4
 
 
 def test_exporter_rejects_a_historical_main(tmp_path, capsys):

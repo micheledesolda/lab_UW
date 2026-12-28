@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.instrumentation.materials import shear_constants
 
 CATALOG = Path(__file__).parents[1] / "configs/modeling/blocks.json"
 
 
 def test_reference_pairs_have_independent_installations():
-    blocks = BlockMetadataHandler.open(CATALOG)
+    blocks = BlockMetadata.open(CATALOG)
     name = "steel_reference_Q80"
     sensors = blocks[name]["transducers"]
     assert len(sensors) == 4
@@ -41,11 +41,11 @@ def test_incompatible_catalog_material(tmp_path):
         doc["blocks"]["MDS_side1"]["material"] = material
         path.write_text(json.dumps(doc))
         with pytest.raises(ValueError, match="incompatible solid"):
-            BlockMetadataHandler.open(path)
+            BlockMetadata.open(path)
 
 
 def test_solid_provenance_and_confirmed_bonds():
-    catalog = BlockMetadataHandler.open(CATALOG)
+    catalog = BlockMetadata.open(CATALOG)
     materials = json.loads(CATALOG.with_name("materials.json").read_text())["materials"]
     for name in (
         "MDS_side1",

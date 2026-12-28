@@ -375,8 +375,7 @@ def _ordinary_restart(dds, paired, inputs, local_row, monkeypatch):
         params=dict(params, local_inversion_workers=1),
         assembly_dict=base,
     )
-    monkeypatch.setattr(dds, "pair_with_mechanics", Mock(return_value=paired))
-    resume(SimpleNamespace(waveform_data=data, metadata=metadata))
+    resume(SimpleNamespace(waveform_data=data, metadata=metadata), paired=paired)
     _, resumed_local = load_pickle_stream(ordinary)
     assert resumed_local["misfit"] == local_row["misfit"]
     np.testing.assert_array_equal(
@@ -392,8 +391,9 @@ def _ordinary_restart(dds, paired, inputs, local_row, monkeypatch):
     )
     original = ordinary.read_bytes()
     next_table = pd.DataFrame([pair._asdict(), next_pair._asdict()])
-    monkeypatch.setattr(dds, "pair_with_mechanics", Mock(return_value=next_table))
-    resume(SimpleNamespace(waveform_data=next_data, metadata=metadata))
+    resume(
+        SimpleNamespace(waveform_data=next_data, metadata=metadata), paired=next_table
+    )
     assert ordinary.read_bytes().startswith(original)
     _, first, second = load_pickle_stream(ordinary)
     assert second["rec_n"] == 43
@@ -426,11 +426,7 @@ def _reject_changed_contract(
             solver,
         )
         patch.setattr(driver, "select_mechanical_records", selection)
-        patch.setattr(
-            dds,
-            "pair_with_mechanics",
-            Mock(return_value=pd.DataFrame([pair._asdict(), next_pair._asdict()])),
-        )
+        next_table = pd.DataFrame([pair._asdict(), next_pair._asdict()])
         for case, changes in cases:
             global_checkpoint = dict(global_row)
             if case == "missing":
@@ -458,6 +454,7 @@ def _reject_changed_contract(
                     stf,
                     dict(params, **changes),
                     dict(base),
+                    paired=next_table,
                 )
             assert rejected.read_bytes() == original
         solver.assert_not_called()

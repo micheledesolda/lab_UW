@@ -26,9 +26,12 @@ def test_resolve_record_without_executing_save_only_workflow():
     assert source["thickness_column"] == assembly["thickness_column"] == "rgt_lt_mm"
     assert load_experiment(CONTROL)["params"]["thickness_column"] == "lt_ec_mm"
     assert CONTROL.read_bytes() == before
-    assert source["record"] == 10938 and source["uw_idx"] == 0
+    assert source["record"] == 10938 and source["uw_idx"] == 2
     assert source["preselection_export_only"]
-    assert source["acquisition_time_s"] == pytest.approx(3268.65)
+    expected_emission_s = 3268.45 + 2 * (4186.15 - 3268.45) / 9232
+    assert source["acquisition_time_s"] == pytest.approx(
+        expected_emission_s, abs=1e-8, rel=0
+    )
     assert source["source_selection"]["stf_name"] == "s_70V_100nm"
     assert source["source_amplitude"] == 2.6
     assert params["frequency_cutoff"] == 6.

@@ -10,7 +10,7 @@ def plot_inspection_overview(product, plotter, paired, output):
     """
     Draw synchronized mechanical stress and the exact input traces.
     """
-    time = product.metadata["time_ax_acquisition"]
+    time = np.asarray(paired["uw_time_s"], dtype=float)
     trace_time = product.metadata["time_ax_waveform"]
     values, xedges, yedges = plotter._bounded_map(
         product.waveform_data, time, trace_time, signed=True

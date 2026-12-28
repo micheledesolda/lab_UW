@@ -301,6 +301,17 @@ def transform_records(
     return frequency, limit, bins, peak, rows
 
 
+def pair_values(block: np.ndarray, operation: str) -> np.ndarray:
+    """Compare successive rows in supplied order (second minus first)."""
+    if operation == "amplitude_changes":
+        return np.diff(np.abs(block), axis=0)
+    if operation == "change_spectra":
+        return np.abs(np.diff(block, axis=0))
+    if operation == "changes":
+        return np.diff(block, axis=0)
+    raise ValueError(f"Unknown operation {operation}")
+
+
 @contextmanager
 def mapped_values(
     data: np.ndarray, limits: RecordSelection, operation: str
@@ -315,14 +326,8 @@ def mapped_values(
             block = data[start : start + rows + int(difference)]
             if operation == "amplitude":
                 result = np.abs(block)
-            elif operation == "amplitude_changes":
-                result = np.diff(np.abs(block), axis=0)
-            elif operation == "change_spectra":
-                result = np.abs(np.diff(block, axis=0))
-            elif operation == "changes":
-                result = np.diff(block, axis=0)
             else:
-                raise ValueError(f"Unknown operation {operation}")
+                result = pair_values(block, operation)
             values[start : start + rows] = result
             release_mapped_pages(data)
             release_mapped_pages(values, flush=True)

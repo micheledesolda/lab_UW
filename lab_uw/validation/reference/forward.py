@@ -23,7 +23,7 @@ from typing import Any, Literal, Optional
 
 import numpy as np
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.modeling.fd1d import (
     finite_difference_1d_kelvin_voigt,
     finite_difference_1d_receiver_trace,
@@ -81,7 +81,7 @@ def load_reference_geometry(
 ) -> ReferenceGeometry:
     """Load the small subset of block metadata used by the 1D reference."""
     wave = canonical_wave_type(wave_type)
-    block = BlockMetadataHandler.reference_block(metadata_path, block_id, wave)
+    block = BlockMetadata.reference_block(metadata_path, block_id, wave)
     if "metadata" in block:
         specimen = HomogeneousMedium.from_metadata(block["metadata"])
         if specimen.nu not in (None, 0):

@@ -13,9 +13,12 @@ from lab_uw.configuration.inspection import (
     InspectionConfig,
     read_inspection_config,
 )
+from lab_uw.data_io.experimental import ExperimentalData
+from lab_uw.data_io.mechanical import MechanicalData
+from lab_uw.data_io.project import resolve_timing
 
 if TYPE_CHECKING:
-    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicData
     from lab_uw.visualization.ultrasonic import UltrasonicPlotter
 
 
@@ -30,20 +33,31 @@ def _channel_errors(path: Path, failures: list[Path]) -> Generator[None, None, N
 
 def inspect_waveforms(config: InspectionConfig) -> int:
     """Open each acquisition once and isolate failures by file and channel."""
-    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicData
     from lab_uw.visualization.ultrasonic import inspection_plotter
 
-    if not config.products:
+    mechanical_file, synchronization = config.timing
+    if not config.products and mechanical_file is None:
         print("No image categories selected; nothing to process.")
         return 0
     roots = config.output_roots
     failures: list[Path] = []
+    mechanical = None
+    if mechanical_file is not None:
+        mechanical = MechanicalData.open(mechanical_file)
     for path in config.files:
         print(f"PROCESSING UW DATA IN {path}:", flush=True)
         channels = []
         with _channel_errors(path, failures):
-            acquisition = UltrasonicDataHandler.open(path)
+            acquisition = UltrasonicData.open(path)
             channels = acquisition.select_channels(config.channels)
+        experiment = None
+        if channels and mechanical is not None:
+            with _channel_errors(path, failures):
+                experiment = ExperimentalData(acquisition, mechanical)
+                experiment.synchronize(
+                    resolve_timing(path, synchronization or {}) or {}
+                )
         for channel in channels:
             with (
                 _channel_errors(path, failures),
@@ -51,21 +65,28 @@ def inspect_waveforms(config: InspectionConfig) -> int:
                     roots[path],
                     config.output,
                     config.plot_settings(path, channel.name),
-                    config.direct_arrival.for_channel(channel.name),
+                    config.direct_arrival.for_channel(channel.name)
+                    if config.products
+                    else (0.0, 0.0),
                 ) as plotter,
             ):
-                inspect_channel(channel, config, plotter)
+                inspect_channel(channel, config, plotter, experiment)
         acquisition = channels = channel = None
     return len(failures)
 
 
 def inspect_channel(
-    channel: UltrasonicDataHandler, config: InspectionConfig, plotter: UltrasonicPlotter
+    channel: UltrasonicData,
+    config: InspectionConfig,
+    plotter: UltrasonicPlotter,
+    experiment: ExperimentalData | None = None,
 ) -> None:
     """Filter full traces before selecting direct arrivals in microseconds."""
     with channel.select_waveforms(config.selection.records) as raw:
         config = config.for_record_count(len(raw.waveform_data))
         plotter.products = config.products
+        if experiment is not None and channel.name in experiment.associations:
+            _plot_synchronization(raw, plotter, experiment)
         if not config.products:
             print("No applicable products for the selected records.")
             return
@@ -97,6 +118,21 @@ def inspect_channel(
             picks = plotter.pick_arrivals(filtered, int(examples[0]))
             if picks is not None:
                 picks.save(config.output)
+
+
+def _plot_synchronization(raw, plotter, experiment):
+    from lab_uw.visualization.inspection import plot_inspection_overview
+
+    paired = experiment.associations[raw.name].iloc[raw.record_ids]
+    raw.metadata.update(
+        time_ax_acquisition=paired.uw_time_s.to_numpy(), synchronized=True
+    )
+    plot_inspection_overview(
+        raw,
+        plotter,
+        paired,
+        plotter._output("synchronized", ""),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

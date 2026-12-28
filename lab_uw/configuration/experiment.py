@@ -559,12 +559,7 @@ def _runtime_parameters(resolved, polarization, analysis, machine, name):
 
 
 def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
-    """Resolve and validate a document without experimental I/O.
-
-    Overlay profile fields onto common values. Resolve paths relative
-    to the control file and return independent runtime values. The
-    input document is left intact.
-    """
+    """Resolve profiles and paths without experimental I/O."""
     control_path = Path(control_path).expanduser().resolve()
     directory = control_path.parent
     resolved, version = _resolve_sections(document, directory)
@@ -619,6 +614,7 @@ def resolve_experiment(document: dict, *, control_path: str | Path) -> dict:
             json.dumps(document, sort_keys=True, allow_nan=False).encode()
         ).hexdigest(),
         "source_mode": "calibrated" if calibrated else "ordinary",
+        "synchronization": experiment.get("synchronization", {}),
         "machine_name": machine,
         "experiment_name": name,
         "wave_type": wave_type,

@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
+from lab_uw.processing.parameters import FilterConfig
 from lab_uw.visualization.ultrasonic import UltrasonicPlotter
 
 
@@ -36,7 +37,7 @@ def ordered_inspection_channel():
         sampling_rate=0.05,
         channel_name="ch:2",
     )
-    return UltrasonicDataHandler(samples, metadata)
+    return UltrasonicData(samples, metadata)
 
 
 @pytest.mark.parametrize("with_maps", [False, True])
@@ -56,7 +57,7 @@ def test_configured_example_order_survives_processing_and_picking(
         products.append("direct_amplitude_maps")
     path_config = _inspection_profile(tmp_path, [path], products)
     config = read_inspection_config(path_config, output=tmp_path / "output", pick=True)
-    monkeypatch.setattr(UltrasonicDataHandler, "open", Mock(return_value=channel))
+    monkeypatch.setattr(UltrasonicData, "open", Mock(return_value=channel))
     picker = Mock(return_value=[1.0])
     monkeypatch.setattr(InteractivePlotter, "manual_pick_arrival_times", picker)
     renderer = Mock()
@@ -69,7 +70,11 @@ def test_configured_example_order_survives_processing_and_picking(
         "scan_ch_2_full_wave_000002",
     ]
     for index, call in zip((7, 2), calls, strict=True):
-        expected = channel.copy_trace(index).bandpass(freqmax=5).waveform_data[0]
+        expected = (
+            channel.copy_trace(index)
+            .filtered(FilterConfig(None, 5, 4))
+            .waveform_data[0]
+        )
         np.testing.assert_array_equal(call.kwargs["single_waveform"], raw[index])
         np.testing.assert_array_equal(call.kwargs["single_waveform_filtered"], expected)
     np.testing.assert_array_equal(
@@ -101,7 +106,7 @@ def test_dotted_and_homonymous_inputs_have_distinct_exclusive_products(
     output = tmp_path / "output"
     config = read_inspection_config(profile, output=output, pick=True)
     monkeypatch.setattr(
-        UltrasonicDataHandler, "open", Mock(return_value=ordered_inspection_channel)
+        UltrasonicData, "open", Mock(return_value=ordered_inspection_channel)
     )
     picker = Mock(return_value=[1.0])
     monkeypatch.setattr(InteractivePlotter, "manual_pick_arrival_times", picker)
@@ -143,7 +148,7 @@ def test_cancelled_picker_leaves_no_file(
     profile = _inspection_profile(tmp_path, [path], ["full_record_examples"])
     config = read_inspection_config(profile, output=tmp_path / "figures", pick=True)
     monkeypatch.setattr(
-        UltrasonicDataHandler, "open", Mock(return_value=ordered_inspection_channel)
+        UltrasonicData, "open", Mock(return_value=ordered_inspection_channel)
     )
     monkeypatch.setattr(
         InteractivePlotter, "manual_pick_arrival_times", Mock(return_value=[])
@@ -279,7 +284,6 @@ def test_channel_filter_is_the_one_shown_in_the_spectrum(
     from inspect_waveforms import inspect_waveforms
     from lab_uw.configuration.inspection import read_inspection_config
     from lab_uw.processing import filters
-    from lab_uw.processing.parameters import FilterConfig
 
     path = tmp_path / "input.tsv"
     path.touch()
@@ -294,7 +298,7 @@ def test_channel_filter_is_the_one_shown_in_the_spectrum(
     monkeypatch.setattr(FilterConfig, "for_channel", select)
     monkeypatch.setattr(filters, "apply_zero_phase_butterworth", apply)
     monkeypatch.setattr(
-        UltrasonicDataHandler, "open", Mock(return_value=ordered_inspection_channel)
+        UltrasonicData, "open", Mock(return_value=ordered_inspection_channel)
     )
     monkeypatch.setattr(
         UltrasonicPlotter, "filtered_amp_and_phase_spectrum_plot", render
@@ -332,7 +336,7 @@ def test_single_record_keeps_examples_and_removes_all_pair_products(
     channel = ordered_inspection_channel.copy_trace(0)
     unused = Mock(side_effect=AssertionError("No spectral or adjacent-pair work"))
     monkeypatch.setattr(spectra, "block_spectrum", unused)
-    monkeypatch.setattr(UltrasonicDataHandler, "difference_map", unused)
+    monkeypatch.setattr(UltrasonicData, "difference_map", unused)
     plotter = UltrasonicPlotter()
     plotter.products = config.products
     direct = Mock()

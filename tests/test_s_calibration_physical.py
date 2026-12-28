@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.validation.reference.physical_s import (
     _aperture,
     _fit,
@@ -14,23 +14,36 @@ from lab_uw.validation.reference.s_calibration_data import prepare_s_repetitions
 
 
 def test_filter_full_repetitions_before_extracting(monkeypatch):
-    repeats = np.arange(18.).reshape(3, 6)
-    handler = UltrasonicDataHandler(repeats, {
-        "time_ax_waveform": np.arange(6, dtype=float),
-        "channel_name": "ch1",
-    })
+    repeats = np.arange(18.0).reshape(3, 6)
+    handler = UltrasonicData(
+        repeats,
+        {
+            "time_ax_waveform": np.arange(6, dtype=float),
+            "channel_name": "ch1",
+        },
+    )
     calls = []
 
-    def filter_all(low, high, order):
-        calls.append((low, high, order, handler.waveform_data.shape))
+    def filter_all(settings):
+        calls.append(
+            (
+                settings.lower,
+                settings.upper,
+                settings.order,
+                handler.waveform_data.shape,
+            )
+        )
         return handler
 
-    monkeypatch.setattr(handler, "bandpass", filter_all)
-    monkeypatch.setattr(UltrasonicDataHandler, "read_tsv", lambda _: handler)
+    monkeypatch.setattr(handler, "filtered", filter_all)
+    monkeypatch.setattr(UltrasonicData, "read_tsv", lambda _: handler)
     time, filtered, selected, metadata = prepare_s_repetitions(
-        None, 1., 4., upper_mhz=6.,
+        None,
+        1.0,
+        4.0,
+        upper_mhz=6.0,
     )
-    assert calls == [(.1, 6., 4, (3, 6))]
+    assert calls == [(0.1, 6.0, 4, (3, 6))]
     assert selected == slice(1, 4)
     assert metadata["channel_name"] == "ch1"
     np.testing.assert_array_equal(filtered, repeats)

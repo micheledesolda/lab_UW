@@ -10,7 +10,7 @@ from test_effective_surface_modeler import _STF, _assembly
 from test_modeler_derivatives import _experiment
 from test_optimizer_controls import FIXED, policy
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.inversion.local_setup import MaterialInversionConfig
 from lab_uw.inversion.medium_properties import (
     MaterialInversion,
@@ -58,7 +58,7 @@ def problem(model, iterations=1, gain=1.0):
         taper_fraction=0.0,
         optimizer=model.optimization_policy,
     )
-    obs = UltrasonicDataHandler(
+    obs = UltrasonicData(
         model.observed_waveform, dict(time_ax_waveform=model.observed_time)
     )
     return MaterialInversion(
@@ -107,7 +107,7 @@ def _linear_problem():
     }
     model.forward = Mock(side_effect=_linear_response)
     model.material_gradient = Mock(return_value=(np.eye(9)[0], np.zeros(9), None))
-    observed = UltrasonicDataHandler(
+    observed = UltrasonicData(
         np.full(51, 0.2), dict(time_ax_waveform=model.observed_time)
     )
     settings = MaterialInversionConfig(

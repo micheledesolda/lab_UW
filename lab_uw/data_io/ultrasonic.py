@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator, ItemsView
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from typing import Iterator, Mapping, Optional, Union
+from typing import Optional, Union
 
 import numpy as np
 
 from lab_uw.data_io import schema
+from lab_uw.data_io.channels import MultiChannelUltrasonicData
 from lab_uw.data_io.readers.hdf5_reader import read_hdf5, read_stf_hdf5
-from lab_uw.data_io.readers.tsv_reader import read_tsv
+from lab_uw.data_io.readers.tsv_reader import (
+    index_tsv,
+    read_tsv,
+    read_tsv_rows,
+    tsv_metadata,
+)
 from lab_uw.data_io.schema import MultiChannelUWFrame, UWFrame, inspection_metadata
 from lab_uw.data_io.writers.hdf5_writer import write_hdf5, write_stf_hdf5
 from lab_uw.processing import _memmap, filters, spectra
@@ -29,46 +36,7 @@ from lab_uw.processing.windows import trace_window_slice
 logger = logging.getLogger(__name__)
 
 
-class MultiChannelUltrasonicDataHandler:
-    """Channel-indexed handlers belonging to one recorded acquisition."""
-
-    def __init__(
-        self,
-        channels: Mapping[str, UltrasonicDataHandler],
-        metadata: dict | None = None,
-    ):
-        self.channels = dict(channels)
-        self.metadata = {} if metadata is None else dict(metadata)
-        if not self.channels:
-            raise ValueError("At least one ultrasonic channel is required.")
-
-    def __getitem__(self, channel_name: str) -> "UltrasonicDataHandler":
-        return self.channels[channel_name]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.channels)
-
-    def __len__(self) -> int:
-        return len(self.channels)
-
-    def items(self) -> ItemsView[str, UltrasonicDataHandler]:
-        return self.channels.items()
-
-    def select_channels(
-        self, requested: set[str] | None
-    ) -> list[UltrasonicDataHandler]:
-        """Retain the acquisition's channel order and canonical names."""
-        selected = [
-            UltrasonicDataHandler(c.waveform_data, dict(c.metadata, channel_name=name))
-            for name, c in self.items()
-            if requested is None or name.strip().lower() in requested
-        ]
-        if not selected:
-            raise ValueError(f"No requested channel among {list(self.channels)}")
-        return selected
-
-
-class UltrasonicDataHandler:
+class UltrasonicData:
     """Ultrasonic samples, acquisition axes and scoped complex Fourier bins."""
 
     _limits: RecordSelection
@@ -80,57 +48,73 @@ class UltrasonicDataHandler:
     ):
         samples = np.array([]) if waveform_data is None else waveform_data
         self.frame = UWFrame(samples, {} if metadata is None else metadata).ensure_2d()
+        self._read_rows = None
 
     @property
     def name(self) -> str:
         """Return the recorded channel label."""
         return self.metadata.get("channel_name", "channel")
 
-    def select_channels(
-        self, requested: set[str] | None
-    ) -> list[UltrasonicDataHandler]:
+    def select_channels(self, requested: set[str] | None) -> list[UltrasonicData]:
         """Check the requested label for a single-channel acquisition."""
         if requested is not None and self.name.strip().lower() not in requested:
             raise ValueError(f"No requested channel among {[self.name]}")
         return [self]
 
-    def _selected_rows(self, indices, records, resources):
-        data = self.waveform_data
-        if (
-            indices.ndim != 1
-            or not indices.size
-            or not np.issubdtype(indices.dtype, np.integer)
-            or np.any(indices < 0)
-            or np.any(indices >= len(data))
-            or np.any(indices[1:] <= indices[:-1])
-        ):
-            raise ValueError("Expected increasing non-empty record indices")
-        return _memmap.copy_rows(data, indices, records, resources)
-
     @contextmanager
     def select_waveforms(
-        self, records: RecordSelection, *, synchronized_s: np.ndarray | None = None
-    ) -> Generator[UltrasonicDataHandler, None, None]:
-        """Borrow samples with validated axes and own derived arrays for this scope."""
+        self,
+        records: RecordSelection,
+    ) -> Generator[UltrasonicData, None, None]:
+        """Borrow samples and scope derived storage to one inspection."""
         records.cache.mkdir(parents=True, exist_ok=True)
         with ExitStack() as resources:
-            data = self.waveform_data
             metadata = dict(self.metadata)
+            count = self.record_count
+            indices = np.arange(count)
             if records.indices is not None:
                 indices = np.asarray(records.indices)
-                data = self._selected_rows(indices, records, resources)
+                _validate_record_rows(indices, count)
+            data = self._samples(indices, records, resources)
+            if "time_ax_acquisition" in metadata:
                 metadata["time_ax_acquisition"] = np.asarray(
                     metadata["time_ax_acquisition"]
                 )[indices]
-            if synchronized_s is not None:
-                metadata.update(
-                    time_ax_acquisition=synchronized_s, time_ax_acquisition_unit="s"
-                )
             raw = type(self)(data, inspection_metadata(data, metadata, records.unit))
             raw._limits = records
             raw._resources = resources
-            raw._record_ids = np.arange(len(raw.waveform_data))
+            raw._record_ids = self.record_ids[indices]
             yield raw
+
+    @property
+    def record_count(self) -> int:
+        """Return the number of records without reading amplitudes."""
+        if self._read_rows is not None:
+            return self.metadata["number_of_waveforms"]
+        return len(self.waveform_data)
+
+    @property
+    def record_ids(self) -> np.ndarray:
+        """Return original row identifiers independently of view position."""
+        if hasattr(self, "_record_ids"):
+            return self._record_ids.copy()
+        return np.arange(self.record_count)
+
+    def _samples(self, indices, records, resources):
+        if self._read_rows is not None:
+            data = _memmap.allocate(
+                resources,
+                records.cache,
+                (len(indices), self.metadata["number_of_samples"]),
+            )
+            for start in range(0, len(indices), records.block_rows):
+                block = indices[start : start + records.block_rows]
+                data[start : start + len(block)] = self._read_rows(block)
+                _memmap.release_mapped_pages(data)
+            return data
+        if records.indices is None:
+            return self.waveform_data
+        return _memmap.copy_rows(self.waveform_data, indices, records, resources)
 
     def example_records(self, examples: int | tuple[int, ...] | None) -> np.ndarray:
         """Return stable indices relative to the selected rows."""
@@ -140,31 +124,37 @@ class UltrasonicDataHandler:
         if isinstance(examples, int):
             if examples < 1:
                 raise ValueError("Example count must be positive")
-            return np.linspace(0, count - 1, min(examples, count), dtype=int)
+            return self.record_ids[
+                np.linspace(0, count - 1, min(examples, count), dtype=int)
+            ]
         indices = np.asarray(list(dict.fromkeys(examples)))
         if not indices.size or not np.issubdtype(indices.dtype, np.integer):
             raise ValueError("Expected non-empty integer example indices")
         if np.any(indices < 0) or np.any(indices >= count):
             raise ValueError(f"example_indices must lie between 0 and {count - 1}.")
-        return indices
+        return self.record_ids[indices]
 
-    def _derived(self, data: np.ndarray, rows: np.ndarray) -> UltrasonicDataHandler:
+    def _derived(self, data: np.ndarray, rows: np.ndarray) -> UltrasonicData:
         axes = dict(
             self.metadata,
             number_of_waveforms=len(rows),
-            time_ax_acquisition=self.metadata["time_ax_acquisition"][rows],
         )
+        if "time_ax_acquisition" in axes:
+            axes["time_ax_acquisition"] = np.asarray(axes["time_ax_acquisition"])[rows]
         channel = type(self)(data, axes)
-        channel._limits = self._limits
-        channel._resources = self._resources
-        channel._record_ids = self._record_ids[rows]
+        if hasattr(self, "_limits"):
+            channel._limits = self._limits
+            channel._resources = self._resources
+        channel._record_ids = self.record_ids[rows]
         return channel
 
     def filtered(
         self, settings: FilterConfig, *, records: np.ndarray | None = None
-    ) -> UltrasonicDataHandler:
+    ) -> UltrasonicData:
         """Return full filtered traces, retaining their original selection indices."""
         rows = self._rows(records)
+        if not hasattr(self, "_limits"):
+            return self._filtered_in_memory(rows, settings)
         data = _memmap.allocate(
             self._resources,
             self._limits.cache,
@@ -185,13 +175,32 @@ class UltrasonicDataHandler:
             )
         return filtered
 
-    def window(self, arrival: tuple[float, float]) -> UltrasonicDataHandler:
+    def _filtered_in_memory(self, rows, settings):
+        data = self.waveform_data[rows]
+        if settings.lower is None and settings.upper is None:
+            return self._derived(data, rows)
+        values, kind = apply_zero_phase_butterworth(
+            data,
+            self.sampling_interval_us,
+            settings.lower,
+            settings.upper,
+            settings.order,
+        )
+        filtered = self._derived(values, rows)
+        filtered.frame.record_filter(
+            kind, settings.lower, settings.upper, settings.order
+        )
+        return filtered
+
+    def window(self, arrival: tuple[float, float]) -> UltrasonicData:
         """Return an inclusive view with independent metadata and no spectrum."""
         direct = self._derived(self.waveform_data, np.arange(len(self.waveform_data)))
         return direct.select_waveform_window(*arrival)
 
     def _rows(self, records, *, spectral=False):
-        ids = self._record_ids[self._spectrum_rows] if spectral else self._record_ids
+        ids = self.record_ids
+        if spectral:
+            ids = ids[self._spectrum_rows]
         if records is None:
             return np.arange(len(ids))
         positions = {record: i for i, record in enumerate(ids)}
@@ -215,7 +224,7 @@ class UltrasonicDataHandler:
             str((data.shape, data.dtype, float(metadata["sampling_rate"]))).encode()
         )
         for key in ("time_ax_waveform", "time_ax_acquisition"):
-            digest.update(np.asarray(metadata[key]).tobytes())
+            digest.update(np.asarray(metadata.get(key, [])).tobytes())
         digest.update(indices.tobytes())
         for start in range(0, len(indices), rows):
             digest.update(data[indices[start : start + rows]].tobytes())
@@ -269,11 +278,15 @@ class UltrasonicDataHandler:
             raise ValueError("Spectrum invalidated by changed input")
         return self._bins
 
+    def complex_examples(self, records: np.ndarray) -> np.ndarray:
+        """Return bins in requested source order, including repeated records."""
+        return self.complex_spectrum[self._rows(records, spectral=True)]
+
     def spectral_examples(
         self, records: np.ndarray, *, phase: bool
     ) -> tuple[np.ndarray, np.ndarray | None]:
         """Return magnitudes and optional wrapped phase in radians."""
-        bins = self.complex_spectrum[self._rows(records, spectral=True)]
+        bins = self.complex_examples(records)
         return np.abs(bins), np.angle(bins) if phase else None
 
     def filter_gain(self, settings: FilterConfig) -> np.ndarray:
@@ -314,43 +327,61 @@ class UltrasonicDataHandler:
     @classmethod
     def from_receiver_voltage(
         cls, voltage: np.ndarray, time_us: np.ndarray
-    ) -> UltrasonicDataHandler:
+    ) -> UltrasonicData:
         """Create a single instrument trace in volts before observation gain."""
         return cls(voltage, schema.receiver_voltage_metadata(voltage, time_us))
 
     @classmethod
     def read_tsv(
         cls, path: Path
-    ) -> Union["UltrasonicDataHandler", MultiChannelUltrasonicDataHandler]:
+    ) -> Union["UltrasonicData", MultiChannelUltrasonicData]:
         f = read_tsv(path)
         if isinstance(f, MultiChannelUWFrame):
             channels = {
                 name: cls(frame.waveform_data, frame.metadata)
                 for name, frame in f.channels.items()
             }
-            return MultiChannelUltrasonicDataHandler(channels, f.metadata)
+            return MultiChannelUltrasonicData(channels, f.metadata)
         return cls(f.waveform_data, f.metadata)
 
     @classmethod
-    def read_hdf5(cls, path: Path, **kwargs) -> "UltrasonicDataHandler":
+    def read_hdf5(cls, path: Path, **kwargs) -> "UltrasonicData":
         f = read_hdf5(path, **kwargs)
         return cls(f.waveform_data, f.metadata)
 
     @classmethod
     def open(
         cls, path: Path, **h5_options
-    ) -> Union["UltrasonicDataHandler", MultiChannelUltrasonicDataHandler]:
+    ) -> Union["UltrasonicData", MultiChannelUltrasonicData]:
         ext = path.suffix.lower()
         if ext in {".tsv", ".txt"}:
-            return cls.read_tsv(path)
+            return cls._open_tsv(path)
         if ext in {".h5", ".hdf5"}:
             return cls.read_hdf5(path, **h5_options)
         raise ValueError(f"Unsupported file type: {path}")
 
     @classmethod
+    def _open_tsv(cls, path: Path) -> UltrasonicData | MultiChannelUltrasonicData:
+        channels = {}
+        for name, block in index_tsv(path).items():
+            metadata = tsv_metadata(path, name, block)
+            channel = cls(np.empty((0, 0)), metadata)
+            channel._read_rows = partial(
+                read_tsv_rows,
+                path,
+                block["offsets"],
+                metadata["number_of_samples"],
+                name,
+            )
+            channels[name] = channel
+        if len(channels) == 1:
+            return next(iter(channels.values()))
+        return MultiChannelUltrasonicData(channels, {"source_path": str(path)})
+
+    @classmethod
     def read_stf_hdf5(
         cls, h5_path: Path, *, name: str, cycle_index: int = 0
-    ) -> "UltrasonicDataHandler":
+    ) -> "UltrasonicData":
         """Read /stf/<name>/cycle_xxxxxx/source_waveform -> handler with (1, L)."""
         f = read_stf_hdf5(h5_path, name=name, cycle_index=cycle_index)
         return cls(f.waveform_data, f.metadata)
@@ -407,10 +438,14 @@ class UltrasonicDataHandler:
 
     @property
     def waveform_data(self) -> np.ndarray:
+        if self._read_rows is not None:
+            self.frame.waveform_data = self._read_rows(np.arange(self.record_count))
+            self._read_rows = None
         return self.frame.waveform_data
 
     @waveform_data.setter
     def waveform_data(self, v: np.ndarray) -> None:
+        self._read_rows = None
         self.frame.waveform_data = v
 
     @property
@@ -421,7 +456,7 @@ class UltrasonicDataHandler:
     def metadata(self, v: dict) -> None:
         self.frame.metadata = v
 
-    def remove_mean(self, *, per_waveform: bool = False) -> "UltrasonicDataHandler":
+    def remove_mean(self, *, per_waveform: bool = False) -> "UltrasonicData":
         """Remove the global mean, or each trace's mean when requested."""
         axis = -1 if per_waveform else None
         self.frame.waveform_data = self.frame.waveform_data - np.mean(
@@ -431,7 +466,7 @@ class UltrasonicDataHandler:
 
     def select_waveform_window(
         self, t_min_us: float, t_max_us: float
-    ) -> "UltrasonicDataHandler":
+    ) -> "UltrasonicData":
         """After full-record filtering keep inclusive samples at absolute times."""
         t = np.asarray(self.metadata["time_ax_waveform"], dtype=float)
         lo, hi = float(t_min_us), float(t_max_us)
@@ -444,7 +479,7 @@ class UltrasonicDataHandler:
         self.metadata["waveform_window_max_us"] = hi
         return self
 
-    def consecutive_differences(self) -> "UltrasonicDataHandler":
+    def consecutive_differences(self) -> "UltrasonicData":
         """Return u[i+1] - u[i] at pair midpoints in original acquisition units."""
         data = np.asarray(self.waveform_data, dtype=float)
         if data.ndim != 2 or data.shape[0] < 2:
@@ -452,24 +487,29 @@ class UltrasonicDataHandler:
         return type(self)(np.diff(data, axis=0), self._difference_axes())
 
     def _difference_axes(self) -> dict:
-        data = self.waveform_data
-        times = np.asarray(self.metadata["time_ax_acquisition"], dtype=float)
-        if times.shape != (data.shape[0],) or not np.isfinite(times).all():
+        count = self.record_count
+        metadata = dict(
+            self.metadata,
+            number_of_waveforms=count - 1,
+            difference_definition="next_minus_current",
+        )
+        if "time_ax_acquisition" not in metadata:
+            return metadata
+        times = np.asarray(metadata["time_ax_acquisition"], dtype=float)
+        if times.shape != (count,) or not np.isfinite(times).all():
             raise ValueError(
                 "Acquisition times must match waveform rows and be finite."
             )
-        if np.any(np.diff(times) <= 0):
+        spacing = np.diff(times)
+        if np.any(spacing <= 0):
             raise ValueError("Acquisition times must be strictly increasing.")
-        metadata = dict(self.metadata)
-        metadata["number_of_waveforms"] = data.shape[0] - 1
-        metadata["time_ax_acquisition"] = times[:-1] + 0.5 * np.diff(times)
-        metadata["difference_definition"] = "next_minus_current"
+        metadata["time_ax_acquisition"] = times[:-1] + 0.5 * spacing
         metadata["difference_time_reference"] = "pair_midpoint"
         return metadata
 
     def downsample_waveforms(
         self, number_of_waveforms2process: Optional[int]
-    ) -> "UltrasonicDataHandler":
+    ) -> "UltrasonicData":
         if not number_of_waveforms2process:
             return self
         n = self.metadata.get("number_of_waveforms", self.waveform_data.shape[0])
@@ -482,7 +522,7 @@ class UltrasonicDataHandler:
         self.metadata["number_of_waveforms"] = int(self.frame.waveform_data.shape[0])
         return self
 
-    def truncate_time(self, maxtime_us: float) -> "UltrasonicDataHandler":
+    def truncate_time(self, maxtime_us: float) -> "UltrasonicData":
         if maxtime_us and maxtime_us > 0:
             t = self.metadata["time_ax_waveform"]
             idx = int(np.searchsorted(t, maxtime_us))
@@ -491,7 +531,7 @@ class UltrasonicDataHandler:
             self.metadata["number_of_samples"] = int(idx)
         return self
 
-    def zero_before(self, t_us: float) -> "UltrasonicDataHandler":
+    def zero_before(self, t_us: float) -> "UltrasonicData":
         if t_us and t_us > 0:
             t = self.metadata["time_ax_waveform"]
             idx = int(np.searchsorted(t, t_us))
@@ -505,7 +545,7 @@ class UltrasonicDataHandler:
             raise KeyError("metadata does not contain 'sampling_rate' key.")
         return float(self.metadata["sampling_rate"])
 
-    def copy_trace(self, index: int) -> "UltrasonicDataHandler":
+    def copy_trace(self, index: int) -> "UltrasonicData":
         """Copy a trace and acquisition time, sharing unchanged metadata."""
         waveform = self.waveform_data[index].copy()
         metadata = {**self.metadata, "number_of_waveforms": 1}
@@ -513,25 +553,9 @@ class UltrasonicDataHandler:
             metadata["time_ax_acquisition"] = np.asarray(
                 metadata["time_ax_acquisition"]
             )[[index]]
-        return UltrasonicDataHandler(waveform, metadata)
-
-    def bandpass(
-        self,
-        freqmin: Optional[float] = None,
-        freqmax: Optional[float] = None,
-        order: int = 4,
-    ) -> "UltrasonicDataHandler":
-        """Apply zero-phase Butterworth filtering in place with cutoffs in MHz."""
-        if freqmin is None and freqmax is None:
-            return self
-
-        lower = None if freqmin is None else float(freqmin)
-        upper = None if freqmax is None else float(freqmax)
-        self.frame.waveform_data, kind = apply_zero_phase_butterworth(
-            self.waveform_data, self.sampling_interval_us, lower, upper, order
-        )
-        self.frame.record_filter(kind, lower, upper, order)
-        return self
+        trace = UltrasonicData(waveform, metadata)
+        trace._record_ids = self.record_ids[[index]]
+        return trace
 
     def select_by_time_ax_acquisition(
         self,
@@ -540,7 +564,7 @@ class UltrasonicDataHandler:
         t_max_us: Optional[float] = None,
         indices: Optional[np.ndarray] = None,
         reset_t0: bool = False,
-    ) -> "UltrasonicDataHandler":
+    ) -> "UltrasonicData":
         """Keep rows in the inclusive time range (µs) and optional original indices."""
         t = np.asarray(self.metadata["time_ax_acquisition"])
         y = np.atleast_2d(self.waveform_data)
@@ -597,3 +621,15 @@ class UltrasonicDataHandler:
         self.amplitude_spectrum = np.abs(bins)
         self.phase_spectrum = np.angle(bins)
         return self.frequencies, self.amplitude_spectrum, self.phase_spectrum
+
+
+def _validate_record_rows(indices: np.ndarray, count: int) -> None:
+    if (
+        indices.ndim != 1
+        or not indices.size
+        or not np.issubdtype(indices.dtype, np.integer)
+        or np.any(indices < 0)
+        or np.any(indices >= count)
+        or np.any(indices[1:] <= indices[:-1])
+    ):
+        raise ValueError("Expected increasing non-empty record indices")

@@ -157,7 +157,7 @@ def _resolve_catalog(path, doc):
     return b"".join(raw), instruments["devices"]
 
 
-class BlockMetadataHandler:
+class BlockMetadata:
     """Read a versioned catalog. Return independent copies of selected records."""
 
     def __init__(self, blocks: dict, digest: str, devices: dict):
@@ -168,7 +168,7 @@ class BlockMetadataHandler:
         )
 
     @classmethod
-    def open(cls, path: Path | str) -> BlockMetadataHandler:
+    def open(cls, path: Path | str) -> BlockMetadata:
         """Validate native units and identities before selecting a block."""
         data = Path(path).read_bytes()
         doc = json.loads(data, object_pairs_hook=_unique_pairs)

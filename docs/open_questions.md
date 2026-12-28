@@ -48,3 +48,18 @@ transitions, it rose from 16.63% to 22.21%. Preserve the distinction between
 squared objective, waveform residual norm and parameter error. Use the archived
 study and its original inputs for reproduction. Test the renewed workflow
 separately before interpreting this as a property of the new inversions.
+
+### DDS timing follow-up
+
+- **Q02.** Test the assumed +1 ms multiplexer offset by comparing P and S amplitude-map changes during slip events.
+- **Q03.** How should nonconsecutive trigger edges be selected and documented manually? Determine the origin of the systematic 0.52–0.60% difference between nominal and mechanical durations in four acquisitions. Quantify timing uncertainty during rapid variations, including deviations from uniform cadence.
+
+### Interactive inspection (03)
+
+- Which per-channel cutoff and conversion, if any, should be used for a
+  calibrated SNR series in dB? The available peak ratio requires a cutoff.
+- Which validated noise window and reference should drive the prototype's
+  change/noise panel outside inversion? Adjacent differences are available
+  separately. No adaptive inversion gate is inferred from them.
+- Which direct windows should be used for R0102 calibration geometries
+  missing from the example presets?

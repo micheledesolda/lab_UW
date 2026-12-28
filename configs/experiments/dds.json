@@ -8,6 +8,12 @@
     "uw_directory": "../../lab_uw/examples/dds_s/waves",
     "mechanical_directory": "../../lab_uw/examples/dds_s/mechanical",
     "mechanical_file": "window.tsv",
+    "synchronization": {
+      "nominal_unit": "s",
+      "threshold_v": 2.5,
+      "tolerance_s": 0.05,
+      "wave_types": {"Ch:1": "P", "Ch:2": "S"}
+    },
     "blocks_file": "../modeling/blocks.json",
     "side1": "MDS_side1",
     "central": "central_block_titanium",

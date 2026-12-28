@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 import numpy as np
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.modeling.geometry import compute_dds_travel_time
 from lab_uw.modeling.modeler import UltrasonicModeler
 
@@ -62,7 +62,7 @@ def _record_candidate(accepted, assembly, current_grid, resume):
 
 def _record_observation(simulation, assembly_dict, params):
     """Select the observed trace and retain the acquisition clock and identity."""
-    return UltrasonicDataHandler(
+    return UltrasonicData(
         simulation.observed_waveform,
         dict(
             time_ax_waveform=simulation.observed_time,
@@ -82,7 +82,7 @@ def local_refine_waveform(
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
     simulation: UltrasonicModeler,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     *,
     current_grid=None,
 ) -> dict[str, Any]:

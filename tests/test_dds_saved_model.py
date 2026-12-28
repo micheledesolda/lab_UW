@@ -211,7 +211,6 @@ def test_elastic_global_row_published_before_local(
     import local_optimization_FWI_velocity_1D as driver
     from lab_uw.configuration.experiment import load_experiment
     from lab_uw.visualization import material_maps
-    from lab_uw.workflows import dds
 
     result, assembly, stf = global_winner
     result.update(
@@ -238,7 +237,6 @@ def test_elastic_global_row_published_before_local(
         "source_gain_scan", "wave_difference_diagnostic",
     ):
         params[key]["enabled"] = False
-    monkeypatch.setattr(dds, "pair_with_mechanics", Mock(return_value=paired))
     monkeypatch.setattr(
         driver,
         "global_search_homogeneus",
@@ -249,7 +247,13 @@ def test_elastic_global_row_published_before_local(
     monkeypatch.setattr(driver, "local_refine_waveform", local)
     with pytest.raises(InterruptedError):
         driver.process_uw_file(
-            tmp_path / "synthetic.tsv", handler, paired, stf, params, assembly
+            tmp_path / "synthetic.tsv",
+            handler,
+            paired,
+            stf,
+            params,
+            assembly,
+            paired=paired,
         )
     (row,) = load_pickle_stream(tmp_path / "synthetic.pkl")
     assert local.call_args.kwargs["simulation"] is result["simulation_handler"]

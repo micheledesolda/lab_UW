@@ -71,12 +71,11 @@ def _read_cycle_channel(
     return recording[channel_index].astype(float), 1e6 / fs_hz
 
 
-def _stack_traces(traces: list[np.ndarray], average: bool) -> np.ndarray:
+def _stack_traces(traces: list[np.ndarray]) -> np.ndarray:
     if not traces:
         raise RuntimeError("No valid cycles found after filtering.")
     sample_count = min(map(len, traces))
-    data = np.stack([trace[:sample_count] for trace in traces], axis=0)
-    return data.mean(axis=0, keepdims=True) if average and len(data) > 1 else data
+    return np.stack([trace[:sample_count] for trace in traces], axis=0)
 
 
 def read_hdf5(
@@ -87,14 +86,13 @@ def read_hdf5(
     channel: int = 1,
     cycles: CycleSel = "all",
     count: int = 1,
-    average: bool = True,
     group_mode: Literal["first", "concat"] = "first",
 ) -> UWFrame:
     """Read one channel from cycle-based acquisition datasets.
 
     Select groups by regex and cycles by first, last or all. The channel
     index is one-based. Trim selected traces to their common sample count
-    before optional averaging, and return a waveform axis in µs.
+    and return a waveform axis in µs.
     """
     if (
         isinstance(channel, (bool, np.bool_))
@@ -104,6 +102,7 @@ def read_hdf5(
         raise ValueError("channel must be a positive one-based integer")
     channel_index = int(channel) - 1
     traces: list[np.ndarray] = []
+    cycle_ids: list[str] = []
     dt_us: float | None = None
     with h5py.File(h5_path, "r") as h5:
         groups = _matching_groups(h5, group_regex, group_mode)
@@ -116,8 +115,9 @@ def read_hdf5(
                     f"Sampling mismatch at {cycle.name}: {dt_us} vs {interval} µs"
                 )
             traces.append(trace)
+            cycle_ids.append(cycle.name)
 
-    data = _stack_traces(traces, average)
+    data = _stack_traces(traces)
     sample_count = data.shape[-1]
     metadata = {
         "channel_name": f"CH{channel}",
@@ -128,6 +128,7 @@ def read_hdf5(
         "h5_path": str(h5_path),
         "groups_read": groups,
         "dataset": dataset,
+        "source_cycle_ids": tuple(cycle_ids),
     }
     return UWFrame(data, metadata).ensure_2d()
 

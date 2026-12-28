@@ -1,28 +1,25 @@
 """Prepare DDS inputs and compose the numerical forward."""
 
-from math import ceil
+from pathlib import Path
 
 import numpy as np
-from pandas import DataFrame
 
 from lab_uw.configuration.experiment import select_uw_files
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.data_io.calibrated_source import load_source
-from lab_uw.data_io.mechanical import MechanicalDataHandler
+from lab_uw.data_io.experimental import ExperimentalData
+from lab_uw.data_io.mechanical import MechanicalData
 from lab_uw.data_io.paths import ProjectPaths
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
-from lab_uw.execution.selection import (
-    build_time_paired_waveform_mech_table as pair_with_mechanics,
-)
+from lab_uw.data_io.project import resolve_timing
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.execution.selection import (
     preprocessing_waveform_count,
     update_assembly_dict_with_mech_data,
 )
 from lab_uw.modeling.geometry import solid_assembly
+from lab_uw.processing.parameters import FilterConfig
 
 
-#### QUESTO E' CHIARAMENTE UN METODO DI SORGENTE, NON DEVE STARE QUA,
-#### NON DEVE ESSERE SPECIFICO PER DDS, INFATTI NON HA NIENTE DI SPECIFICO PER DDS #####
 def load_dds_source(configuration):
     """Read the STF with its original amplitude and time axis in µs."""
     polarization = configuration["polarization"]
@@ -41,7 +38,7 @@ def load_dds_source(configuration):
         )
         return source
 
-    source = UltrasonicDataHandler.read_stf_hdf5(
+    source = UltrasonicData.read_stf_hdf5(
         configuration["stf_h5_path"], name=polarization["stf_name"],
         cycle_index=polarization["stf_cycle_index"],
     )
@@ -54,16 +51,16 @@ def load_dds_source(configuration):
 
 
 def read_dds_mechanics(configuration):
-    """Read mechanics and UW synchronization indices."""
-    mechanical, _, peaks = MechanicalDataHandler.find_and_load(
-        configuration["mechanical_directory"], configuration["mechanical_file"]
+    mechanical = MechanicalData.open(
+        Path(configuration["mechanical_directory"]) / configuration["mechanical_file"]
     )
-    return mechanical, peaks
+    settings = configuration.get("synchronization", {})
+    return mechanical, mechanical.rising_edges(settings.get("threshold_v", 2.5))
 
 
 def prepare_dds_assembly(configuration):
     """Resolve the actual bonded sensors and preserve their mounting identities."""
-    catalog = BlockMetadataHandler.open(configuration["blocks_file"])
+    catalog = BlockMetadata.open(configuration["blocks_file"])
     wave_type = configuration["wave_type"]
     embedding = configuration["params"]["embedding_mode"]
     entries = [catalog[configuration[key]] for key in ("side1", "central", "side2")]
@@ -102,29 +99,44 @@ def iter_dds_files(
     files = paths.list_files(configuration["uw_directory"])
     count = preprocessing_waveform_count(params)
     for index, path in select_uw_files(files, configuration["uw_files"]):
-        print(path.name.split(".")[0])
-        start, stop = sync_peaks[2 * index], sync_peaks[2 * index + 1]
-        segment = mechanical.iloc[start:stop].copy()
-        if count:
-            step = max(1, ceil(len(segment) / count))
-            segment = segment.iloc[::step].reset_index(drop=True)
-
-        traces = UltrasonicDataHandler.read_tsv(path)
+        acquisition = UltrasonicData.read_tsv(path)
+        experiment = ExperimentalData(acquisition, mechanical)
+        settings = {"nominal_unit": "s", "tolerance_s": 0.05}
+        settings.update(configuration.get("synchronization", {}))
+        settings = resolve_timing(path, settings, index=index)
+        experiment.synchronize(settings)
+        channels = acquisition.select_channels(None)
+        if len(channels) > 1:
+            wave = configuration["wave_type"].strip("_").upper()
+            channels = [
+                channel
+                for channel in channels
+                if settings.get("wave_types", {}).get(channel.name) == wave
+            ]
+        if len(channels) != 1:
+            raise ValueError(
+                "DDS workflow needs one explicitly identified wave channel"
+            )
+        traces = channels[0]
         traces.remove_mean().downsample_waveforms(count)
-        band = dict(
-            freqmin=params["frequency_min"],
-            freqmax=params["frequency_cutoff"],
+        paired = experiment.associations[traces.name].iloc[traces.record_ids].copy()
+        paired["uw_idx"] = np.arange(len(paired))
+        paired = paired.dropna(subset=["Index"])
+        band = FilterConfig(
+            params["frequency_min"],
+            params["frequency_cutoff"],
+            int(source_calibration.get("filter_order") or 4)
+            if source_calibration
+            else 4,
         )
         if source_calibration is not None:
-            traces.bandpass(
-                **band,
-                order=int(source_calibration.get("filter_order") or 4),
-            )
+            traces = traces.filtered(band)
         traces.truncate_time(params["maxtime2simulate"])
         traces.zero_before(steel_only_time / 5)
         if source_calibration is None:
-            traces.bandpass(**band)
-        yield index, path, traces, segment
+            traces = traces.filtered(band)
+        start, stop = sync_peaks[2 * index : 2 * index + 2]
+        yield index, path, traces, paired, mechanical.mech_data.iloc[start : stop + 1]
 
 
 def load_dds_preselection(
@@ -164,19 +176,6 @@ def load_dds_preselection(
         flush=True,
     )
     return saved
-
-
-def pair_dds_waveforms(
-    handler: UltrasonicDataHandler, mechanical_dataframe: DataFrame
-) -> tuple[np.ndarray, dict, DataFrame]:
-    """Pair prepared waveforms with mechanics and return their original arrays."""
-    waveforms, metadata = handler.waveform_data, handler.metadata
-    paired = pair_with_mechanics(
-        observed_waveform_data=waveforms,
-        waveform_metadata=metadata,
-        mechanical_dataframe=mechanical_dataframe,
-    )
-    return waveforms, metadata, paired
 
 
 def optional_search_ppw(params, stage):

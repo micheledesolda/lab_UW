@@ -10,8 +10,9 @@ import pytest
 
 from lab_uw.analysis import dds_inspection as inspection
 from lab_uw.configuration.inspection import InspectionConfig, Picking
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.processing import _memmap, filters, spectra
+from lab_uw.processing.parameters import FilterConfig
 from lab_uw.visualization.ultrasonic import UltrasonicPlotter, inspection_plotter
 
 
@@ -92,7 +93,6 @@ def test_selected_inspection_preserves_source_and_releases_pages(
         }
     )
     released = []
-
     release = _memmap.release_mapped_pages
 
     monkeypatch.setattr(
@@ -113,8 +113,8 @@ def test_selected_inspection_preserves_source_and_releases_pages(
     unused = Mock(
         side_effect=AssertionError("Unexpected filter, read or window prediction")
     )
-    monkeypatch.setattr(UltrasonicDataHandler, "open", unused)
-    monkeypatch.setattr(UltrasonicDataHandler, "filtered", unused)
+    monkeypatch.setattr(UltrasonicData, "open", unused)
+    monkeypatch.setattr(UltrasonicData, "filtered", unused)
     monkeypatch.setattr(filters, "apply_zero_phase_butterworth", unused)
     observed = Mock(wraps=spectra.transform_records)
     monkeypatch.setattr(spectra, "transform_records", observed)
@@ -135,8 +135,8 @@ def test_selected_inspection_preserves_source_and_releases_pages(
     assert released == [(6, 101)] * len(indices)
     raw, prepared, examples = capture.call_args.args
     assert raw is prepared and raw.name == "ch:2"
-    np.testing.assert_array_equal(raw.metadata["time_ax_acquisition"], [10, 20, 30])
-    np.testing.assert_array_equal(examples, [0, 1, 2])
+    np.testing.assert_array_equal(raw.metadata["time_ax_acquisition"], indices)
+    np.testing.assert_array_equal(examples, indices)
     settings = observed.call_args.args[3]
     assert (
         settings.limit_mhz,
@@ -188,7 +188,7 @@ def test_channel_callback_failure_closes_owned_products(
         UltrasonicPlotter, "amplitude_map", partial(_fail_render, seen, cache, source)
     )
     caller = plt.figure()
-    channel = UltrasonicDataHandler(source, metadata)
+    channel = UltrasonicData(source, metadata)
     try:
         with (
             pytest.raises(RuntimeError, match="renderer error"),
@@ -226,7 +226,7 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
     from inspect_waveforms import main
 
     source, metadata = source_record
-    handler = UltrasonicDataHandler(source, metadata)
+    handler = UltrasonicData(source, metadata)
     bandpass = Mock(wraps=filters.apply_zero_phase_butterworth)
     spectrum = UltrasonicPlotter.filtered_amp_and_phase_spectrum_plot
 
@@ -241,7 +241,7 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
     inputs.mkdir(parents=True)
     (inputs / "new_uw.tsv").touch()
     output = experiment / "standard_images" / category
-    monkeypatch.setattr(UltrasonicDataHandler, "open", Mock(return_value=handler))
+    monkeypatch.setattr(UltrasonicData, "open", Mock(return_value=handler))
     monkeypatch.setattr(
         filters,
         "apply_zero_phase_butterworth",
@@ -275,7 +275,7 @@ def test_standalone_config_reaches_filter_window_and_spectrum(
         ) as rendered,
     ):
         assert main(["--config", str(config)]) == 0
-    UltrasonicDataHandler.open.assert_called_once_with(inputs / "new_uw.tsv")
+    UltrasonicData.open.assert_called_once_with(inputs / "new_uw.tsv")
     bandpass.assert_called_once()
     assert bandpass.call_args.args[2:] == (None, 2.1, 3)
     rendered.assert_called_once()
@@ -317,7 +317,7 @@ def test_inspection_configuration_rejects_invalid_input(
     path = tmp_path / "inspection.json"
     path.write_text(json.dumps(document))
     reader = Mock(side_effect=AssertionError("Invalid input reached the reader"))
-    monkeypatch.setattr(UltrasonicDataHandler, "open", reader)
+    monkeypatch.setattr(UltrasonicData, "open", reader)
     args = ["--config", str(path)]
     if case == "pick":
         monkeypatch.setenv("MPLBACKEND", "Agg")
@@ -352,18 +352,18 @@ def test_multichannel_selection_and_picking_use_the_selected_filtered_trace(
 ):
     from inspect_waveforms import inspect_waveforms
     from lab_uw.configuration.inspection import read_inspection_config
-    from lab_uw.data_io.ultrasonic import MultiChannelUltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import MultiChannelUltrasonicData
     from lab_uw.visualization.interactive import InteractivePlotter
 
     source, metadata = source_record
-    records = MultiChannelUltrasonicDataHandler(
+    records = MultiChannelUltrasonicData(
         {
-            "ch:2": UltrasonicDataHandler(source, metadata),
-            "ch:3": UltrasonicDataHandler(source + 1, metadata),
+            "ch:2": UltrasonicData(source, metadata),
+            "ch:3": UltrasonicData(source + 1, metadata),
         }
     )
     reader = Mock(return_value=records)
-    monkeypatch.setattr(UltrasonicDataHandler, "open", reader)
+    monkeypatch.setattr(UltrasonicData, "open", reader)
     picker = Mock(return_value=[1.25])
     monkeypatch.setattr(InteractivePlotter, "manual_pick_arrival_times", picker)
     profile = Path(__file__).parents[1] / "configs/inspection/default.json"
@@ -384,7 +384,12 @@ def test_multichannel_selection_and_picking_use_the_selected_filtered_trace(
     assert inspect_waveforms(config) == 0
     reader.assert_called_once_with(path)
     (time_us, waveform), _ = picker.call_args
-    expected = records["ch:2"].copy_trace(2).bandpass(freqmax=5).waveform_data[0]
+    expected = (
+        records["ch:2"]
+        .copy_trace(2)
+        .filtered(FilterConfig(None, 5, 4))
+        .waveform_data[0]
+    )
     np.testing.assert_array_equal(time_us, metadata["time_ax_waveform"])
     np.testing.assert_array_equal(waveform, expected)
     assert [file.name for file in output.rglob("*.png")] == [

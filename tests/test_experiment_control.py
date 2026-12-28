@@ -21,6 +21,7 @@ from lab_uw.configuration.experiment import (
     save_effective_configuration,
     select_uw_files,
 )
+from lab_uw.processing.parameters import FilterConfig
 
 
 @pytest.fixture
@@ -231,11 +232,11 @@ def test_positive_dds_frequency(document, frequency):
 def test_filter_preserves_cutoff_modes(lower, upper):
     from scipy.signal import butter, sosfiltfilt
 
-    from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+    from lab_uw.data_io.ultrasonic import UltrasonicData
 
-    original = np.sin(np.arange(80.) / 3)[None, :]
-    handler = UltrasonicDataHandler(original.copy(), {"sampling_rate": .1})
-    actual = handler.bandpass(freqmin=lower, freqmax=upper).waveform_data
+    original = np.sin(np.arange(80.0) / 3)[None, :]
+    handler = UltrasonicData(original.copy(), {"sampling_rate": 0.1})
+    actual = handler.filtered(FilterConfig(lower, upper, 4)).waveform_data
     if lower is None:
         cutoff, mode = upper, "lowpass"
     elif upper is None:
@@ -245,7 +246,7 @@ def test_filter_preserves_cutoff_modes(lower, upper):
     sos = butter(4, cutoff, btype=mode, fs=10, output="sos")
     np.testing.assert_array_equal(actual, sosfiltfilt(sos, original))
     with pytest.raises(ValueError, match="freqmax must be < Nyquist"):
-        handler.bandpass(freqmin=1, freqmax=5)
+        handler.filtered(FilterConfig(1, 5, 4))
 
 
 @pytest.mark.parametrize(
@@ -283,10 +284,10 @@ def test_cli_rejects_invalid_control_before_experiment_io(
     unexpected = Mock(side_effect=AssertionError("Unexpected I/O"))
 
     for owner, method in (
-        (driver.UltrasonicDataHandler, "read_stf_hdf5"),
-        (driver.UltrasonicDataHandler, "read_tsv"),
-        (dds.MechanicalDataHandler, "find_and_load"),
-        (dds.BlockMetadataHandler, "open"),
+        (driver.UltrasonicData, "read_stf_hdf5"),
+        (driver.UltrasonicData, "read_tsv"),
+        (dds.MechanicalData, "open"),
+        (dds.BlockMetadata, "open"),
         (dds, "load_source"),
         (ProjectPaths, "list_files"),
         (selection, "prepare_params"),
@@ -560,7 +561,8 @@ def test_joint_contract_uses_resolved_axes(document, explicit, axis):
     from lab_uw.inversion.parameters import material_selection, settings
     from lab_uw.workflows.continuation import require_global_material
     from lab_uw.workflows.dds import (
-        material_search_contract, optional_search_inputs,
+        material_search_contract,
+        optional_search_inputs,
     )
 
     options = document["global_search"]

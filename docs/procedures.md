@@ -204,6 +204,63 @@ to global axis mapping. Do not infer tangential orientation from a face label.
 
 ## Inspection
 
+Run `poetry run python lab_UW.py` for the local GUI. Choose a directory
+with the desktop dialog (XDG Desktop Portal on Linux, with Zenity fallback) or pass `--project DIRECTORY`. The external scientific
+scripts remain independent. The Development and Theory views retain a frozen
+reference snapshot. Maintain the live interface in the application assets.
+
+The inventory lists visible `*.bscan.tsv` exports directly under
+`{DDS,calibrazione}/uw_data/{data_tsv_files,data_tsv_files_p,data_tsv_files_s}`
+and in `only_p` or `only_s` directly under `data_tsv_files`. At least one
+export suffices. The optional mechanical series is
+`DDS/mechanical_data/<project directory name>_data_rp`. Opening a recording
+indexes byte positions. The overview samples the B-scan for display. The
+stress plot retains the native minima and maxima in chronological order per
+horizontal interval. Full-resolution records stay in Python. Maps, overlays
+and distributions use the requested record interval. Maps process all its
+native samples in bounded blocks backed by temporary files.
+
+The desktop inspection starts with processing presets from
+`configs/inspection/local.json` for DDS and `default.json` for calibration.
+Check these examples against the current acquisition. Enter missing channel
+windows explicitly. Edits are scoped to the current project, export and
+channel, and do not write the JSON files. A/B products use the two original
+record IDs in the indicated order. Individual products start with A. Activating
+B stacks the two records with shared axes for each physical quantity. Explicit
+comparisons use both records. When synchronization is resolved, plot the
+emission times in seconds, including the channel offset. Preserve the native
+nominal coordinates on the source. With normalization enabled, divide each
+filtered waveform by its own absolute peak in the displayed window (one for
+zero traces). Apply the same divisor to its raw overlay and Fourier bins.
+Differences are B minus A after this scaling. Magnitude differences and the
+magnitude of complex differences remain separate. Maps use original scaling.
+
+The peak SNR uses the supplied cutoff in µs on the active raw record.
+Manual picks are click coordinates in µs on the full waveform of A.
+Publication export reruns the displayed operation from native samples with
+the same controls. CLI output and the browser use the same inspection
+plotter. Map pooling uses the configured column and row limits before
+encoding. Unsigned positive spectral maps use magma and logarithmic scaling
+over the configured dynamic range. Signed differences retain symmetric limits.
+The three spectral distribution panels show examples, logarithmic counts and
+linear counts.
+
+The server keeps up to two TSV indices, two reduced overviews, one mechanical
+series and the active associations per project. File identities include device,
+inode, size and nanosecond modification and status-change times. Reopening a
+project releases these references. Acquisition and plot requests check the
+source and configuration before reusing data. The browser keeps up to twelve
+previews per active channel and reuses the overview bitmap between cursor moves.
+For batch export allow multiple downloads from the local application.
+
+Use `--config FILE` to override `configs/inspection/dds_project.json`.
+Match the project basename and acquisition path relative to the project.
+Local settings override shared synchronization settings. PRF in Hz records
+source cadence only. Supply offsets independently in seconds. For R0102 the
+1 kHz offset of +1 ms is a hypothesis. The 10 kHz offset is unspecified.
+The fifth acquisition lacks a complete consecutive trigger pair. These
+recordings remain inspectable without mechanical association.
+
 **inspect_waveforms.py** · Keep the existing file/channel split. New behavior
 must extend inspection. A bench recording can be inspected with no mechanics,
 no calibration and no inversion. Open each file once per pass and isolate
@@ -293,6 +350,38 @@ No common Plotter base. If the raw spectrum is requested, retain a single
 `direct_raw = raw.window(arrival)` and compute its spectrum before plotting,
 as in the source example. Make noise and window requirements depend on the
 requested products. Use block processing for all-record decisions.
+
+### DDS acquisition timing
+
+The controller sends a common 5 V start pulse and a common stop pulse. On
+the mechanical clock, the rising edge is bracketed by the last sample below
+the configured threshold (initially 2.5 V) and the first sample at or above
+it. Reconstruction uses the latter sample for each endpoint. Each endpoint
+can be late by up to its bracket width. The reported bound within the
+interval is the affine combination of those two widths. It excludes
+nonuniform cadence, trigger latency and errors in the channel offsets.
+
+Use the nominal Mistras coordinates of the recorded rows. The header maximum
+is a configured duration. Map the first nominal row of the earliest channel
+to the start edge and the latest nominal row plus one nominal step to the
+stop edge. This half-open convention assumes the first nominal slot begins
+at the start trigger, recording continues through the last occupied slot,
+and cadence is uniform throughout. The nominal axis and reconstructed axis
+are retained separately. The per-channel recording rate of 10 Hz, source
+PRF of 1000 Hz and averaging of 1 in the examined projects describe different
+parts of the acquisition. An explicit per-channel emission offset in seconds
+is added after transforming the nominal axis. For multiplexed data +1 ms is
+a timing hypothesis that must be supplied in configuration, for example
+`"offsets_s": {"Ch:1": 0.0, "Ch:2": 0.001}` for P then S. For a single
+channel the default offset is zero.
+
+Associate each reconstructed shot with the nearest native mechanical row
+within the configured tolerance and the recorded interval. A tie uses the
+earlier row. The bundled DDS window uses 0.05 s for a nominal 0.1 s
+mechanical step. R0102 uses 0.005 s for a nominal 0.01 s step.
+Compare the native time to the inclusive endpoints of the emission interval
+to avoid cancellation in the absolute residual at the boundary. Record the row identifier, time residual and both measured
+thickness fields when available. Missing associations remain visible.
 
 ### Selection decisions
 

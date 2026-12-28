@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.geometry import (
     _numerical_block,
@@ -34,7 +34,7 @@ CATALOG = ROOT / "configs/modeling/blocks.json"
 
 @pytest.fixture
 def blocks():
-    return BlockMetadataHandler.open(CATALOG)
+    return BlockMetadata.open(CATALOG)
 
 
 def test_reference_block_without_grid_or_transverse_dimensions(blocks):
@@ -162,11 +162,11 @@ def test_catalog_rejects_repeated_mounts_and_ambiguous_units(tmp_path):
     s["bonding"]["mounting_id"] = p["bonding"]["mounting_id"]
     path.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match="Duplicate"):
-        BlockMetadataHandler.open(path)
+        BlockMetadata.open(path)
     doc["units"]["length"] = "mm"
     path.write_text(json.dumps(doc))
     with pytest.raises(ValueError, match="units"):
-        BlockMetadataHandler.open(path)
+        BlockMetadata.open(path)
 
 
 def test_elastic_projection_preserves_unknown_and_rejects_nonzero_nu(blocks):

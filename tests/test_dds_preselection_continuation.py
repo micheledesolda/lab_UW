@@ -78,8 +78,6 @@ def test_sequential_preselection_memory_npz_and_resume(
     traces = _trace_fixture(params, base, paired, time, stf)
     if unused_nan:
         traces.waveform_data[6, -1] = np.nan
-    paired_reader = Mock(return_value=paired)
-    monkeypatch.setattr(dds, "pair_with_mechanics", paired_reader)
     digest = Mock(wraps=selection.update_array_digest)
     monkeypatch.setattr(selection, "update_array_digest", digest)
     path = tmp_path / "input.tsv"
@@ -99,14 +97,14 @@ def test_sequential_preselection_memory_npz_and_resume(
         patch.setattr(driver, "global_search_homogeneus",
                       check_preselection_first)
         no_filter = Mock(side_effect=AssertionError("Filtered prepared data"))
-        patch.setattr(dds.UltrasonicDataHandler, "bandpass", no_filter)
+        patch.setattr(dds.UltrasonicData, "filtered", no_filter)
         driver.process_uw_file(
             path, traces, paired, stf,
             dict(params, outdir_path_l2norm=mem, outdir_path_image=mem),
             deepcopy(base),
+            paired=paired,
         )
         no_filter.assert_not_called()
-    paired_reader.assert_called_once()
     assert digest.call_count == 3 + len(paired)
     memory_rows = load_pickle_stream(mem / "input.pkl")
     assert [row["idx_wave"] for row in memory_rows] == [1, 1, 6]
@@ -139,11 +137,10 @@ def test_sequential_preselection_memory_npz_and_resume(
     forbidden = Mock(side_effect=AssertionError("Original input reread"))
     for name in ("load_dds_source", "read_dds_mechanics", "iter_dds_files"):
         monkeypatch.setattr(dds, name, forbidden)
-    monkeypatch.setattr(dds, "pair_with_mechanics", forbidden)
     monkeypatch.setattr(driver, "select_mechanical_records", forbidden)
     monkeypatch.setattr(adaptive_preselection, "select_and_export", forbidden)
     monkeypatch.setattr(selection, "update_array_digest", forbidden)
-    monkeypatch.setattr(dds.UltrasonicDataHandler, "bandpass", forbidden)
+    monkeypatch.setattr(dds.UltrasonicData, "filtered", forbidden)
     driver.main()
     result = out / "input.pkl"
     archive_rows = load_pickle_stream(result)
@@ -389,7 +386,6 @@ def test_awaiting_confirmation_without_plot(
     traces = _trace_fixture(params, base, paired, time, stf)
     paired = paired.iloc[[0, -1]]
     params["adaptive_noise_preselection"]["enabled"] = False
-    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
     monkeypatch.setattr(
         sequential, "gate_decision", lambda *args: (
             False, dict(data_reference_misfit=.15, noise_pair_misfit=.01,
@@ -401,6 +397,7 @@ def test_awaiting_confirmation_without_plot(
     monkeypatch.setattr(renderers, "plot_adaptive_gate", plot)
     driver.process_uw_file(
         tmp_path / "waiting.tsv", traces, paired, stf, params, base,
+        paired=paired,
     )
     last = load_pickle_stream(tmp_path / "waiting.pkl")[-1]
     assert last["adaptive_inversion"]["decision"]["gate_status"] == (
@@ -424,12 +421,12 @@ def test_preselection_rejects_nonfinite_required_samples(
     traces = _trace_fixture(params, base, paired, time, stf)
     traces.waveform_data[6, np.argmin(abs(time - at_us))] = np.nan
     params.update(outdir_path_l2norm=tmp_path, outdir_path_image=tmp_path)
-    monkeypatch.setattr(dds, "pair_with_mechanics", lambda **_: paired)
     solver = Mock(side_effect=AssertionError("Solver started"))
     monkeypatch.setattr(driver, "global_search_homogeneus", solver)
     with pytest.raises(ValueError, match=reason):
         driver.process_uw_file(
             tmp_path / "input.tsv", traces, paired, stf, params, base,
+            paired=paired,
         )
     solver.assert_not_called()
     assert not list(tmp_path.rglob("*.npz"))

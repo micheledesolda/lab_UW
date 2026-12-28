@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from lab_uw.configuration.inspection import InspectionConfig, Picking
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.processing.windows import (
     global_direct_window,
     sample_interval_mask,
@@ -240,7 +240,7 @@ def inspect_selected(
     only = bool(options.get("only", False))
     if paired.empty:
         return only
-    data, indices, times = _selected_axes(observed_waveform_data, paired)
+    data, indices, _ = _selected_axes(observed_waveform_data, paired)
     window = _window(
         paired,
         waveform_metadata,
@@ -268,10 +268,10 @@ def inspect_selected(
     config = InspectionConfig(
         [], None, base, list(output_dirs), processing, graphics, Picking(False)
     )
-    handler = UltrasonicDataHandler(data, waveform_metadata)
+    handler = UltrasonicData(data, waveform_metadata)
     records = replace(config.selection.records, indices=tuple(indices))
     with (
-        handler.select_waveforms(records, synchronized_s=times) as prepared,
+        handler.select_waveforms(records) as prepared,
         inspection_plotter(
             base,
             config.output,

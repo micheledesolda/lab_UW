@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.instrumentation import Pulse
 from lab_uw.modeling.medium import HomogeneousMedium
 from lab_uw.modeling.receiver import Receiver
@@ -16,7 +16,7 @@ from lab_uw.modeling.source import Source
 
 def test_installed_pair_and_rejected_connection():
     path = Path(__file__).parents[1] / "configs/modeling/blocks.json"
-    catalog = BlockMetadataHandler.open(path)
+    catalog = BlockMetadata.open(path)
     block = HomogeneousMedium.from_metadata(catalog["steel_reference_Q80"])
     source = Source(block.transducers["reference_S_z-"], devices=catalog.devices)
     receiver = Receiver(block.transducers["reference_S_z+"], devices=catalog.devices)
@@ -47,7 +47,7 @@ def test_catalog_cable_identity(tmp_path):
     doc["devices"]["tx"] = {"kind": "generator"}
     doc["devices"]["fixture"] = {"kind": "cable"}
     (tmp_path / "instruments.json").write_text(json.dumps(doc))
-    catalog = BlockMetadataHandler.open(tmp_path / "blocks.json")
+    catalog = BlockMetadata.open(tmp_path / "blocks.json")
     block = HomogeneousMedium.from_metadata(catalog["MDS_side1"])
     receiver = Receiver(block.transducers["MDS_side1_P"], devices=catalog.devices)
     with pytest.raises(ValueError, match="instrument"):
@@ -59,7 +59,7 @@ def test_catalog_cable_identity(tmp_path):
 def test_excitation_is_distinct_from_effective_samples():
     source = Source()
     source.excitation = Pulse(voltage_V=-70, plateau_s=100e-9)
-    trace = UltrasonicDataHandler(
+    trace = UltrasonicData(
         np.array([0.0, 1.0, 0.0]), {"time_ax_waveform": np.arange(3.0)}
     )
     with pytest.raises(ValueError, match="reference"):

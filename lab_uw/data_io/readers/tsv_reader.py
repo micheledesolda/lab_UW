@@ -1,125 +1,121 @@
-# lab_uw/data_io/readers/tsv_reader.py
+"""Index Mistras B-scan exports and decode only the requested records."""
+
 import re
-import numpy as np
 from pathlib import Path
-from typing import Dict, List, Tuple, Union
+
+import numpy as np
+
 from lab_uw.data_io.schema import MultiChannelUWFrame, UWFrame
 
-_CHANNEL_HEADER = re.compile(r"^Bscan Image from channel\s*:\s*([^\s(]+)", re.IGNORECASE)
-_EMPTY_LINE = re.compile( r"empty\s+line\s+at\s+(?P<index>\d+)\s+index",re.IGNORECASE,)
+_CHANNEL = re.compile(r"^Bscan Image from channel\s*:\s*([^(]+)", re.I)
+_EMPTY = re.compile(r"empty\s+line\s+at\s+(\d+)\s+index", re.I)
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
-def _extract_metadata_from_tsv_header(lines: List[str]) -> Tuple[list, list, str]:
-    general, amplitude_scale, time_scale, acquisition_scale = lines[:4]
-    match = _CHANNEL_HEADER.match(general)
-    if match is None:
-        raise ValueError(f"Invalid B-scan channel header: {general!r}")
-    channel_name = match.group(1)
-    acquisition_info = [float(e) for e in re.findall(r"\d+\.*\d*", acquisition_scale)]
-    time_info       = [float(e) for e in re.findall(r"\d+\.*\d*", time_scale)]
-    return acquisition_info, time_info, channel_name
 
-def _frame_from_block(header: List[str], rows: List[List[float]],
-                      empty_line_number: int = None) -> UWFrame:
-    acquisition_info, time_info, channel_name = _extract_metadata_from_tsv_header(header)
-    if len(time_info) < 4 or len(acquisition_info) < 3:
-        raise ValueError(f"Incomplete metadata for channel {channel_name!r}.")
+def index_tsv(path: Path) -> dict[str, dict]:
+    """Collect header and physical byte offsets without parsing amplitudes."""
+    with path.open("rb") as stream:
+        return _index_blocks(stream, path)
 
-    n_samples = int(time_info[2])
-    dt_us = float(time_info[3])
-    t0 = float(time_info[0])
-    acq_t0, acq_t1 = float(acquisition_info[0]), float(acquisition_info[1])
-    acq_period_us = float(acquisition_info[2])
 
-    bad_rows = [i for i, row in enumerate(rows) if len(row) != n_samples]
-    if bad_rows:
-        first = bad_rows[0]
+def _index_blocks(stream, path: Path) -> dict[str, dict]:
+    blocks = {}
+    block = None
+    for line in iter(stream.readline, b""):
+        if block and len(block["header"]) == 4 and line[:1] in b"0123456789+-":
+            block["offsets"].append(stream.tell() - len(line))
+            continue
+        text = line.decode("iso8859").strip()
+        if not text:
+            continue
+        match = _CHANNEL.match(text)
+        if match:
+            name = match[1].strip()
+            if name in blocks:
+                raise ValueError(f"Duplicate channel name {name!r} in {path}")
+            block = {"header": [text], "offsets": [], "empty": None}
+            blocks[name] = block
+        elif block is None:
+            raise ValueError(f"Expected a channel header in {path}")
+        elif len(block["header"]) < 4:
+            block["header"].append(text)
+        elif marker := _EMPTY.search(text):
+            block["empty"] = int(marker[1])
+        else:
+            block["offsets"].append(stream.tell() - len(line))
+    if not blocks:
+        raise ValueError(f"No B-scan channel blocks found in {path}")
+    return blocks
+
+
+def tsv_metadata(path: Path, name: str, block: dict) -> dict:
+    """Decode sample spacing and nominal acquisition coordinates independently."""
+    header = block["header"]
+    try:
+        t0, _, samples, dt = map(float, _NUMBER.findall(header[2]))
+        start, end, step = map(float, _NUMBER.findall(header[3]))
+        if samples < 1 or samples % 1 or dt <= 0 or step <= 0 or end < start:
+            raise ValueError("Invalid sample or acquisition scale")
+    except (IndexError, ValueError) as error:
         raise ValueError(
-            f"Channel {channel_name!r}, waveform {first}: expected {n_samples} "
-            f"samples, found {len(rows[first])}."
-        )
-
-    data = np.asarray(rows, dtype=float)
-    if not rows:
-        data = np.empty((0, n_samples), dtype=float)
-    n_wave = data.shape[0]
-    expected_n_wave = len(np.arange(acq_t0, acq_t1, acq_period_us))
-
-    meta = {
-        "number_of_samples": n_samples,
-        "sampling_rate": dt_us,
-        "time_ax_waveform": t0 + np.arange(n_samples) * dt_us,
-        "acquisition_frequency": acq_period_us,
-        "number_of_waveforms": n_wave,
-        "expected_number_of_waveforms": expected_n_wave,
-        "time_ax_acquisition": acq_t0 + np.arange(n_wave) * acq_period_us,
-        "channel_name": channel_name,
-        "is_complete": empty_line_number is None and n_wave == expected_n_wave,
-        "empty_line_number": empty_line_number,
+            f"Incomplete or invalid metadata for channel {name!r}"
+        ) from error
+    count = len(block["offsets"])
+    expected = int(np.ceil((end - start) / step))
+    return {
+        "source_path": str(path),
+        "number_of_samples": int(samples),
+        "sampling_rate": dt,
+        "time_ax_waveform": t0 + np.arange(int(samples)) * dt,
+        "acquisition_frequency": step,
+        "number_of_waveforms": count,
+        "expected_number_of_waveforms": expected,
+        "time_ax_acquisition": start + np.arange(count) * step,
+        "channel_name": name,
+        "is_complete": block["empty"] is None and count == expected,
+        "empty_line_number": block["empty"],
         "raw_header": tuple(header),
     }
-    return UWFrame(data, meta).ensure_2d()
 
 
-def read_tsv(infile_path: Path) -> Union[UWFrame, MultiChannelUWFrame]:
-    """Read every channel block from a Mistras ``.bscan.tsv`` file.
-
-    A one-channel file returns ``UWFrame`` for backward compatibility. A file
-    with multiple channel headers returns ``MultiChannelUWFrame``.
-    """
-    frames: Dict[str, UWFrame] = {}
-    header: List[str] = []
-    rows: List[List[float]] = []
-    empty_line_number = None
-
-    def finish_block() -> None:
-        nonlocal header, rows, empty_line_number
-        if not header:
-            return
-        frame = _frame_from_block(header, rows, empty_line_number)
-        name = frame.metadata["channel_name"]
-        if name in frames:
-            raise ValueError(f"Duplicate channel name {name!r} in {infile_path}.")
-        frames[name] = frame
-        header, rows, empty_line_number = [], [], None
-
-    with open(infile_path, "r", encoding="iso8859") as f:
-        for line_number, line in enumerate(f, start=1):
-            s = line.strip()
-            if not s:
-                continue
-
-            if _CHANNEL_HEADER.match(s):
-                finish_block()
-                header = [s]
-                continue
-
-            if header and len(header) < 4:
-                header.append(s)
-                continue
-
-            marker = _EMPTY_LINE.search(s)
-            if marker:
-                if not header:
-                    raise ValueError(f"Orphan empty-line marker at file line {line_number}.")
-                empty_line_number = int(marker.group(1))
-                continue
-
-            if not header:
-                raise ValueError(f"Expected a channel header at file line {line_number}: {s!r}")
-
-            try:
-                rows.append([float(v) for v in s.split()])
-            except ValueError as exc:
+def read_tsv_rows(
+    path: Path,
+    offsets: list[int],
+    samples: int,
+    name: str,
+    rows: np.ndarray,
+) -> np.ndarray:
+    """Read selected physical rows; retain their recorded sample values."""
+    values = np.empty((len(rows), samples))
+    with path.open("rb") as stream:
+        for output, row in enumerate(rows):
+            stream.seek(offsets[row])
+            fields = stream.readline().split()
+            if len(fields) != samples:
                 raise ValueError(
-                    f"Unexpected text in channel data at file line {line_number}: {s!r}"
-                ) from exc
+                    f"Channel {name!r}, waveform {row}: expected {samples} "
+                    f"samples, found {len(fields)}."
+                )
+            values[output] = fields
+    return values
 
-    finish_block()
-    if not frames:
-        raise ValueError(f"No B-scan channel blocks found in {infile_path}.")
+
+def read_tsv(path: Path) -> UWFrame | MultiChannelUWFrame:
+    """Read an entire export when converting or explicitly loading all samples."""
+    frames = {}
+    for name, block in index_tsv(path).items():
+        metadata = tsv_metadata(path, name, block)
+        data = read_tsv_rows(
+            path,
+            block["offsets"],
+            metadata["number_of_samples"],
+            name,
+            np.arange(metadata["number_of_waveforms"]),
+        )
+        frames[name] = UWFrame(data, metadata)
     if len(frames) == 1:
         return next(iter(frames.values()))
     return MultiChannelUWFrame(
         frames,
-        metadata={"source_path": str(infile_path), "channel_names": tuple(frames)},
+        {"source_path": str(path), "channel_names": tuple(frames)},
     )

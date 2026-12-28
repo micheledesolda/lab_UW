@@ -176,6 +176,13 @@ def inspection_metadata(
         raise ValueError(
             "Trace times must be uniformly sampled at metadata['sampling_rate'] us."
         )
+    metadata.update(
+        number_of_samples=data.shape[1],
+        number_of_waveforms=data.shape[0],
+        time_ax_waveform=time,
+    )
+    if "time_ax_acquisition" not in metadata:
+        return metadata
     times = np.asarray(metadata["time_ax_acquisition"], dtype=float)
     if (
         times.shape != (data.shape[0],)
@@ -190,9 +197,6 @@ def inspection_metadata(
     if unit not in scales:
         raise ValueError("Specify acquisition_time_unit as 's', 'ms', or 'us'.")
     metadata.update(
-        number_of_samples=data.shape[1],
-        number_of_waveforms=data.shape[0],
-        time_ax_waveform=time,
         time_ax_acquisition=times * scales[unit],
         time_ax_acquisition_unit="s",
     )

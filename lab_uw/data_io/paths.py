@@ -58,3 +58,12 @@ class ProjectPaths:
             exts_lc = {e.lower() for e in exts}
             files = [p for p in files if p.suffix.lower() in exts_lc]
         return files
+
+
+def acquisition_stem(path: Path) -> str:
+    """Strip known file format suffixes while retaining acquisition identifiers."""
+    stem = Path(path.name)
+    if stem.suffix.lower() not in {".tsv", ".txt", ".h5", ".hdf5"}:
+        return stem.name
+    stem = stem.with_suffix("")
+    return stem.stem if stem.suffix.lower() == ".bscan" else stem.name

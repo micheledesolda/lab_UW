@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
+from lab_uw.configuration.timing import inspection_timing
+from lab_uw.data_io.paths import acquisition_stem
 from lab_uw.processing.parameters import FilterConfig, RecordSelection, SpectrumConfig
 
 ALL_IMAGE_TYPES = (
@@ -65,6 +67,7 @@ class InspectionConfig:
     options: dict
     graphics: dict
     picking: Picking
+    timing: tuple[Path | None, dict | None] = (None, None)
 
     def __post_init__(self) -> None:
         unknown = set(self.products).difference(ALL_IMAGE_TYPES)
@@ -194,15 +197,6 @@ class InspectionConfig:
             o["spectral_taper_fraction"],
             o["spectral_zero_padding_factor"],
         )
-
-
-def acquisition_stem(path: Path) -> str:
-    """Strip known file format suffixes while retaining acquisition identifiers."""
-    stem = Path(path.name)
-    if stem.suffix.lower() not in {".tsv", ".txt", ".h5", ".hdf5"}:
-        return stem.name
-    stem = stem.with_suffix("")
-    return stem.stem if stem.suffix.lower() == ".bscan" else stem.name
 
 
 REQUIRED_OPTIONS = frozenset(
@@ -348,10 +342,11 @@ def _input_paths(document, base, output_override):
 def read_inspection_config(
     path: Path, *, output: Path | None = None, pick: bool = False
 ) -> InspectionConfig:
-    """Read the ordered suite sections and resolve paths beside the control file."""
     path = path.resolve()
+    contents = json.loads(path.read_text(encoding="utf-8"))
+    mechanical, synchronization = inspection_timing(contents, path.parent)
     document = _mapping(
-        json.loads(path.read_text(encoding="utf-8")),
+        contents,
         {"input", "output", "selection", "processing", "plots"},
         "inspection configuration",
     )
@@ -388,11 +383,18 @@ def read_inspection_config(
         options["cache_directory"] = _path(
             options["cache_directory"], path.parent, "cache_directory"
         )
-    if not products and not pick:
+    if not products and not pick and mechanical is None:
         return InspectionConfig(
             [], channels, path.parent, products, options, graphics, Picking(pick)
         )
     files, destination = _input_paths({**inputs, **outputs}, path.parent, output)
     return InspectionConfig(
-        files, channels, destination, products, options, graphics, Picking(pick)
+        files,
+        channels,
+        destination,
+        products,
+        options,
+        graphics,
+        Picking(pick),
+        (mechanical, synchronization),
     )

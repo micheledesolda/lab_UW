@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.inversion.local_setup import MaterialInversionConfig
 from lab_uw.inversion.medium_properties import MaterialInversion
 from lab_uw.inversion.objective import relative_waveform_objective
@@ -215,7 +215,7 @@ def _explicit_local(seed, windows, gamma, cfg, observed, time):
             material_mode="kelvin_voigt_fixed_density",
         ),
     )
-    obs = UltrasonicDataHandler(observed, dict(time_ax_waveform=time))
+    obs = UltrasonicData(observed, dict(time_ax_waveform=time))
     MaterialInversion(
         local, obs, windows["local"], config, first_association=True
     ).run_local()

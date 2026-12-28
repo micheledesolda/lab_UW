@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.grid import Grid1D, SimulationTime
 from lab_uw.modeling.materials import MaterialModel1D
@@ -16,7 +16,7 @@ from lab_uw.modeling.medium import GougeLayer, HomogeneousMedium
 @pytest.fixture
 def catalog():
     path = Path(__file__).resolve().parents[1] / "configs/modeling/blocks.json"
-    return BlockMetadataHandler.open(path)
+    return BlockMetadata.open(path)
 
 
 @pytest.fixture

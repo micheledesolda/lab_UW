@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.instrumentation import (
     Pulse,
     equations,
@@ -27,7 +27,7 @@ FIXTURES = ROOT / "tests/fixtures/instrumentation"
 
 @pytest.fixture
 def pair():
-    catalog = BlockMetadataHandler.open(ROOT / "configs/modeling/blocks.json")
+    catalog = BlockMetadata.open(ROOT / "configs/modeling/blocks.json")
     steel = HomogeneousMedium.from_metadata(catalog["steel_reference_Q80"])
     source = Source(steel.transducers["reference_S_z-"], devices=catalog.devices)
     receiver = Receiver(steel.transducers["reference_S_z+"], devices=catalog.devices)
@@ -70,7 +70,7 @@ def test_loaded_voltage_and_external_gain(pair):
     result = pair.forward_simulation(
         propagation="finite_aperture", method="analytical", simulation_time=clock
     )
-    assert isinstance(result, UltrasonicDataHandler)
+    assert isinstance(result, UltrasonicData)
     np.testing.assert_array_equal(result.metadata["time_ax_waveform"], clock)
     assert result.metadata["observation_gain"] == 1
     assert profile["metadata"]["observation_gain_100ns"] > 1

@@ -274,6 +274,26 @@ def _precedes_conversion(revision):
     )
 
 
+def _experimental_binding(key):
+    """Translate only pinned names whose data classes were renamed in card 03."""
+    path, rule, *fields = key
+    old_names = {
+        "lab_uw.data_io.ultrasonic": "UltrasonicData",
+        "lab_uw.data_io.mechanical": "MechanicalData",
+        "lab_uw.data_io.block_metadata": "BlockMetadata",
+    }
+    if rule == "responsibility-cycle" and len(fields) == 5:
+        name = old_names.get(fields[0])
+        if name and fields[2] == name + "Handler":
+            fields[2] = name
+    if rule == "import-direction" and len(fields) == 4:
+        module, _, symbol = fields[1].rpartition(".")
+        name = old_names.get(module)
+        if name and symbol == name + "Handler":
+            fields[1] = f"{module}.{name}"
+    return path, rule, *fields
+
+
 def baseline_grew(
     against: str, entries: dict, path: Path, parse, limits: dict, sources: dict
 ) -> bool:
@@ -294,6 +314,7 @@ def baseline_grew(
         previous = migrate_dependencies(
             previous, _committed_sources(revision), sources, DEPENDENCY_MOVES
         )
+    previous = {_experimental_binding(k): v for k, v in previous.items()} | previous
     growth = {k: v for k, v in entries.items() if v > previous.get(k, 0)}
     for key, value in sorted(growth.items()):
         print(f"Baseline increase: {' / '.join(key)} ({value})")

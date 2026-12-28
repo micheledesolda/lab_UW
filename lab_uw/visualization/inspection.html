@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#203747;--sub:#6b8190;--line:#dce5eb;--bg:#f3f6f8;--green:#087b73;--nav:#132e40;--blue:#31669c;--orange:#ce7133}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button,select,input[type=number]{background:white;border:1px solid #d5e0e6;border-radius:5px;padding:8px 11px}
+button:hover{background:#edf5f6}
+button.active,.primary{background:var(--green);border-color:var(--green);color:white}
+header{background:var(--nav);display:flex;align-items:center;gap:22px;padding:14px 21px;color:white;flex-wrap:wrap}
+.logo{font:600 23px monospace;letter-spacing:-1px}
+.logo span{color:#69d8c6}
+header .crumb{color:#a7becd;font-size:12px}
+header .demo{margin-left:auto;color:#adc8d5;font-size:11px}
+.toolbar{background:white;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;padding:12px 19px;flex-wrap:wrap}
+.toolbar strong{font-size:14px}
+main{padding:16px;max-width:1700px;margin:auto}
+.layout{display:grid;grid-template-columns:235px minmax(0,1fr);gap:15px;align-items:start}
+.panel{background:white;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.pad{padding:16px}
+h2{font-size:16px;margin:0 0 8px}
+h3{font-size:10px;text-transform:uppercase;letter-spacing:1.2px;color:var(--sub);margin:0 0 11px}
+p{line-height:1.6;margin:6px 0}
+.muted{color:var(--sub);font-size:11px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.between{justify-content:space-between}
+.head{padding:12px 15px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+label{display:block;font-size:12px;margin:12px 0 5px}
+.controls select,.controls input[type=range]{width:100%;accent-color:var(--green)}
+hr{border:0;border-top:1px solid var(--line);margin:17px 0}
+.val{float:right;color:var(--green);font:12px monospace}
+table{width:100%;border-collapse:collapse;font-size:12px}
+td{padding:6px 0;border-bottom:1px solid #edf1f4}
+td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.count{background:#e8f5f2;padding:12px;border-radius:6px;color:#11675f;margin:12px 0}
+.count strong{font-size:26px;display:block}
+.chart{padding:10px 14px 2px}
+canvas{display:block;width:100%;height:124px;cursor:crosshair}
+#bscan{height:160px}
+#product{height:255px}
+#spectrum{height:200px}
+.marker{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.a{color:var(--blue)}.b{color:var(--orange)}
+.pair{display:flex;gap:12px;flex-wrap:wrap;padding:13px 15px;background:#f7fafb;border-bottom:1px solid var(--line);align-items:center}
+.pair input{width:69px;padding:6px}
+.pair button{padding:6px 9px}
+.pair .a.active{background:var(--blue);border-color:var(--blue)}
+.pair .b.active{background:var(--orange);border-color:var(--orange)}
+.foot{padding:11px 15px;color:var(--sub);font-size:11px;border-top:1px solid var(--line)}
+.view{margin-top:15px}
+details{margin-top:12px;border-top:1px solid var(--line);padding-top:13px}
+summary{cursor:pointer;font-weight:600}
+input[type=checkbox]{accent-color:var(--green)}
+#status{font-size:11px;color:var(--green);line-height:1.5;margin:6px 0}
+dialog{border:1px solid var(--line);border-radius:10px;padding:24px;width:390px;color:var(--ink);box-shadow:0 10px 40px #122c4340}
+dialog::backdrop{background:#132e4055}
+dialog select,dialog input[type=number]{width:100%}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:12px}.controls hr{display:none}.controls>h3{grid-column:1/-1}main{padding:10px}.toolbar{padding:10px}header{gap:12px}.head select{max-width:100%}}
+input[type=number]{width:100%;padding:6px;border:1px solid var(--line);border-radius:4px}
+#product{width:100%;height:auto;display:block}
+#product[hidden],[hidden]{display:none!important}
+#source{max-width:min(100%,48vw)}
+#caption{overflow-wrap:anywhere}
+#mainFigure{position:relative}
+.pick{position:absolute;width:1px;background:#a32b2b;pointer-events:none}
+input[type=number]{appearance:textfield;-moz-appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.pair label{margin:0}
+</style></head>
+<body>
+<div class="toolbar">
+<strong id="group"></strong>
+<select id="source" style="max-width:45vw"></select>
+<select id="ch"></select>
+<span class="muted" id="summary"></span>
+<button style="margin-left:auto" onclick="document.getElementById('export').showModal()">⇩ Export figures</button>
+</div>
+<main>
+<div class="layout">
+<aside class="panel pad controls">
+<h3>Inspection settings</h3>
+<div>
+<label>Map / overlay · First record <span id="loV" class="val"></span></label>
+<input id="lo" type="range" min="0" max="398" value="30" oninput="if(overview){limits('lo');draw()}" onchange="refresh('lo')">
+<label>Map / overlay · Last record <span id="hiV" class="val"></span></label>
+<input id="hi" type="range" min="1" max="399" value="365" oninput="if(overview){limits('hi');draw()}" onchange="refresh('hi')">
+</div>
+<h3>Record navigation</h3>
+<select id="scope" onchange="refresh()">
+<option value="all">All acquisitions</option>
+<option value="interval">Within interval</option>
+</select>
+<label><input type="checkbox" id="follow" onchange="refresh()"> Compare with previous record</label>
+<label><input type="checkbox" id="norm" onchange="refresh()"> Normalize A/B independently</label>
+<p class="muted">Each filtered trace is divided by its own absolute peak in the displayed window before FFT and subtraction. Raw overlays use the corresponding factor. Maps preserve original scaling.</p>
+<details open><summary>Signal processing</summary>
+<p class="muted" id="preset"></p><div id="settings"></div></details>
+<details><summary>Signal / noise · active trace</summary>
+<label>Peak ratio cutoff [µs]<input type="number" step="any" id="snrCut"></label>
+<p class="muted" id="snrInfo">Enter a cutoff to compare peaks after and before it on raw traces.</p></details>
+<details><summary>Manual arrival picking</summary>
+<button id="pick">Pick on full trace A</button>
+<button id="undo">Undo</button><button id="savePicks">Save JSON</button>
+<p id="picks"></p></details>
+</aside><div>
+<section class="panel">
+<div class="head"><strong>Inspection</strong><div class="row muted"><span class="a">● Record A</span><span class="b" id="bLabel" hidden>● Record B</span></div></div>
+<div class="pair">
+<div class="row"><button id="aBtn" class="a active" onclick="setTarget(0)">A</button><button onclick="step(0,-1)">‹</button><input id="a" type="number" value="95" min="0" max="399" onchange="refresh()"><button onclick="step(0,1)">›</button></div>
+<label><input id="second" type="checkbox" onchange="refresh()"> Record B</label>
+<div class="row" id="bControls" hidden><button id="bBtn" class="b" onclick="setTarget(1)">B</button><button onclick="step(1,-1)">‹</button><input id="b" type="number" value="105" min="0" max="399" onchange="refresh()"><button onclick="step(1,1)">›</button></div>
+<button id="swap" hidden onclick="swap()">⇄ Swap</button>
+<span class="muted" id="hint">Click a plot to place A</span>
+</div>
+<div class="chart"><h3>Shear stress · MPa</h3><canvas id="stress"></canvas></div>
+<div class="chart"><h3>Ultrasonic B-scan · Time after trigger [µs]</h3><canvas id="bscan"></canvas></div>
+<div class="foot" id="axisLabel"></div>
+</section>
+<section class="panel view">
+<div class="head">
+<strong>Inspection products</strong>
+<select id="view" onchange="refresh()">
+<option value="compare">Compare A/B · Waveforms and spectra</option>
+<option selected value="full">Full waveform</option>
+<option value="direct">Direct arrival</option>
+<option value="ampmap">Direct amplitude map</option>
+<option value="specmap">Direct spectral map</option>
+<option value="dist">Spectral distributions</option>
+<option value="spectra">Direct-arrival spectrum</option>
+<option value="diff">Waveform difference · B − A</option>
+<option value="sdiff">Spectral amplitude difference · B − A</option>
+<option value="dspec">Spectrum of waveform difference</option>
+<option value="overlay">Filtered direct arrivals · overlay</option>
+<option value="changes">Consecutive waveform differences</option>
+<option value="amplitude_changes">Consecutive spectral amplitude differences</option>
+<option value="change_spectra">Spectra of consecutive differences</option>
+</select>
+<button class="btn" onclick="$('export').showModal()">⇩ Export</button>
+</div>
+<div class="pair" id="pairInfo"></div>
+<div class="chart" id="mainFigure"><img id="product" alt="Inspection product" hidden></div>
+<div class="foot" id="caption"></div>
+</section>
+</div>
+</div>
+</main>
+<dialog id="export">
+<h2>Export publication figures</h2>
+<p class="muted">Original samples · same processing as displayed</p>
+<label>Products</label><select id="batch"><option>Current figure</option><option>All inspection products</option><option>Selected record examples</option></select>
+<label>Primary format</label>
+<select><option>PDF · Vector graphics</option><option>PNG</option><option>SVG</option></select>
+<label>Resolution [dpi]</label>
+<select><option>300</option><option>600</option><option>1200</option></select>
+<label>Rasterized maps in PDF [dpi]</label>
+<select><option>150</option><option>300</option><option>600</option></select>
+<label>Figure width</label>
+<input type="number" id="mm" min="50" max="300" value="180" aria-label="Custom width in mm">
+<select><option>Single column · 85 mm</option><option>Double column · 180 mm</option><option>Custom</option></select>
+<label><input type="checkbox" checked> Include axis labels and units</label>
+<label><input type="checkbox" checked> Include legend</label>
+<label><input type="checkbox" checked> Include figure title</label>
+<div class="row between"><button onclick="$('export').close()">Close</button><button id="save" class="primary" onclick="download()">Export</button></div><p id="exportStatus"></p>
+</dialog><script src="/inspection.js"></script></body></html>

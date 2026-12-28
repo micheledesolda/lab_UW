@@ -5,10 +5,8 @@ import json
 import os
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict
 
 import numpy as np
-import pandas as pd
 
 from lab_uw.inversion.objective import relative_waveform_objective
 from lab_uw.inversion.parameters import settings as optimizer_settings
@@ -753,86 +751,6 @@ def update_assembly_dict_with_mech_data(assembly_dict, mech_data):
         ),
         sample_dimensions=layer_dimensions(assembly_dict, thickness, thickness),
     )
-
-
-def build_time_paired_waveform_mech_table(
-    observed_waveform_data: np.ndarray,
-    waveform_metadata: Dict[str, Any],
-    mechanical_dataframe: pd.DataFrame,
-) -> pd.DataFrame:
-    """
-    Pair UW waveforms to mechanical samples using time in seconds.
-
-    Assumptions:
-      - waveform_metadata["time_ax_acquisition"] is in seconds
-      - mechanical_dataframe["time_s"] is in seconds
-
-    The UW axis is treated as relative to the UW file start; we shift it
-    by the first
-    mechanical time (start of synced slice) to get absolute seconds.
-    """
-
-    n_uw = len(observed_waveform_data)
-
-    if "time_s" not in mechanical_dataframe.columns:
-        raise ValueError(
-            "mechanical_dataframe must contain a 'time_s' column in seconds."
-        )
-
-    mech_df = (
-        mechanical_dataframe.sort_values("time_s")
-        .reset_index()
-        .rename(columns={"index": "Index"})
-        .reset_index(drop=True)
-    )
-
-    t_uw_rel_s = waveform_metadata.get("time_ax_acquisition", None)
-    if t_uw_rel_s is None:
-        # Fallback: distribute across mech window
-        mech_time = mech_df["time_s"].to_numpy()
-        if mech_time.size < 2:
-            raise ValueError(
-                "Mechanical dataframe has insufficient time_s samples for pairing."
-            )
-        t_uw_abs_s = np.linspace(mech_time[0], mech_time[-1], n_uw)
-    else:
-        t_uw_rel_s = np.asarray(t_uw_rel_s, dtype=float)
-        if t_uw_rel_s.size != n_uw:
-            raise ValueError(
-                "time_ax_acquisition length "
-                f"({t_uw_rel_s.size}) != number of waveforms ({n_uw})."
-            )
-        t0_mech_s = float(mech_df["time_s"].iloc[0])
-        t_uw_abs_s = t_uw_rel_s + t0_mech_s
-
-    uw_df = (
-        pd.DataFrame({"uw_time_s": t_uw_abs_s, "uw_idx": np.arange(n_uw, dtype=int)})
-        .sort_values("uw_time_s")
-        .reset_index(drop=True)
-    )
-
-    # Tolerance: half the mechanical sampling interval (this is the
-    # right scale)
-    mech_time = mech_df["time_s"].to_numpy()
-    if mech_time.size > 2:
-        mech_dt = float(np.median(np.diff(mech_time)))
-        tol_s = 0.5 * mech_dt if np.isfinite(mech_dt) and mech_dt > 0 else None
-    else:
-        tol_s = None
-
-    paired = pd.merge_asof(
-        uw_df,
-        mech_df,
-        left_on="uw_time_s",
-        right_on="time_s",
-        direction="nearest",
-        tolerance=tol_s,  # optional; can remove if you prefer never skipping
-    )
-
-    # Keep track of whether the UW axis came from acquisition metadata.
-    paired["uw_time_measured"] = t_uw_rel_s is not None
-    paired["match_error_s"] = np.abs(paired["uw_time_s"] - paired["time_s"])
-    return paired
 
 
 def preprocessing_waveform_count(params):

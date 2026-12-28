@@ -7,28 +7,26 @@ from pathlib import Path
 import numpy as np
 from scipy.signal import hilbert
 
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
 from lab_uw.data_io.paths import ProjectPaths
 from lab_uw.data_io.schema import UWFrame
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.data_io.writers.hdf5_writer import write_stf_hdf5
+from lab_uw.processing.parameters import FilterConfig
 from lab_uw.processing.windows import half_open_sample_slice
 
 
 def prepare_wavelet_trace(infile_path, *, freqmin, freqmax):
     """Filter the whole B-scan, then average the acquisitions."""
-    handler = UltrasonicDataHandler.read_tsv(infile_path).bandpass(
-        freqmin=freqmin, freqmax=freqmax,
+    handler = UltrasonicData.read_tsv(infile_path).filtered(
+        FilterConfig(freqmin, freqmax, 4)
     )
     metadata = handler.metadata
-    return (metadata["time_ax_waveform"], handler.waveform_data.mean(axis=0),
-            metadata)
+    return (metadata["time_ax_waveform"], handler.waveform_data.mean(axis=0), metadata)
 
 
 def compute_reflections_arrival_time(
-    t_start_direct: float,
-    direct_arrival_span: float,
-    max_time: float
+    t_start_direct: float, direct_arrival_span: float, max_time: float
 ) -> list[float]:
     """
     Identifies the direct arrival and its zero-offset multiples.
@@ -844,7 +842,7 @@ def run_wavelet_workflow(
 
     paths = ProjectPaths.from_base(base_dir)
     blocks = paths.base_dir / "metadata" / block_metadata_filename
-    block = BlockMetadataHandler.reference_block(blocks, block_id, wave_type[-1])
+    block = BlockMetadata.reference_block(blocks, block_id, wave_type[-1])
     directory = paths.data_dir(machine_name, experiment_name, data_type + wave_type)
     files = paths.list_files(directory)
     source, windows, overlay, decay, calibration = _wavelet_outputs(

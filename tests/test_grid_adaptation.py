@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from lab_uw.data_io.adaptive_results import enrich_local_checkpoint
-from lab_uw.data_io.block_metadata import BlockMetadataHandler
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.block_metadata import BlockMetadata
+from lab_uw.data_io.ultrasonic import UltrasonicData
 from lab_uw.modeling.dds import DDS
 from lab_uw.modeling.geometry import solid_assembly
 from lab_uw.modeling.grid import Grid1D
@@ -24,7 +24,7 @@ BLOCKS = ("MDS_side1", "central_block_titanium", "MDS_side2")
 
 
 def catalog():
-    return BlockMetadataHandler.open(
+    return BlockMetadata.open(
         Path(__file__).parents[1] / "configs/modeling/blocks.json"
     )
 
@@ -71,7 +71,7 @@ def prepared(*, frequency=2.0, max_velocity=0.32):
         geometry_type="dds",
         observed_time=t,
         observed_waveform=np.sin(t),
-        stf_handler=UltrasonicDataHandler(
+        stf_handler=UltrasonicData(
             waveform_data=np.sin(10 * t), metadata={"time_ax_waveform": t}
         ),
         frequency_cutoff=frequency,

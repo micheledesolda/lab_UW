@@ -30,7 +30,9 @@ def test_single_channel_keeps_backward_compatible_frame(tmp_path):
     assert isinstance(frame, UWFrame)
     assert frame.metadata["channel_name"] == "Ch:1"
     assert frame.metadata["is_complete"] is True
-    np.testing.assert_array_equal(frame.waveform_data, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])
+    np.testing.assert_array_equal(
+        frame.waveform_data, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    )
 
 
 def test_multichannel_and_normal_early_stop_markers(tmp_path):
@@ -51,17 +53,20 @@ def test_multichannel_and_normal_early_stop_markers(tmp_path):
     assert interrupted.metadata["number_of_waveforms"] == 2
     assert interrupted.metadata["expected_number_of_waveforms"] == 3
     np.testing.assert_array_equal(
-        interrupted.metadata["time_ax_acquisition"], [0., .01],
+        interrupted.metadata["time_ax_acquisition"],
+        [0.0, 0.01],
     )
     np.testing.assert_array_equal(
-        interrupted.waveform_data, [[1, 2, 3], [4, 5, 6]],
+        interrupted.waveform_data,
+        [[1, 2, 3], [4, 5, 6]],
     )
     assert complete.metadata["empty_line_number"] is None
     assert complete.metadata["is_complete"] is True
     assert complete.metadata["number_of_waveforms"] == 3
     assert complete.metadata["expected_number_of_waveforms"] == 3
     np.testing.assert_array_equal(
-        complete.waveform_data, [[7, 8, 9], [10, 11, 12], [13, 14, 15]],
+        complete.waveform_data,
+        [[7, 8, 9], [10, 11, 12], [13, 14, 15]],
     )
 
 
@@ -70,3 +75,11 @@ def test_rejects_waveform_with_wrong_sample_count(tmp_path):
 
     with pytest.raises(ValueError, match="expected 3 samples"):
         read_tsv(path)
+
+
+def test_calibration_channel_names_keep_geometry(tmp_path):
+    rows = ["1 2 3", "4 5 6", "7 8 9"]
+    path = _write_tsv(
+        tmp_path, _header("pp opposite") + rows + _header("pp same") + rows
+    )
+    assert tuple(read_tsv(path).channels) == ("pp opposite", "pp same")

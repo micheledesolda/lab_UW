@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler
+from lab_uw.data_io.ultrasonic import UltrasonicData
 
 if TYPE_CHECKING:
     from lab_uw.modeling.modeler import UltrasonicModeler
@@ -207,7 +207,7 @@ def rebuild_saved_model(
     paired_row,
     observed_waveform_data: np.ndarray,
     waveform_metadata: Dict[str, Any],
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     params: Dict[str, Any],
     base_assembly: Dict[str, Any],
     prepared_assembly: dict | None = None,
@@ -686,7 +686,7 @@ def continue_saved_waveform(
     ):
         raise ValueError("additional_iterations deve essere un intero positivo.")
     config = MaterialInversionConfig.from_experiment(params, iterations=int(additional))
-    observation = UltrasonicDataHandler(
+    observation = UltrasonicData(
         observed, dict(waveform_metadata, rec_n=saved["rec_n"])
     )
     inversion = MaterialInversion(

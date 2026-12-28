@@ -1,6 +1,7 @@
 """Settings, colors and export shared by the plotters."""
 
 import gc
+from collections.abc import Callable
 from pathlib import Path
 from typing import Dict, Optional, Union
 
@@ -101,6 +102,8 @@ class PlotStyle:
         "format": FORMAT,
     }
 
+    figure_sink: Callable[[Figure], None] | None = None
+
     def __init__(self, settings: Optional[Dict] = None):
         if settings is None:
             self.settings = self.DEFAULT_SETTINGS.copy()
@@ -152,6 +155,9 @@ class PlotStyle:
         """
         Save or display the figure based on the provided outfile_path.
         """
+        if self.figure_sink is not None:
+            self.figure_sink(fig)
+            return
         if format is None:
             format = self.settings["format"]
 
@@ -287,6 +293,64 @@ class PlotStyle:
             which="major",
             labelsize=self.settings["fontsize_ticks"],
             colors=shadow,
+        )
+
+    def _panels(self, examples, key, phase=False):
+        """Stack interactive examples and link axes for like quantities only."""
+        if self.figure_sink is None or len(examples) == 1:
+            for row, index in enumerate(examples):
+                yield row, index, {}
+            return
+        width, height = self.settings["figure_size"]
+        rows = 2 if phase else 1
+        fig, axes = plt.subplots(
+            rows * len(examples),
+            1,
+            sharex=True,
+            squeeze=False,
+            figsize=(width, height * len(examples)),
+            layout="constrained",
+        )
+        try:
+            for index in range(rows, len(axes)):
+                axes[index, 0].sharey(axes[index % rows, 0])
+            for row, index in enumerate(examples):
+                group = axes[row * rows : (row + 1) * rows]
+                yield row, index, {key: group if key == "axes" else group[0, 0]}
+            self.output_path_choice(fig)
+        finally:
+            plt.close(fig)
+
+    def _spectrum_legend(self, ax, frequency, lowpass_filter):
+        lines, labels = ax.get_legend_handles_labels()
+        if lowpass_filter is not None:
+            gain = np.asarray(lowpass_filter)
+            if gain.shape != frequency.shape:
+                raise ValueError("Filter response must match the frequency axis.")
+            gain_ax = ax.twinx()
+            gain_ax.plot(
+                frequency,
+                gain,
+                color=self.get_color("accent"),
+                linestyle="--",
+                linewidth=2,
+                label="Filter response",
+            )
+            gain_ax.set_ylim(0, 1.05)
+            gain_ax.set_ylabel(
+                "Filter gain [1]",
+                fontsize=self.settings["fontsize_labels"],
+                labelpad=12,
+            )
+            gain_ax.tick_params(labelsize=self.settings["fontsize_ticks"])
+            extra_lines, extra_labels = gain_ax.get_legend_handles_labels()
+            lines += extra_lines
+            labels += extra_labels
+        ax.legend(
+            lines,
+            labels,
+            fontsize=self.settings.get("fontsize_legend", 20),
+            loc="upper right",
         )
 
     def _reflection_legend(self, fig, axes, top):

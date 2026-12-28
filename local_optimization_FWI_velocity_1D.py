@@ -30,7 +30,7 @@ from lab_uw.data_io.adaptive_results import (  # noqa: E402
     capture_local_continuation_state,
     restore_local_continuation_state,
 )
-from lab_uw.data_io.ultrasonic import UltrasonicDataHandler  # noqa: E402
+from lab_uw.data_io.ultrasonic import UltrasonicData  # noqa: E402
 from lab_uw.execution.local import (  # noqa: E402
     build_local_inversion_lanes,
     local_refine_waveform,
@@ -152,7 +152,7 @@ def _initialize_local_inversion_worker(
     params: Dict[str, Any],
     assembly_seed: Dict[str, Any],
     simulation_seed: UltrasonicModeler,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
 ) -> None:
     """Install the read-only context inherited by every local worker."""
 
@@ -358,7 +358,7 @@ def _run_parallel_local_inversions(
     params: Dict[str, Any],
     assembly_seed: Dict[str, Any],
     simulation_seed: UltrasonicModeler,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     lane_specs: list[Dict[str, Any]] | None = None,
 ):
     """Yield completed rows while recycling workers after short chunks.
@@ -602,13 +602,14 @@ def _run_parallel_local_inversions(
 
 def process_uw_file(
     infile_path: Path,
-    uw_data_handler: UltrasonicDataHandler,
+    uw_data_handler: UltrasonicData,
     mechanical_dataframe,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
     *,
     configuration: Optional[Dict[str, Any]] = None,
+    paired=None,
 ) -> None:
     """
     Process a single UW data file (ultrasonic waveforms).
@@ -632,7 +633,7 @@ def process_uw_file(
         write_json,
     )
     from lab_uw.workflows.adaptive_preselection import select_and_export
-    from lab_uw.workflows.dds import load_dds_preselection, pair_dds_waveforms
+    from lab_uw.workflows.dds import load_dds_preselection
     from lab_uw.workflows.local_report import write_local_summary
     from lab_uw.workflows.ordinary_resume import (
         plan_ordinary_resume,
@@ -664,11 +665,9 @@ def process_uw_file(
     outfile_path = outdir_path_l2norm / outfile_name
 
     last_good_result = {"simulation_handler": None}
-
     if saved is None:
-        observed_waveform_data, waveform_metadata, paired = pair_dds_waveforms(
-            uw_data_handler, mechanical_dataframe
-        )
+        observed_waveform_data = uw_data_handler.waveform_data
+        waveform_metadata = uw_data_handler.metadata
     else:
         observed_waveform_data = saved["waveforms"]
         waveform_metadata = saved["waveform_metadata"]
@@ -930,7 +929,8 @@ def process_uw_file(
                 ):
                     from lab_uw.visualization.inversion import plot_dds_record
                     from lab_uw.visualization.material_maps import (
-                        OBJECTIVE_LEVELS, plot_saved_objective,
+                        OBJECTIVE_LEVELS,
+                        plot_saved_objective,
                     )
 
                     out = params["outdir_path_image"] / outfile_name_wave
@@ -1143,7 +1143,7 @@ def search_constant_time_velocity_contrast(
     *,
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -1294,7 +1294,7 @@ def search_constant_total_gouge_thickness(
     *,
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -1450,7 +1450,7 @@ def search_joint_constant_time_kinematics(
     *,
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -1632,7 +1632,7 @@ def search_common_gouge_density(
     *,
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -1808,7 +1808,7 @@ def _evaluate_impedance_material_grid(
     candidates: list[tuple[float, float, float]],
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -1890,7 +1890,7 @@ def search_joint_impedance_material(
     *,
     observed_waveform: np.ndarray,
     observed_time: np.ndarray,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     misfit_interval: np.ndarray,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
@@ -2446,7 +2446,7 @@ def global_search_homogeneus(
     observed_waveform: np.ndarray,
     waveform_metadata: Dict[str, Any],
     outfile_name: str,
-    stf_handler: UltrasonicDataHandler,
+    stf_handler: UltrasonicData,
     params: Dict[str, Any],
     assembly_dict: Dict[str, Any],
 ) -> Dict[str, Union[float, np.ndarray, None]]:
@@ -2621,7 +2621,7 @@ def main():
     mechanical, sync_peaks = read_dds_mechanics(configuration)
     assembly = prepare_dds_assembly(configuration)
 
-    for sync_index, path, traces, mechanical_slice in iter_dds_files(
+    for sync_index, path, traces, paired, mechanical_slice in iter_dds_files(
         configuration,
         mechanical,
         sync_peaks,
@@ -2638,6 +2638,7 @@ def main():
                 infile_path=path,
                 uw_data_handler=traces,
                 mechanical_dataframe=mechanical_slice,
+                paired=paired,
                 stf_handler=stf_handler,
                 params=params,
                 assembly_dict=assembly,

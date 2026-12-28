@@ -290,34 +290,45 @@ def test_pickle_cli_checks_uw_time_from_selection(
 
     from lab_uw.data_io.adaptive_results import _record_fields
     from lab_uw.execution.selection import (
-        build_time_paired_waveform_mech_table,
         update_assembly_dict_with_mech_data,
     )
     from lab_uw.visualization.material_maps import main
 
-    for wave, uw_time in (("_p", 11.), ("_s", s_time)):
+    for wave, uw_time in (("_p", 11.0), ("_s", s_time)):
         row = _saved_dds_result("elastic", wave)
         mechanics = mechanical_pair(row)
-        metadata = {} if uw_time is None else {
-            "time_ax_acquisition": [uw_time - 11.],
-        }
-        paired, = build_time_paired_waveform_mech_table(
-            np.ones((1, 12)), metadata, mechanics,
-        ).itertuples(index=False)
-        assembly = dict(side1_params={"z_pzt2grove": 1.},
-                        side2_params={"z_pzt2grove": 1.},
-                        central_params={"z": 1.})
+        paired = next(
+            mechanics.assign(
+                uw_idx=0,
+                uw_time_s=uw_time,
+                uw_time_measured=uw_time is not None,
+            ).itertuples(index=False)
+        )
+        assembly = dict(
+            side1_params={"z_pzt2grove": 1.0},
+            side2_params={"z_pzt2grove": 1.0},
+            central_params={"z": 1.0},
+        )
         update_assembly_dict_with_mech_data(assembly, paired)
         row.update(_record_fields(row["rec_n"], assembly))
-        assert row["mechanical_sample_time_s"] == 11.
+        assert row["mechanical_sample_time_s"] == 11.0
         assert row["uw_acquisition_time_s"] == uw_time
         (tmp_path / f"{wave}.pkl").write_bytes(pickle.dumps(row))
 
     args = [
-        str(tmp_path / "_p.pkl"), "--record", "42",
-        "--paired-input", str(tmp_path / "_s.pkl"), "--paired-record", "91",
-        "--pair-time-tolerance-s", str(tolerance), "--products", "comparisons",
-        "--output", str(tmp_path),
+        str(tmp_path / "_p.pkl"),
+        "--record",
+        "42",
+        "--paired-input",
+        str(tmp_path / "_s.pkl"),
+        "--paired-record",
+        "91",
+        "--pair-time-tolerance-s",
+        str(tolerance),
+        "--products",
+        "comparisons",
+        "--output",
+        str(tmp_path),
     ]
     if error:
         with pytest.raises(SystemExit) as result:

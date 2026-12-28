@@ -12,7 +12,6 @@ import numpy as np
 
 from lab_uw.configuration.experiment import load_experiment
 from lab_uw.execution.selection import (
-    build_time_paired_waveform_mech_table,
     update_assembly_dict_with_mech_data,
 )
 from lab_uw.modeling.geometry import (
@@ -74,14 +73,11 @@ def _resolve_record(control, record, *, thickness_column=None):
     base = prepare_dds_assembly(configuration)
     mechanics, peaks = read_dds_mechanics(configuration)
     calibration = source.metadata.get("source_calibration")
-    for _, path, uw, segment in iter_dds_files(
+    for _, path, uw, paired, _ in iter_dds_files(
         configuration, mechanics, peaks,
         steel_only_time=base["steel_only_time_wave"],
         source_calibration=calibration,
     ):
-        paired = build_time_paired_waveform_mech_table(
-            uw.waveform_data, uw.metadata, segment,
-        )
         rows = paired.loc[paired["records_na"] == record]
         if rows.empty:
             continue
